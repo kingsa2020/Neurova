@@ -121,6 +121,15 @@ def test_realEvasionInCommandStillCaught():
         assert findings, f"命令里的「{label}」没被抓到 ⇒ 收窄检测面把咽喉做成了绕过"
 
 
+def test_windowsUserNameShapeInCommandTextIsNotShellEvasion():
+    """命令文本里嵌 Windows 用户名路径（`C:\\Users\\xccoo\\...`）不是十六进制转义。"""
+    findings = _evasionFindings(
+        "run_command", {"command": r"where /r C:\Users\xccoo\docs *.txt"})
+    assert not findings, (
+        "命令文本里的 Windows 路径被当成 \\xNN 转义（finding=%s）⇒ 含家目录路径的命令"
+        "全部误判为高危要审批" % findings[:2])
+
+
 def test_pathKeyCarryingShellSemanticsIsJudgedAsPathNotCommand():
     """§6-266 第①刀（用户裁"按路径语义待它"）：这类值不再被命令族扫，但**必须留痕、不许松路径闸**。
 

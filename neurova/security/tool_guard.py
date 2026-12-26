@@ -253,6 +253,8 @@ PATH_FORMAT = "path"
 #: 引擎算好的 `(键名, 值)` 清单交给 guardian 时用的保留 context 键。它不是工具参数，
 #: 也不进扫描面——两面都在注入之前构建完了。
 PATH_VALUES_CONTEXT_KEY = "__path_values__"
+#: agent 自身工作区根（受保护数据根下的合法豁免面；由治理预检按调用传入）
+GUARD_WORKSPACE_CONTEXT_KEY = "__guard_workspace_root__"
 
 
 def declaredPathParamNames(toolName: Any) -> tuple:
@@ -568,14 +570,17 @@ class ShellEvasionGuardian(BaseGuardian):
              "反引号命令替换"),
             (r"base64\s+(-d|--decode)", GuardSeverity.HIGH, GuardThreatCategory.SHELL_EVASION,
              "Base64 解码"),
-            (r"\\x[0-9a-fA-F]{2}", GuardSeverity.HIGH, GuardThreatCategory.SHELL_EVASION,
-             "十六进制编码"),
+            # 前导边界：`\xNN`/`\uNNNN` 只有出现在词边界（空白/引号/赋值号/行首等）
+            # 才是转义写法；紧跟路径分隔符后的 `Users\xccoo`、`Users\u1234` 是
+            # Windows 目录名，不能读成转义（命令文本一样携带路径）。
+            (r"(?<![\w./\\-])\\x[0-9a-fA-F]{2}", GuardSeverity.HIGH,
+             GuardThreatCategory.SHELL_EVASION, "十六进制编码"),
             # `\uNNNN` 这条原先只活在两个零调用的 helper 里（＝等于不存在）。§6-266 第③刀
             # 按教义第 7 条把它并进主表，严重度取齐同族（`$()`／反引号／`\xNN`／base64 全 HIGH），
-            # 不分叉成第二档口径。路径键的值不进命令面（第①刀换向），所以 `C:\Users\u1234\…`
-            # 不会被读成转义——这条能力落地不带回 §6-255 那条老病。
-            (r"\\u[0-9a-fA-F]{4}", GuardSeverity.HIGH, GuardThreatCategory.SHELL_EVASION,
-             "Unicode 编码"),
+            # 不分叉成第二档口径。路径键的值不进命令面（第①刀换向）；命令文本里的
+            # `C:\Users\u1234\…` 由前导边界排除，不再被读成转义。
+            (r"(?<![\w./\\-])\\u[0-9a-fA-F]{4}", GuardSeverity.HIGH,
+             GuardThreatCategory.SHELL_EVASION, "Unicode 编码"),
             (r"\|\s*(python[23]?|perl|ruby|node|php)\b", GuardSeverity.HIGH,
              GuardThreatCategory.SHELL_EVASION, "管道到脚本解释器"),
             # curl | sh / wget | bash：远程脚本直接执行（方案 P0-1.2 明确要求）
@@ -701,16 +706,50 @@ class FilePathGuardian(BaseGuardian):
 
         return isPathWithin(path, protected)
 
-    def _scan_protected_paths_in_text(self, text: str) -> List["GuardFinding"]:
-        """在命令文本中扫描受保护路径（路径段边界匹配，防 /usr/root 类误报）。"""
-        findings: List[GuardFinding] = []
+    @staticmethod
+    def _pathTokenAt(text: str, pos: int) -> str:
+        """取 ``text`` 中从 ``pos`` 起的路径片段（用于工作区豁免判定）。
+
+        引号内的路径取到闭引号（支持带空格的目录）；否则截到空白/命令分隔符。
+        截断只会把候选缩短（更不容易命中工作区），保守方向正确。
+        """
+        closing = None
+        for quote in ('"', "'"):
+            opening = text.rfind(quote, 0, pos)
+            if opening >= 0 and text.find(quote, opening + 1) > pos:
+                closing = (opening, quote)
+                break
+        if closing is not None:
+            opening, quote = closing
+            if not any(ch in text[opening + 1 : pos] for ch in (" ", "\t")):
+                return text[opening + 1 : text.find(quote, opening + 1)]
+        end = pos
+        while end < len(text) and not text[end].isspace() and text[end] not in '"\'&|;<>()[],':
+            end += 1
+        return text[pos:end]
+
+    def _scan_protected_paths_in_text(
+        self, text: str, workspace_root: str = ""
+    ) -> List["GuardFinding"]:
+        """在命令文本中扫描受保护路径（路径段边界匹配，防 /usr/root 类误报）。
+
+        ``workspace_root`` 给出时，命中片段若解析到 agent 自身工作区（严格
+        受保护根子目录）则豁免——命令文本常带工作区的绝对路径（`where /r
+        <workspace> ...`、`start msedge "<workspace>\\x.html"`），不放行会让
+        每个引用自身工作区的 shell 命令都退化成人工确认。
+        """
+        findings: List["GuardFinding"] = []
         candidates = list(self._protected_paths)
         try:
-            from neurova.security.protected_paths import protectedDataPaths
+            from neurova.security.protected_paths import (
+                isWorkspaceExemptPath,
+                protectedDataPaths,
+            )
 
             candidates.extend(protectedDataPaths())
         except Exception as exc:  # noqa: BLE001
             logger.debug("命令文本扫描的动态保护根读取失败: %s", exc)
+            isWorkspaceExemptPath = None  # type: ignore[assignment]
         for prefix in self._windows_protected_prefixes:
             candidates.append(prefix)
         seen = set()
@@ -718,18 +757,31 @@ class FilePathGuardian(BaseGuardian):
             pattern = (
                 r"(?<![\w./\\-])" + re.escape(protected) + r"(?![\w.\-])"
             )
-            if re.search(pattern, text, re.IGNORECASE) and protected not in seen:
-                seen.add(protected)
-                findings.append(
-                    GuardFinding(
-                        rule_id="protected_path_in_command",
-                        severity=GuardSeverity.HIGH,
-                        category=GuardThreatCategory.PATH_TRAVERSAL,
-                        message=f"命令访问受保护路径: {protected}",
-                        evidence=protected,
-                        suggestion=f"路径 {protected} 受系统保护，命令方式访问同样受限",
-                    )
+            matches = list(re.finditer(pattern, text, re.IGNORECASE))
+            if not matches or protected in seen:
+                continue
+            exempted = False
+            for match in matches:
+                if workspace_root and isWorkspaceExemptPath is not None:
+                    token = self._pathTokenAt(text, match.start())
+                    if isWorkspaceExemptPath(token, protected, workspace_root):
+                        exempted = True
+                        continue
+                exempted = False
+                break
+            if exempted:
+                continue
+            seen.add(protected)
+            findings.append(
+                GuardFinding(
+                    rule_id="protected_path_in_command",
+                    severity=GuardSeverity.HIGH,
+                    category=GuardThreatCategory.PATH_TRAVERSAL,
+                    message=f"命令访问受保护路径: {protected}",
+                    evidence=protected,
+                    suggestion=f"路径 {protected} 受系统保护，命令方式访问同样受限",
                 )
+            )
         return findings
 
     def guard(self, tool_input: str, context: Dict[str, Any]) -> List[GuardFinding]:
@@ -742,6 +794,10 @@ class FilePathGuardian(BaseGuardian):
         """
         pairs = (context.get(PATH_VALUES_CONTEXT_KEY) if isinstance(context, dict) else None) \
             or pathValuesFromParams(context)
+        workspace_root = (
+            str(context.get(GUARD_WORKSPACE_CONTEXT_KEY) or "")
+            if isinstance(context, dict) else ""
+        )
         if not pairs:
             # 参数面一个路径值都没有，才回落到扁串里那支 `k=v` 形状（名字集同出一张表）。
             # 按空格猜值边界会把 `C:\Program Files\...` 切成 `C:\Program`——所以参数面在场时
@@ -756,7 +812,7 @@ class FilePathGuardian(BaseGuardian):
             if value in judged:
                 continue
             judged.add(value)
-            findings.extend(self._checkOnePath(value))
+            findings.extend(self._checkOnePath(value, workspaceRoot=workspace_root))
 
         # P0-1 同根因族补口：受保护路径出现在命令文本内（如 `cat /etc/passwd`）也须覆盖。
         # 这一支过去挂在 `if not path:` 下面，于是"带 path 参数的 shell 调用"里命令行写的受保护
@@ -768,7 +824,9 @@ class FilePathGuardian(BaseGuardian):
             text = context.get(key) if isinstance(context, dict) else None
             if isinstance(text, str) and text and text not in scanned_texts:
                 scanned_texts.add(text)
-                findings.extend(self._scan_protected_paths_in_text(text))
+                findings.extend(
+                    self._scan_protected_paths_in_text(text, workspace_root=workspace_root)
+                )
         return findings
 
     @staticmethod
@@ -790,7 +848,7 @@ class FilePathGuardian(BaseGuardian):
             expanded = os.path.expandvars(expanded)
         return expanded
 
-    def _checkOnePath(self, path: str) -> List[GuardFinding]:
+    def _checkOnePath(self, path: str, workspaceRoot: str = "") -> List[GuardFinding]:
         """对**一个**路径值跑完整判定——规则顺序与 rule_id 与改前逐字一致（单路径读数不许变）。"""
         findings: List[GuardFinding] = []
 
@@ -836,11 +894,16 @@ class FilePathGuardian(BaseGuardian):
             if norm in self._safe_paths:
                 continue
             for protected in protectedRoots:
-                if self._isUnderProtected(norm, protected) or self._isUnderProtected(
-                    candidate, protected
-                ):
-                    hit_protected = protected
-                    break
+                if not (self._isUnderProtected(norm, protected)
+                        or self._isUnderProtected(candidate, protected)):
+                    continue
+                if workspaceRoot:
+                    from neurova.security.protected_paths import isWorkspaceExemptPath
+
+                    if isWorkspaceExemptPath(candidate, protected, workspaceRoot):
+                        continue
+                hit_protected = protected
+                break
             if hit_protected:
                 break
         if hit_protected:
@@ -973,7 +1036,9 @@ class ToolGuardEngine:
             return True
         return False
 
-    def guard(self, tool_name: str, tool_params: Dict[str, Any]) -> ToolGuardResult:
+    def guard(
+        self, tool_name: str, tool_params: Dict[str, Any], workspace_path: str = "",
+    ) -> ToolGuardResult:
         """守卫工具调用"""
         if not self.enabled:
             return ToolGuardResult(
@@ -1022,7 +1087,8 @@ class ToolGuardEngine:
         # 声明在这里算**一次**交下去（两面已构建完，保留键进不了任何扫描面）：guardian 手上没有
         # tool_name，由引擎替它问 schema。两处各自解释声明，迟早给出两个答案。
         guardianContext = {**guard_params,
-                           PATH_VALUES_CONTEXT_KEY: pathValuesForTool(tool_name, guard_params)}
+                           PATH_VALUES_CONTEXT_KEY: pathValuesForTool(tool_name, guard_params),
+                           GUARD_WORKSPACE_CONTEXT_KEY: workspace_path}
 
         # 运行所有守护者
         for guardian in self.guardians:

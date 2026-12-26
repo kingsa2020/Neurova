@@ -814,7 +814,7 @@ class ToolExecutor(
                 tool_name, params, self._agent_identity()[0]
             )
             if _guard_outcome is not None:
-                return {
+                result = {
                     "success": False,
                     "error": f"单调守卫拦截: {_guard_outcome.message}",
                     "governance": {
@@ -825,6 +825,7 @@ class ToolExecutor(
                         "finding_count": 1,
                     },
                 }
+                return result
 
             precheck = (None if skip_governance
                         else await self._governance_precheck(tool_name, params))
@@ -853,11 +854,12 @@ class ToolExecutor(
             # 拦截建议（fail-open，默认关）。
             advisory = self._metacog_gate_check(tool_name)
             if advisory is not None:
-                return {
+                result = {
                     "success": False,
                     "error": f"工具 {tool_name} 被元认知调控门拦截: {advisory.get('finding', '')}",
                     "metacog_advisory": advisory,
                 }
+                return result
 
             # P1-2：per-tool 超时 + 超时转后台（单一咽喉点覆盖全部执行路径——
             # loop 原生/文本兜底/肌肉记忆自动执行最终都汇到这里）。

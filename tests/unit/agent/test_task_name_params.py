@@ -353,3 +353,46 @@ class TestWorkspaceBaseDirInjection:
         await loop._execute_tool_call_worker(tool_call)
 
         assert "_base_dir" not in seen["params"]
+
+
+class TestNestedToolCallStripping:
+    """tool_call 元工具的嵌套 arguments 也必须剥离 taskName* 展示元数据。
+
+    事故（2026-12-14）：模型经 tool_call 调用 browser_tab_open，把
+    taskNameActive/taskNameComplete 放进内层 arguments；外层 base.py 的剥离
+    只处理顶层参数，嵌套参数原样直达工具，被严格参数白名单判「未知参数」。
+    """
+
+    @pytest.mark.asyncio
+    async def test_nestedToolCallStripsTaskNameBeforeDispatch(self, monkeypatch):
+        from neurova.context import tool_search
+        from neurova.core import tool_call_journal
+
+        monkeypatch.setattr(
+            tool_search,
+            "_ACTIVE_CATALOG",
+            [{"name": "browser_tab_open", "description": "新开标签页", "schema": {}}],
+        )
+        captured = {}
+
+        async def _dispatch(executor, tool_name, params):
+            captured["tool_name"] = tool_name
+            captured["params"] = params
+            return {"success": True}
+
+        monkeypatch.setattr(tool_call_journal, "_runJournaledCall", _dispatch)
+        result = await tool_call_journal.executeWithJournal(
+            object(),
+            "tool_call",
+            {
+                "name": "browser_tab_open",
+                "arguments": {
+                    "url": "https://example.com",
+                    "taskNameActive": "打开页面",
+                    "taskNameComplete": "页面已打开",
+                },
+            },
+        )
+        assert result == {"success": True}
+        assert captured["tool_name"] == "browser_tab_open"
+        assert captured["params"] == {"url": "https://example.com"}

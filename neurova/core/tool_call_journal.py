@@ -560,7 +560,13 @@ async def executeWithJournal(executor: Any, tool_name: str, params: Dict[str, An
             catalog_names = {e["name"] for e in _ts.get_active_catalog()}
             if real_name not in catalog_names:
                 return {"error": f"工具 {real_name} 不在隐藏目录中（可能为直连工具，直接调用即可）"}
-            return await _runJournaledCall(executor, real_name, arguments)
+            # 嵌套 arguments 同样要剥 taskName* 展示元数据：外层处理只剥顶层参数，
+            # 内层放行会让严格参数白名单的工具（如 browser_tab_open）报未知参数。
+            from neurova.builtin_tools import stripTaskNameParams
+
+            return await _runJournaledCall(
+                executor, real_name, stripTaskNameParams(arguments)
+            )
         return _ts.handle_control_tool(tool_name, params)
 
     return await _runJournaledCall(executor, tool_name, params)

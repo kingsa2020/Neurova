@@ -161,12 +161,14 @@ def _resolveBoundUser(agentId: str, channelType: str, senderId: str) -> Optional
     return UserIdentityManager().resolveUserId(agentId, channelType, senderId)
 
 
-def _judgePolicy(*, userId: str, toolName: str, params, scanAll: bool):
+def _judgePolicy(*, userId: str, toolName: str, params, scanAll: bool,
+                 workspacePath: str = ""):
     """治理门（单一事实源：governance.evaluate_tool_call）。"""
     from neurova.security.governance import get_governance
 
     return get_governance().evaluate_tool_call(
         toolName, params, user_id=userId, scan_all=scanAll,
+        workspace_path=workspacePath,
     )
 
 
@@ -181,6 +183,7 @@ def resolveCommandAuthority(
     toolName: str = "",
     params: Optional[Dict[str, Any]] = None,
     scanAll: bool = False,
+    workspacePath: str = "",
 ) -> AuthorityDecision:
     """指挥资格判定（唯一组合点）：适用的门全判，任一拒绝即拒，判定落台账。
 
@@ -206,7 +209,7 @@ def resolveCommandAuthority(
 
     if decision != "deny_channel" and toolName:
         verdict = _judgePolicy(userId=userId, toolName=toolName, params=params,
-                               scanAll=scanAll)
+                               scanAll=scanAll, workspacePath=workspacePath)
         if verdict is None:
             policyGate = True  # 无可裁决内容 → 放行（既有语义）
         else:

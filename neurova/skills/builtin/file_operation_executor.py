@@ -75,7 +75,7 @@ class FileOperationSkillExecutor(BaseSkillExecutor):
         if raw.is_absolute():
             from neurova.security.protected_paths import protectedDataPathReason
 
-            reason = protectedDataPathReason(str(candidate))
+            reason = protectedDataPathReason(str(candidate), workspace_root=str(base))
             if reason:
                 raise ValueError(
                     f"访问受保护路径被拒绝（数据根/凭据/执行配置边界）: {reason}"

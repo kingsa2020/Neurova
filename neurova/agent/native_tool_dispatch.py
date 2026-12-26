@@ -29,6 +29,7 @@ logger = get_logger(__name__)
 #: 路径类键：诊断正文同样不许泄露绝对路径（附件图链的先例）。
 FAILURE_DIAGNOSTIC_KEYS = (
     "exit_code",
+    "returncode",
     "stderr",
     "stdout",
     "duration_ms",
@@ -36,14 +37,36 @@ FAILURE_DIAGNOSTIC_KEYS = (
     "context",
     "hint",
     "code",
+    # 非终态信封（park/background）的续行凭据：模型凭 park_id 轮询取回结果。
+    "park_id",
+    "poll_after",
+    "status",
 )
+
+
+def _nonTerminalReason(container: Any) -> Optional[str]:
+    """非终态信封（parked/background/pending）的续行说明（message/hint）。"""
+    if not isinstance(container, dict):
+        return None
+    from neurova.tool_layers.tool_result_contract import TOOL_RESULT_NON_TERMINAL_STATUSES
+
+    status = str(container.get("status") or "").strip().lower()
+    if not container.get("parked") and status not in TOOL_RESULT_NON_TERMINAL_STATUSES:
+        return None
+    for key in ("message", "hint"):
+        text = container.get(key)
+        if text:
+            return str(text)
+    return None
 
 
 def extractFailureReason(raw: Any) -> Optional[str]:
     """从执行面返回值里取出**真实**失败原因（单源提取点）。
 
-    三层依次下探：顶层 `error` → 嵌套 `result.error`（`execute_tool_calls`
-    在参数解析失败等形态下把原因嵌在 `result` 键下）→ 无。
+    依次下探：顶层 `error` → 嵌套 `result.error`（`execute_tool_calls`
+    在参数解析失败等形态下把原因嵌在 `result` 键下）→ 非终态信封的
+    `message`/`hint`（park/background 未完成但仍在跑，必须让模型看到
+    续行说明与 park_id，而不是被兜底串盖成「工具执行失败」）。
     取不到即返回 None，由调用方决定兜底串 —— 兜底串只能是**标题**，
     不得反过来覆盖已存在的正文（那正是本模块要修的蒸发）。
     """
@@ -55,6 +78,10 @@ def extractFailureReason(raw: Any) -> Optional[str]:
     inner = raw.get("result")
     if isinstance(inner, dict) and inner.get("error"):
         return str(inner["error"])
+    for container in (raw, inner):
+        reason = _nonTerminalReason(container)
+        if reason:
+            return reason
     return None
 
 

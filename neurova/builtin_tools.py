@@ -335,6 +335,22 @@ def get_task_name_param_defs() -> Dict[str, Any]:
     return _TASK_NAME_PARAM_DEFS
 
 
+#: taskName* 展示元数据的键集（与注入定义同源；执行层剥离/SSE 过滤共用）。
+TASK_NAME_PARAM_KEYS = frozenset(_TASK_NAME_PARAM_DEFS)
+
+
+def stripTaskNameParams(params: Any) -> Any:
+    """剔除 taskName* 展示元数据并返回新字典（不修改入参）。
+
+    taskName* 是给时间轴 UI 的展示元数据，不是工具真实参数：顶层调用由
+    `agent/loops/base.py` 剥离；经 `tool_call` 元工具转发的**嵌套参数**同样
+    必须剥离，否则会直达严格参数白名单被判「未知参数」。
+    """
+    if not isinstance(params, dict):
+        return params
+    return {key: value for key, value in params.items() if key not in TASK_NAME_PARAM_KEYS}
+
+
 def get_builtin_tool_sandbox_declaration(tool_name: str) -> Optional[bool]:
     """读取工具的 sandbox_required 声明。
 

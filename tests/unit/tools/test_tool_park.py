@@ -216,6 +216,39 @@ class TestToolPark:
 
 
     @pytest.mark.asyncio
+    async def test_parkCompletionQueuesLateHintForOriginatingSession(
+        self, monkeypatch, parkableSsh, fastPark, approvalQueueIsolated
+    ):
+        """park 完成必须向原会话投晚到终态 hint：agent 无法调 REST，模型只能靠它取回结果。"""
+        from neurova.core import turn_context
+
+        seen, release = parkableSsh
+        executor = _makeExecutor()
+        _governanceOff(executor, monkeypatch)
+        token = turn_context._session_id_var.set("sess-park-hint")
+        try:
+            first = await executor._execute_single_tool(
+                "computer_ssh_exec", {"host": PARK_HOST, "command": "sleep 120"})
+        finally:
+            turn_context._session_id_var.reset(token)
+        assert first.get("parked") is True, first
+        parkId = first["park_id"]
+
+        release.set()
+        hints = []
+        for _ in range(200):
+            hints = executor.tool_coordinator.pop_pending_hints("sess-park-hint")
+            if hints:
+                break
+            await asyncio.sleep(0.1)
+
+        assert hints, "park 完成后必须向原会话投递晚到终态 hint"
+        hint = hints[0]
+        assert hint.get("task_id") == parkId
+        assert hint.get("success") is True
+        assert "park-done" in str(hint.get("result"))
+
+    @pytest.mark.asyncio
     async def test_parkWatcherPreservesImplementationRecordSeam(self, monkeypatch):
         executor = _makeExecutor()
         recorded = []

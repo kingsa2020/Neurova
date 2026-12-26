@@ -132,6 +132,68 @@ class TestFailureBodyCarriesDiagnostics:
         )
 
 
+class TestParkedEnvelopeDiagnostics:
+    async def test_parkedEnvelopeKeepsContinuationInfoInToolMessage(self, tmp_path):
+        """park 信封（非终态）不得被兜底串盖成「工具执行失败」：模型需要 park_id 轮询。"""
+        loop = _make_loop(str(tmp_path))
+        agent = loop.agent
+        original = agent.tool_executor.execute_tool
+        parked = {
+            "parked": True,
+            "park_id": "park_abc123",
+            "poll_after": 45,
+            "status": "parked",
+            "tool_name": "computer_shell",
+            "max_wait_s": 800.0,
+            "message": (
+                "命令执行超过 45s 软阈值，已转入后台继续运行；"
+                "请稍后凭 park_id 经 GET /v1/tools/park/park_abc123 轮询取回结果"
+            ),
+        }
+
+        async def _parked(tool_name, params, user_input=""):
+            return parked
+
+        agent.tool_executor.execute_tool = _parked
+        try:
+            tool_msg, _ = await loop._execute_tool_call_worker(_tool_call("x", "call_park"))
+        finally:
+            agent.tool_executor.execute_tool = original
+
+        body = json.loads(tool_msg["content"])
+        assert "工具执行失败" not in str(body.get("error")), body
+        assert "park_abc123" in json.dumps(body, ensure_ascii=False), body
+        assert body.get("park_id") == "park_abc123", body
+
+
+class TestShellExitCodeDiagnostics:
+    async def test_computerShellFailureKeepsReturncode(self, tmp_path):
+        """computer_shell 的退出码键是 returncode：原名单只有 exit_code，模型看不到退出码。"""
+        loop = _make_loop(str(tmp_path))
+        agent = loop.agent
+        original = agent.tool_executor.execute_tool
+
+        async def _shellFail(tool_name, params, user_input=""):
+            return {
+                "success": False,
+                "returncode": 1,
+                "stdout": "",
+                "stderr": "找不到文件\r\n",
+                "command": "dir /b /s *.png",
+                "timeout": 30,
+            }
+
+        agent.tool_executor.execute_tool = _shellFail
+        try:
+            tool_msg, _ = await loop._execute_tool_call_worker(_tool_call("x", "call_shell"))
+        finally:
+            agent.tool_executor.execute_tool = original
+
+        body = json.loads(tool_msg["content"])
+        assert body.get("returncode") == 1, f"退出码未进失败正文: {body}"
+        assert "找不到文件" in str(body.get("stderr")), body
+
+
 class TestReverseLock:
     async def test_removingDiagnosticsMerge_returnsGenericErrorOnly(self, tmp_path, monkeypatch):
         """反向锁：把诊断键名单清空 ⇒ 正文只剩兜底串 ⇒ 上一条用例必然回到红。"""

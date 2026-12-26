@@ -313,6 +313,7 @@ class GovernancePolicy:
         tool_name: str = "shell",
         user_id: Optional[str] = None,
         path_values: Sequence[tuple] = (),
+        workspace_path: str = "",
     ) -> GovernanceResult:
         """对一次工具/命令调用做策略裁决。
 
@@ -405,7 +406,9 @@ class GovernancePolicy:
         # P0-6：多段命令的分段信息透传到裁决结果（审批卡逐段展示）
         _seg_dicts_if_multi = [s.to_dict() for s in segs] if len(segs) > 1 else None
 
-        guard_result = self.engine.guard(tool_name, tool_params)
+        guard_result = self.engine.guard(
+            tool_name, tool_params, workspace_path=workspace_path
+        )
         findings = list(getattr(guard_result, "findings", []) or [])
         if not isinstance(findings, list):
             findings = []
@@ -509,6 +512,7 @@ class GovernancePolicy:
         params: Any,
         user_id: Optional[str] = None,
         scan_all: bool = False,
+        workspace_path: str = "",
     ) -> Optional[GovernanceResult]:
         """工具调用治理评估入口（P0-2 / 评测 M4）。
 
@@ -553,7 +557,8 @@ class GovernancePolicy:
         if not command and not path_values:
             return None
         return self.evaluate(
-            command=command, tool_name=tool_name, user_id=user_id, path_values=path_values
+            command=command, tool_name=tool_name, user_id=user_id,
+            path_values=path_values, workspace_path=workspace_path,
         )
 
     def _sandbox_declaration_verdict(self, tool_name: str) -> Optional["GovernanceResult"]:

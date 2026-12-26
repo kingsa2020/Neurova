@@ -143,6 +143,8 @@ class ToolParkMixin:
         """
         import uuid
 
+        from neurova.core.turn_context import get_turn_session_id
+
         watchers = _implementationParkSymbol("_parkWatchers")
         soft = parkSoftTimeoutSeconds()
         task = asyncio.ensure_future(self._execute_tool_core(tool_name, params))
@@ -157,6 +159,7 @@ class ToolParkMixin:
 
         parkId = f"park_{uuid.uuid4().hex[:12]}"
         pollAfter = max(1, int(soft))
+        sessionId = str(get_turn_session_id() or "")
         _implementationParkSymbol("recordParkResult")(parkId, {
             "park_id": parkId,
             "tool_name": tool_name,
@@ -165,7 +168,9 @@ class ToolParkMixin:
             "poll_after": pollAfter,
             "max_wait_s": parkMaxSeconds(),
         })
-        watcher = asyncio.ensure_future(self._parkWatcher(task, parkId, soft))
+        watcher = asyncio.ensure_future(
+            self._parkWatcher(task, parkId, soft, tool_name, sessionId)
+        )
         watchers[parkId] = watcher
         logger.info("工具 %s 超过 park 软阈值 %.1fs，转后台 park（park_id=%s）",
                     tool_name, soft, parkId)
@@ -178,13 +183,51 @@ class ToolParkMixin:
             "max_wait_s": parkMaxSeconds(),
             "message": (
                 f"命令执行超过 {pollAfter}s 软阈值，已转入后台继续运行；"
-                f"请稍后凭 park_id 经 GET /v1/tools/park/{parkId} 轮询取回结果"
-                f"（上限 {int(parkMaxSeconds())}s，超限诚实失败）"
+                f"完成后结果会自动注入后续上下文（park_id={parkId}，亦可经 "
+                f"GET /v1/tools/park/{parkId} 查询；上限 {int(parkMaxSeconds())}s，"
+                "超限诚实失败）"
             ),
         }
 
+    def _settlePark(
+        self,
+        parkId: str,
+        toolName: str,
+        sessionId: str,
+        entry: Dict[str, Any],
+    ) -> None:
+        """登记 park 终态，并向原会话投晚到终态 hint。
 
-    async def _parkWatcher(self, task: "asyncio.Task", parkId: str, soft: float) -> None:
+        agent 模型没有调 REST 的工具，只有这条下一轮注入通路能把 park 结果/
+        错误带回上下文（与超时转后台同一条 `_pending_hints`，复用单排水点）。
+        """
+        _implementationParkSymbol("recordParkResult")(parkId, entry)
+        if not sessionId:
+            return
+        coordinator = getattr(self, "tool_coordinator", None)
+        if coordinator is None:
+            return
+        try:
+            completed = str(entry.get("status") or "") == "completed"
+            coordinator.recordParkOutcome(
+                toolName,
+                parkId,
+                success=bool(entry.get("success")) if completed else False,
+                session_id=sessionId,
+                result=entry.get("result") if completed else None,
+                error=entry.get("error"),
+            )
+        except Exception:  # noqa: BLE001 - 回灌失败不改变已登记的 park 终态
+            logger.debug("park 终态晚到回灌跳过", exc_info=True)
+
+    async def _parkWatcher(
+        self,
+        task: "asyncio.Task",
+        parkId: str,
+        soft: float,
+        toolName: str = "",
+        sessionId: str = "",
+    ) -> None:
         """park 后台观察者：命令跑完回灌结果（进程内 + 落盘）；超 park 上限诚实失败。"""
         _POLL_DUMP_S = 5.0
         try:
@@ -197,7 +240,7 @@ class ToolParkMixin:
                     await asyncio.wait({task}, timeout=_POLL_DUMP_S)
                 except Exception:  # noqa: BLE001 - 收尸失败不改变超时事实
                     pass
-                _implementationParkSymbol("recordParkResult")(parkId, {
+                self._settlePark(parkId, toolName, sessionId, {
                     "park_id": parkId,
                     "status": "failed",
                     "error": (f"命令超过 park 上限 {int(parkMaxSeconds())}s 仍未完成，"
@@ -208,20 +251,20 @@ class ToolParkMixin:
             try:
                 result, success, _source = task.result()
             except asyncio.CancelledError:
-                _implementationParkSymbol("recordParkResult")(parkId, {
+                self._settlePark(parkId, toolName, sessionId, {
                     "park_id": parkId, "status": "failed",
                     "error": "会话已停止，park 任务取消",
                     "completed_at": datetime.now(timezone.utc).isoformat(),
                 })
                 return
             except Exception as exc:  # noqa: BLE001 - 后台异常如实回灌为失败
-                _implementationParkSymbol("recordParkResult")(parkId, {
+                self._settlePark(parkId, toolName, sessionId, {
                     "park_id": parkId, "status": "failed",
                     "error": f"{type(exc).__name__}: {exc}",
                     "completed_at": datetime.now(timezone.utc).isoformat(),
                 })
                 return
-            _implementationParkSymbol("recordParkResult")(parkId, {
+            self._settlePark(parkId, toolName, sessionId, {
                 "park_id": parkId,
                 "status": "completed",
                 "success": bool(success),
@@ -229,7 +272,7 @@ class ToolParkMixin:
                 "completed_at": datetime.now(timezone.utc).isoformat(),
             })
         except asyncio.CancelledError:
-            _implementationParkSymbol("recordParkResult")(parkId, {
+            self._settlePark(parkId, toolName, sessionId, {
                 "park_id": parkId, "status": "failed",
                 "error": "会话已停止，park 观察者取消",
                 "completed_at": datetime.now(timezone.utc).isoformat(),

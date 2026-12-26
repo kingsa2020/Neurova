@@ -160,28 +160,145 @@ def testFakeIpPlanIsNotDirectConnectable(monkeypatch):
     assert plan.directConnectable is False
 
 
-def testDirectEnginesRejectFakeIpPlan(monkeypatch):
+def testDirectEnginesDoNotPinFakeIpPlan(monkeypatch):
+    """fake-ip 计划不得固定成直连地址：跳过 pin、回落系统代理/解析链路。"""
     from neurova.security.url_guard import PublicUrlResolution
 
     plan = PublicUrlResolution(
         scheme="http", host="public.example", port=80,
         addresses=("198.18.0.5",), directConnectable=False,
     )
-    with pytest.raises(ValueError, match="fake-ip"):
-        http_fetch._urllib_once(
-            "http://public.example/x", "GET", {}, None, 3.0, 1024,
-            resolution=plan,
-        )
+    monkeypatch.setattr(
+        http_fetch, "_pinnedOpener",
+        lambda *_: pytest.fail("fake-ip 计划不得进入固定直连 opener"),
+    )
+
+    class UrllibResponse:
+        status = 200
+        headers = {"Content-Length": "2"}
+
+        def getcode(self):
+            return self.status
+
+        def read(self, size=-1):
+            if getattr(self, "_read", False):
+                return b""
+            self._read = True
+            return b"ok"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    opened = []
+
+    class Opener:
+        def open(self, req, timeout=None):
+            opened.append(req.full_url)
+            return UrllibResponse()
+
+    monkeypatch.setattr(
+        http_fetch.urllib.request, "build_opener",
+        lambda *handlers: Opener(),
+    )
+    result = http_fetch._urllib_once(
+        "http://public.example/x", "GET", {}, None, 3.0, 1024,
+        resolution=plan,
+    )
+    assert result.content == b"ok"
+    assert opened == ["http://public.example/x"]
 
     curl = types.ModuleType("curl_cffi")
     curl.requests = types.ModuleType("curl_cffi.requests")
+    curl_calls = []
+
+    class CurlResponse:
+        status_code = 200
+        headers = {}
+
+        def iter_content(self, chunk_size=None):
+            yield b"ok"
+
+        def close(self):
+            pass
+
+    def request(method, url, **kwargs):
+        curl_calls.append((url, kwargs))
+        return CurlResponse()
+
+    curl.requests.request = request
     monkeypatch.setitem(sys.modules, "curl_cffi", curl)
     monkeypatch.setitem(sys.modules, "curl_cffi.requests", curl.requests)
-    with pytest.raises(ValueError, match="fake-ip"):
-        http_fetch._curl_once(
-            "http://public.example/x", "GET", {}, None, 3.0, 1024,
-            resolution=plan,
-        )
+    result = http_fetch._curl_once(
+        "http://public.example/x", "GET", {}, None, 3.0, 1024,
+        resolution=plan,
+    )
+    assert result.content == b"ok"
+    assert curl_calls and "curl_options" not in curl_calls[0][1]
+    assert "proxies" not in curl_calls[0][1], "fake-ip 计划不得禁用系统代理"
+
+
+def testFetchBytesEnginesDoNotPinFakeIpPlan(monkeypatch):
+    """fetch_bytes 两引擎路径同样跳过 fake-ip 固定直连。"""
+    from neurova.security.url_guard import PublicUrlResolution
+
+    plan = PublicUrlResolution(
+        scheme="http", host="public.example", port=80,
+        addresses=("198.18.0.5",), directConnectable=False,
+    )
+    monkeypatch.setattr(
+        http_fetch, "_pinnedOpener",
+        lambda *_: pytest.fail("fake-ip 计划不得进入固定直连 opener"),
+    )
+
+    class UrllibResponse:
+        code = 200
+        headers = {}
+
+        def read(self):
+            return b"ok"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class Opener:
+        def open(self, req, timeout=None):
+            return UrllibResponse()
+
+    monkeypatch.setattr(
+        http_fetch.urllib.request, "build_opener",
+        lambda *handlers: Opener(),
+    )
+    assert http_fetch._urllib_bytes(
+        "http://public.example/x", "Neurova-Test", 3.0, resolution=plan,
+    )[0] == b"ok"
+
+    curl = types.ModuleType("curl_cffi")
+    curl.requests = types.ModuleType("curl_cffi.requests")
+    curl_calls = []
+
+    class CurlResponse:
+        status_code = 200
+        headers = {}
+        content = b"ok"
+
+    def get(url, **kwargs):
+        curl_calls.append((url, kwargs))
+        return CurlResponse()
+
+    curl.requests.get = get
+    monkeypatch.setitem(sys.modules, "curl_cffi", curl)
+    monkeypatch.setitem(sys.modules, "curl_cffi.requests", curl.requests)
+    assert http_fetch._curl_bytes(
+        "http://public.example/x", "Neurova-Test", 3.0, resolution=plan,
+    )[0] == b"ok"
+    assert curl_calls and "curl_options" not in curl_calls[0][1]
+    assert "proxies" not in curl_calls[0][1], "fake-ip 计划不得禁用系统代理"
 
 
 def testHttpsPinnedConnectionKeepsOriginalSni(monkeypatch):

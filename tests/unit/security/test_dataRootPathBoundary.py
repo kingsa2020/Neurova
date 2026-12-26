@@ -79,6 +79,64 @@ class TestGuardCoversDataRoot:
         outside = str(dataRoot.parent / "user-document.txt")
         assert not ToolGuardEngine().guard("file_read", {"file_path": outside}).should_block
 
+    def testOwnWorkspaceAbsolutePathAllowedWithWorkspaceContext(self, dataRoot):
+        """agent 自身工作区虽在数据根下，凭工作区上下文必须放行。"""
+        workspace = dataRoot / "agent" / "share" / "me" / "workspaces"
+        workspace.mkdir(parents=True)
+        target = workspace / "notes" / "ok.txt"
+
+        result = ToolGuardEngine().guard(
+            "file_read", {"file_path": str(target)}, workspace_path=str(workspace),
+        )
+        assert not result.should_block, [f.rule_id for f in result.findings]
+        assert not [f for f in result.findings if f.rule_id == "protected_path"]
+
+        # 无工作区上下文（旧调用方）仍保持原保护口径
+        legacy = ToolGuardEngine().guard("file_read", {"file_path": str(target)})
+        assert legacy.should_block
+
+    def _protectedInCommand(self, result):
+        return [f for f in result.findings if f.rule_id == "protected_path_in_command"]
+
+    def testOwnWorkspaceCommandTextExemptWithWorkspaceContext(self, dataRoot):
+        """computer_shell 命令文本里的自身工作区路径不得再触发受保护路径裁决。"""
+        workspace = dataRoot / "agent" / "share" / "me" / "workspaces"
+        workspace.mkdir(parents=True)
+
+        result = ToolGuardEngine().guard(
+            "computer_shell",
+            {"command": f'where /r {workspace} "*.png"'},
+            workspace_path=str(workspace),
+        )
+        assert not self._protectedInCommand(result), [
+            f.message for f in self._protectedInCommand(result)
+        ]
+        # 无工作区上下文（旧调用方）仍保持原保护口径
+        legacy = ToolGuardEngine().guard(
+            "computer_shell", {"command": f'where /r {workspace} "*.png"'},
+        )
+        assert self._protectedInCommand(legacy)
+
+        # 引号内带空格的自身工作区路径同样放行，其他 agent 工作区仍受保护
+        spaced = workspace / "a b"
+        spaced.mkdir(parents=True)
+        quoted = ToolGuardEngine().guard(
+            "computer_shell",
+            {"command": f'start msedge "{spaced}\\index.html"'},
+            workspace_path=str(workspace),
+        )
+        assert not self._protectedInCommand(quoted), [
+            f.message for f in self._protectedInCommand(quoted)
+        ]
+
+        other = dataRoot / "agent" / "share" / "other" / "workspaces"
+        blocked = ToolGuardEngine().guard(
+            "computer_shell",
+            {"command": f'dir /b "{other}\\private.txt"'},
+            workspace_path=str(workspace),
+        )
+        assert self._protectedInCommand(blocked)
+
 
 class TestFileToolsRejectProtectedPaths:
     def testFileReadAbsoluteSecretRejected(self, dataRoot):
@@ -143,6 +201,79 @@ class TestFileToolsRejectProtectedPaths:
         assert "matches" not in result
         assert "error" in result
 
+    def testFileListDefaultBaseOwnWorkspaceAllowed(self, dataRoot):
+        """file_list 缺省基准=自身工作区（在数据根下）必须可枚举。"""
+        workspace = dataRoot / "agent" / "share" / "me" / "workspaces"
+        workspace.mkdir(parents=True)
+        (workspace / "note.txt").write_text("own", encoding="utf-8")
+        executor = _executor(workspace)
+
+        result = asyncio.run(executor._execute_file_list({"pattern": "*.txt"}))
+
+        assert "error" not in result, result
+        assert result["files"] == [str(workspace / "note.txt")]
+
+    def testFileListExplicitOwnWorkspaceAllowed(self, dataRoot):
+        workspace = dataRoot / "agent" / "share" / "me" / "workspaces"
+        workspace.mkdir(parents=True)
+        (workspace / "note.txt").write_text("own", encoding="utf-8")
+        executor = _executor(workspace)
+
+        result = asyncio.run(executor._execute_file_list({
+            "pattern": "*.txt", "path": str(workspace),
+        }))
+
+        assert "error" not in result, result
+        assert result["files"] == [str(workspace / "note.txt")]
+
+    def testFileReadAbsoluteOwnWorkspaceAllowed(self, dataRoot):
+        workspace = dataRoot / "agent" / "share" / "me" / "workspaces"
+        workspace.mkdir(parents=True)
+        target = workspace / "note.txt"
+        target.write_text("own", encoding="utf-8")
+        executor = _executor(workspace)
+
+        result = asyncio.run(executor._execute_file_read({
+            "file_path": str(target),
+        }))
+
+        assert result.get("content") == "own", result
+
+    def testFileSearchOwnWorkspaceAllowed(self, dataRoot):
+        workspace = dataRoot / "agent" / "share" / "me" / "workspaces"
+        workspace.mkdir(parents=True)
+        (workspace / "note.txt").write_text("needle", encoding="utf-8")
+        executor = _executor(workspace)
+
+        result = asyncio.run(executor._execute_file_search({
+            "path": str(workspace), "pattern": "needle",
+        }))
+
+        assert "error" not in result, result
+        assert result["matches"][0]["file"].endswith("note.txt")
+
+    def testOwnWorkspaceExemptionStillRejectsSecrets(self, dataRoot):
+        """工作区豁免不越过凭据/其他 agent 边界。"""
+        workspace = dataRoot / "agent" / "share" / "me" / "workspaces"
+        workspace.mkdir(parents=True)
+        linked_file = workspace / "link.txt"
+        link_created = True
+        try:
+            linked_file.symlink_to(dataRoot / ".jwt_secret")
+        except OSError:
+            link_created = False  # Windows 无符号链接特权
+        executor = _executor(workspace)
+
+        secret = asyncio.run(executor._execute_file_read({
+            "file_path": str(dataRoot / ".jwt_secret"),
+        }))
+        assert "error" in secret and secret.get("content") is None
+        if link_created:
+            linked = asyncio.run(executor._execute_file_read({
+                "file_path": str(linked_file),
+            }))
+            assert "error" in linked and linked.get("content") is None
+
 
 class TestFileOperationSkillBoundary:
     def testSkillAbsoluteSecretReadRejected(self, dataRoot, tmp_path):
@@ -178,3 +309,17 @@ class TestFileOperationSkillBoundary:
         res = executor.execute({"operation": "write", "file_path": "a.txt", "content": "ok"})
         assert res.success is True, res.error
         assert (workspace / "a.txt").read_text(encoding="utf-8") == "ok"
+
+    def testSkillAbsoluteOwnWorkspaceAllowed(self, dataRoot):
+        from neurova.skills.builtin.file_operation_executor import FileOperationSkillExecutor
+
+        workspace = dataRoot / "agent" / "share" / "me" / "workspaces"
+        workspace.mkdir(parents=True)
+        executor = FileOperationSkillExecutor(base_dir=str(workspace))
+        target = workspace / "abs.txt"
+        res = executor.execute({
+            "operation": "write", "file_path": str(target), "content": "ok",
+        })
+        assert res.success is True, res.error
+        read = executor.execute({"operation": "read", "file_path": str(target)})
+        assert read.success is True and read.output["content"] == "ok"

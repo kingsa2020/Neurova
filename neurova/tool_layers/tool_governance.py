@@ -195,9 +195,14 @@ class ToolGovernanceMixin:
             # 批 H1：治理预检改走指挥资格组合点（判定单源＋台账行）。渠道门在
             # 本上下文无事实，记 n-a——它的裁决在渠道路由准入已做出；SANDBOX
             # 等 verdict 语义经 decision.raw 原样透传，下方分支不变。
+            # 工作区上下文：自身工作区在受保护数据根内，路径守护凭它放行
+            # 自身工作区（其他 agent / 凭据仍拒）。
+            from neurova.skills.sandbox_root import resolveWorkspaceRoot
+
             decision = resolveCommandAuthority(
                 userId=self._agent_identity()[0], toolName=tool_name,
                 params=governance_params, scanAll=is_mcp,
+                workspacePath=resolveWorkspaceRoot(self._agent),
             )
             verdict = decision.raw
         except Exception as e:

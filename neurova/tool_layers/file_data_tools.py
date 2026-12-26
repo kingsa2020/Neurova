@@ -702,7 +702,9 @@ class FileDataToolsMixin:
 
         p = Path(file_path)
         if p.is_absolute():
-            reason = protectedDataPathReason(str(p))
+            reason = protectedDataPathReason(
+                str(p), workspace_root=self._workspace_base()
+            )
             if reason:
                 return "", (
                     f"访问受保护路径被拒绝（数据根/凭据/执行配置边界）: {reason}"
@@ -748,14 +750,15 @@ class FileDataToolsMixin:
         if ".." in pattern.replace("\\", "/").split("/"):
             return {"error": "pattern 包含 ..，已禁止（防路径穿越）"}
         # 基准目录缺省锚定 agent 工作区（原 "." 按进程 CWD 解析，同事故面）
-        base = params.get("path") or self._workspace_base()
+        workspace_root = self._workspace_base()
+        base = params.get("path") or workspace_root
         recursive = bool(params.get("recursive", True))
 
         try:
             from neurova.security.protected_paths import protectedDataPathReason
 
             if os.path.isabs(pattern):
-                reason = protectedDataPathReason(pattern)
+                reason = protectedDataPathReason(pattern, workspace_root=workspace_root)
                 if reason:
                     return {"error": f"访问受保护路径被拒绝（数据根/凭据/执行配置边界）: {reason}"}
                 # 绝对模式：已单独拒绝 ..，不做基目录约束
@@ -763,7 +766,9 @@ class FileDataToolsMixin:
                 base_abs = None
             else:
                 if os.path.isabs(str(base)):
-                    reason = protectedDataPathReason(str(base))
+                    reason = protectedDataPathReason(
+                        str(base), workspace_root=workspace_root
+                    )
                     if reason:
                         return {"error": f"访问受保护路径被拒绝（数据根/凭据/执行配置边界）: {reason}"}
                 base_abs, err = self._safe_search_base(base)
@@ -826,14 +831,15 @@ class FileDataToolsMixin:
             offset = 0
 
         # 相对基准目录同样锚定 agent 工作区（与文件读写同一解析口径）
+        workspace_root = self._workspace_base()
         if os.path.isabs(path):
             from neurova.security.protected_paths import protectedDataPathReason
 
-            reason = protectedDataPathReason(path)
+            reason = protectedDataPathReason(path, workspace_root=workspace_root)
             if reason:
                 return {"error": f"访问受保护路径被拒绝（数据根/凭据/执行配置边界）: {reason}"}
         else:
-            path = os.path.join(self._workspace_base(), path)
+            path = os.path.join(workspace_root, path)
 
         target, err = self._safe_search_base(path)
         if err:

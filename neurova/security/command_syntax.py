@@ -58,8 +58,25 @@ class CommandAnalysis:
         )
 
 
-#: 输出重定向记号：出现即丧失只读资格（写文件系统）
-_OUTPUT_REDIRECT_TOKENS = frozenset({">", ">>"})
+#: 不写文件系统的重定向记号（仅丢弃 stderr 或把 stderr 并入 stdout）
+_HARMLESS_REDIRECT_TOKENS = frozenset({"2>nul", "2>&1"})
+
+
+def _hasOutputRedirection(argv: Iterable[str]) -> bool:
+    """argv 是否含写文件系统的输出重定向。
+
+    除独立 `>`/`>>` token 外还须覆盖 cmd 的紧凑写法 `>file`/`2>file`/
+    `>>file`（shlex 把它们留成单个 token，旧判据只比 `>"/">>"` 会漏放）；
+    `2>nul`/`2>&1` 不落盘，仍算只读。
+    """
+    for token in argv:
+        if ">" not in token:
+            continue
+        if token.strip().lower() in _HARMLESS_REDIRECT_TOKENS:
+            continue
+        return True
+    return False
+
 
 #: rm/ri 家族的递归删除旗标（小写比较；-r 前缀族一律算递归）
 _RECURSIVE_DELETE_FLAGS = ("-r", "-rf", "-fr", "-ri", "-ir", "-rd", "-dr", "--recursive")
@@ -72,6 +89,10 @@ _READONLY_VERBS = frozenset({
     "env", "printenv", "locale", "free", "uptime", "seq", "basename", "dirname",
     "realpath", "md5sum", "sha256sum", "cksum", "test", "type", "echo", "printf",
     "find", "git", "npm", "pip",
+    # Windows cmd 只读枚举/查询动词（2026-12-24/25 台账：dir/echo/cd 链式枚举
+    # 因 dir/cd/where 不在白名单被只读自动放行漏掉，退化成人工确认）
+    "dir", "cd", "chdir", "where", "findstr", "tree", "tasklist", "ipconfig",
+    "ver", "systeminfo", "fc", "comp",
 })
 
 #: 系统级/不可逆命令动词：命中即危险
@@ -201,12 +222,12 @@ def classifyArgv(argv) -> ArgvVerdict:
     # 2) 只读白名单：动词命中且无输出重定向
     verbLower = verb.lower()
     if verbLower in _READONLY_VERBS or verb in _READONLY_VERBS:
-        if _OUTPUT_REDIRECT_TOKENS & set(argv):
+        if _hasOutputRedirection(argv):
             return ArgvVerdict(ArgvClass.UNKNOWN, "输出重定向（写文件系统）", verb)
         return ArgvVerdict(ArgvClass.READONLY, "只读动词白名单", verb)
 
     # 3) 其余未知（含执行型动词与输出重定向）
-    if _OUTPUT_REDIRECT_TOKENS & set(argv):
+    if _hasOutputRedirection(argv):
         return ArgvVerdict(ArgvClass.UNKNOWN, "输出重定向（写文件系统）", verb)
     return special if special.reason else ArgvVerdict(ArgvClass.UNKNOWN, "动词未列入只读面", verb)
 

@@ -130,9 +130,10 @@ def _curl_bytes(
     except ImportError:
         return None
     kw = {"timeout": timeout, "headers": {"User-Agent": user_agent}, "allow_redirects": False}
-    if resolution is not None and resolution.addresses:
-        if not resolution.directConnectable:
-            raise ValueError("fake-ip 解析结果不能固定为直连地址；请使用可解析到真实 IP 的 DNS")
+    # fake-ip 计划（代理 TUN/DNS 映射段）不是可直连的真实地址：跳过 RESOLVE 固定
+    # 与 proxies={}，回落引擎默认的系统代理/DNS 链路（仍保留上述校验后的方案，
+    # 只是不把 198.18.0.0/15 当真 IP 钉死）。
+    if resolution is not None and resolution.addresses and resolution.directConnectable:
         from curl_cffi import CurlOpt
 
         entries = []
@@ -224,11 +225,10 @@ def _urllib_bytes(
     交还上层循环；其余 HTTPError 照抛（错误可见语义不变）。
     """
     req = urllib.request.Request(url, headers={"User-Agent": user_agent})
-    if resolution is not None and resolution.addresses:
-        if not resolution.directConnectable:
-            raise ValueError("fake-ip 解析结果不能固定为直连地址；请使用可解析到真实 IP 的 DNS")
+    if resolution is not None and resolution.addresses and resolution.directConnectable:
         opener = _pinnedOpener(resolution)
     else:
+        # 无计划 / fake-ip 计划：走系统默认 opener（尊重代理环境与系统解析）
         opener = urllib.request.build_opener(_NoRedirectHandler())
     try:
         with opener.open(req, timeout=timeout) as resp:
@@ -371,9 +371,8 @@ def _curl_once(
     kw: Dict = {"timeout": timeout, "headers": headers, "allow_redirects": False}
     if max_bytes is not None:
         kw["stream"] = True
-    if resolution is not None and resolution.addresses:
-        if not resolution.directConnectable:
-            raise ValueError("fake-ip 解析结果不能固定为直连地址；请使用可解析到真实 IP 的 DNS")
+    # fake-ip 计划不固定直连地址（见 _curl_bytes 注释）：回落引擎默认代理/解析。
+    if resolution is not None and resolution.addresses and resolution.directConnectable:
         from curl_cffi import CurlOpt
 
         resolveEntries = []
@@ -428,11 +427,10 @@ def _urllib_once(
     交上层循环；4xx/5xx 状态透明返回（体按上限读取供诊断），不代判成败。
     """
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    if resolution is not None and resolution.addresses:
-        if not resolution.directConnectable:
-            raise ValueError("fake-ip 解析结果不能固定为直连地址；请使用可解析到真实 IP 的 DNS")
+    if resolution is not None and resolution.addresses and resolution.directConnectable:
         opener = _pinnedOpener(resolution)
     else:
+        # 无计划 / fake-ip 计划：走系统默认 opener（尊重代理环境与系统解析）
         opener = urllib.request.build_opener(_NoRedirectHandler())
     try:
         with opener.open(req, timeout=timeout) as resp:

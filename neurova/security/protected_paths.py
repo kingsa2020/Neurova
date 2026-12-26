@@ -75,11 +75,34 @@ def protectedDataPaths() -> List[str]:
     return list(_protectedDataPathsCached(dataRootEnv, hooksEnv))
 
 
-def protectedDataPathReason(path: str) -> Optional[str]:
+def isWorkspaceExemptPath(path: str, protected_root: str, workspace_root: str) -> bool:
+    """路径落在受保护根内但属于 agent 自身工作区时返回 True。
+
+    仅当工作区是受保护根的**严格子目录**（生产为
+    `data/agent/<属主>/<agent>/workspaces`）时生效；工作区等于/包含受保护根
+    一律不放宽。路径按解析后的真实路径比较，工作区内指向外部的符号链接
+    不会被豁免。
+    """
+    if not path or not protected_root or not workspace_root:
+        return False
+    try:
+        workspace = Path(workspace_root).resolve()
+        root = Path(protected_root).resolve()
+        candidate = Path(path).resolve()
+    except Exception:  # noqa: BLE001 - 解析失败按不受豁免处理（fail-closed）
+        return False
+    if workspace == root or not _isUnder(str(workspace), str(root)):
+        return False
+    return _isUnder(str(candidate), str(workspace))
+
+
+def protectedDataPathReason(path: str, *, workspace_root: str = "") -> Optional[str]:
     """路径命中受保护面时返回原因标签；空值/普通路径返回 None。
 
     判定看展开/绝对化后的路径与拿到的原串，且对敏感文件按 basename 兜底
     （防 `data/../data/.jwt_secret` 这类别名写法与外部散落的同名配置文件）。
+    `workspace_root` 传入 agent 自身工作区根时，工作区内路径不再因落在
+    数据根下被拒（凭据文件名与其他受保护根仍照常拒绝）。
     """
     if not path:
         return None
@@ -100,8 +123,13 @@ def protectedDataPathReason(path: str) -> Optional[str]:
             resolved = ""
         for probe in (candidate, resolved):
             for root in protectedDataPaths():
-                if _isUnder(probe, root):
-                    return root
+                if not _isUnder(probe, root):
+                    continue
+                if workspace_root and isWorkspaceExemptPath(
+                    resolved or probe, root, workspace_root
+                ):
+                    continue
+                return root
     return None
 
 

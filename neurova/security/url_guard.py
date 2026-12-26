@@ -30,8 +30,9 @@ SSRF_ALLOWLIST_ENV = "NEUROVA_SSRF_ALLOWLIST"
 
 # 显式阻断网段表（刻意不含 198.18.0.0/15——Clash 等代理 fake-ip 模式的
 # 标准网段，代理用户的全部域名解析都落在这里；拦截会让开代理的环境
-# 完全不可用。判定层允许该段供代理配置使用；直连引擎会把对应计划标为
-# directConnectable=False 并拒绝，避免把 fake-ip 当真 IP 固定）
+# 完全不可用。判定层允许该段供代理配置使用；连接计划会把对应地址标为
+# directConnectable=False，HTTP 引擎据此跳过 IP 固定并回落系统代理/解析
+# 链路，避免把 fake-ip 当成真实 IP 钉死）
 BLOCKED_NETS = [
     ipaddress.ip_network(c)
     for c in (
@@ -84,7 +85,12 @@ def _hostTrusted(host: str, trusted_hosts: Optional[Iterable[str]]) -> bool:
 
 @dataclass(frozen=True)
 class PublicUrlResolution:
-    """一次校验得到的连接计划；地址集必须原样交给 HTTP 引擎，禁止二次解析。"""
+    """一次校验得到的连接计划。
+
+    directConnectable=True 时地址集必须原样交给 HTTP 引擎固定使用，禁止二次
+    解析；False（fake-ip 代理网段）时引擎不得把该地址固定为直连目标，应跳过
+    固定并沿用系统代理/解析链路。
+    """
 
     scheme: str
     host: str

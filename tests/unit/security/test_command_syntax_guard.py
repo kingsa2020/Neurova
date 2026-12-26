@@ -45,9 +45,33 @@ class TestClassifyArgv(unittest.TestCase):
             ("git", "diff", "HEAD~1"),
             ("pip", "list"),
             ("npm", "ls"),
+            # Windows cmd 只读枚举/查询动词（2026-12-24/25 台账：dir/echo 链被判非只读）
+            ("dir", "/b"),
+            ("cd",),
+            ("where", "python"),
+            ("findstr", "needle", "a.txt"),
+            ("tree",),
+            ("tasklist",),
         ]
         for argv in cases:
             self.assertEqual(classifyArgv(argv).classification, ArgvClass.READONLY, argv)
+
+    def test_output_redirection_without_space_disqualifies_readonly(self):
+        """cmd 允许 `>file` 不带空格；只认独立 `>` token 的旧判据会放行写文件。"""
+        self.assertEqual(
+            classifyArgv(("echo", "hi", ">out.txt")).classification, ArgvClass.UNKNOWN
+        )
+        self.assertEqual(
+            classifyArgv(("dir", "/b", ">>list.txt")).classification, ArgvClass.UNKNOWN
+        )
+        # 仅丢弃 stderr/合并流的重定向不写文件系统，仍算只读
+        self.assertEqual(
+            classifyArgv(("dir", "/b", "ai-news", "2>nul")).classification,
+            ArgvClass.READONLY,
+        )
+        self.assertEqual(
+            classifyArgv(("dir", "/b", "2>&1")).classification, ArgvClass.READONLY
+        )
 
     def test_destructive_recursive_delete(self):
         cases = [
@@ -220,6 +244,27 @@ class TestReadonlyArgvAutoallow(unittest.TestCase):
         ):
             result = policy.evaluate("cat /etc/shadow", tool_name="exec_command")
         self.assertNotEqual(result.decision, GovernanceDecision.ALLOW)
+
+    def test_enabled_autoallows_windowsEnumerationChain(self):
+        """2026-12-24/25 台账现场：dir/echo/cd 链式枚举命令在只读自动放行开时应 ALLOW。"""
+        policy = self._policy()
+        with patch(
+            "neurova.security.governance_settings.resolve_flag", return_value=True
+        ):
+            first = policy.evaluate(
+                "dir /b & echo --- & dir /b ai-news 2>nul & echo --- & dir /b *.html 2>nul",
+                tool_name="computer_shell",
+            )
+            second = policy.evaluate(
+                "cd & echo --- & dir /b /s /a-d *.png *.jpg *.jpeg 2>nul",
+                tool_name="computer_shell",
+            )
+            wrote = policy.evaluate(
+                "dir /b >listing.txt", tool_name="computer_shell"
+            )
+        self.assertEqual(first.decision, GovernanceDecision.ALLOW, first.reasons)
+        self.assertEqual(second.decision, GovernanceDecision.ALLOW, second.reasons)
+        self.assertEqual(wrote.decision, GovernanceDecision.ASK, "重定向写文件不得免审批")
 
 
 if __name__ == "__main__":

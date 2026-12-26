@@ -443,6 +443,25 @@ class ToolCoordinator:
             "error": error,
         })
 
+    def recordParkOutcome(self, tool_name: str, park_id: str, *,
+                          success: bool, session_id: Optional[str] = None,
+                          result: Any = None, error: Optional[str] = None) -> None:
+        """把 park 后台任务的终态投进同一条晚到通路（复用 `_pending_hints`）。
+
+        agent 模型没有调 REST 的工具，park 信封里的 ``/v1/tools/park/{id}``
+        只能由外部调用方取回；回合内要读回结果，必须同理走这条下一轮注入的
+        通路。``kind="park"`` 与后台超时/带外批准同排水点、同丢单语义。
+        """
+        self._queueHint({
+            "kind": "park",
+            "task_id": park_id,
+            "tool_name": tool_name,
+            "session_id": session_id,
+            "success": success,
+            "result": result,
+            "error": error,
+        })
+
     def _queueHint(self, hint: Dict[str, Any]) -> bool:
         """把一条晚到终态放进队列——**有会话归属**才放得进去。
 

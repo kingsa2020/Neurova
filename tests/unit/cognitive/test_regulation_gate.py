@@ -253,6 +253,74 @@ class RegulationGateExecutionInterceptionTest(unittest.TestCase):
         self.assertTrue(result.get("success"))
         self.assertEqual(calls, ["good_tool"])
 
+    def _executorWithRealHook(self, calls):
+        """保留真实 on_tool_executed 钩子，观测元认知台账是否被拒绝污染。"""
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        from neurova.tool_executor import ToolExecutor
+
+        executor = ToolExecutor(SimpleNamespace(config=SimpleNamespace(agent_id=AGENT)))
+
+        async def core(name, params):
+            calls.append(name)
+            return {"success": True, "output": "core-executed"}, True, "builtin"
+
+        async def run_with_timeout(name, operation, **kwargs):
+            return await operation
+
+        executor._governance_precheck = AsyncMock(return_value=None)
+        executor._sandbox_scope = lambda *args: nullcontext()
+        executor._execute_tool_core = core
+        executor.tool_coordinator = SimpleNamespace(run_with_timeout=run_with_timeout)
+        return executor
+
+    def _toolEventCount(self, tool):
+        return len(get_meta_ledger(AGENT).list_events(agent_id=AGENT, limit=1000))
+
+    def test_gateBlockedCallNotRecordedAsToolFailure(self):
+        """调控门拦截是裁决不是故障：finally 必须拿到带 metacog_advisory 的结果。"""
+        _seed_avoid_lesson()
+        os.environ["NEUROVA_METACOG_GATE"] = "1"
+        executor = self._executorWithRealHook([])
+        before = self._toolEventCount("bad_tool")
+
+        result = self._run(executor, tool="bad_tool")
+
+        self.assertIn("metacog_advisory", result)
+        self.assertEqual(
+            self._toolEventCount("bad_tool"),
+            before,
+            "调控门拦截不得以 result=None 进入 on_tool_executed 记成工具失败",
+        )
+
+    def test_monotonicGuardBlockedCallNotRecordedAsToolFailure(self):
+        """单调守卫拦截同理：result 必须带 governance 键，不计工具故障。"""
+        from neurova.security.monotonic_guard import GuardVerdict, get_monotonic_guards
+
+        class DenyAll:
+            rule_id = "test_deny_all"
+
+            def check(self, tool_name, params, user_id=None):
+                return GuardVerdict.DENY
+
+        executor = self._executorWithRealHook([])
+        before = self._toolEventCount("denied_tool")
+        disposer = get_monotonic_guards().register(DenyAll())
+        try:
+            result = self._run(executor, tool="denied_tool")
+        finally:
+            disposer()
+
+        self.assertFalse(result.get("success"))
+        self.assertEqual(result.get("governance", {}).get("source"), "monotonic_guard")
+        self.assertEqual(
+            self._toolEventCount("denied_tool"),
+            before,
+            "单调守卫拦截不得以 result=None 进入 on_tool_executed 记成工具失败",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

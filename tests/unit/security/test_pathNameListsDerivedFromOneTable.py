@@ -46,7 +46,9 @@ EVASION = GuardThreatCategory.SHELL_EVASION
 #: 的常驻红（形态集 239 的反向：取值没落在分歧点上）。现取值经探针实证：同一条矩阵在
 #: Windows 家目录、临时目录、`/var/tmp` 三种形状下逐名一致。
 #: 值不必真实存在——这一族判据问的是"这个键的值进不进命令扫描面"，不碰文件系统。
-SAFE_PATH = r"/var/tmp/neurova_b62/readme\x41.txt"
+#: 形状须是**真转义写法**（前导词边界）：`\xHH` 正则带前导边界后，路径段名形状
+#: （`Users\xccoo`、`readme\x41`）不再算转义——取样点用空白隔开。
+SAFE_PATH = r"/var/tmp/neurova_b62/readme \x41.txt"
 
 #: 12 个"看起来都该算路径"的名字：清单 2 ＋ 正则字面 2 个额外的 ＋ 别名表 5 ＋ 现场还常见的 3 个。
 PATHISH_NAMES = ("file_path", "path", "dir", "file", "filename", "filepath", "filePath",
