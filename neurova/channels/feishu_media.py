@@ -88,6 +88,7 @@ class MediaMixin:
         self,
         file_path: str,
         file_type: str = "stream",
+        duration_ms: int = 0,
     ) -> Optional[str]:
         """
         上传文件
@@ -95,6 +96,7 @@ class MediaMixin:
         参数:
             file_path: 文件路径
             file_type: 文件类型 (opus, mp4, pdf, doc, xls, ppt, stream)
+            duration_ms: 音频/视频时长（毫秒，可选；不传则飞书不展示具体时长）
 
         返回:
             str: file_key
@@ -116,14 +118,22 @@ class MediaMixin:
             with open(file_path, "rb") as f:
                 file_content = f.read()
 
+            formData = {
+                "file_type": file_type,
+                "file_name": os.path.basename(file_path),
+            }
+            try:
+                durationValue = int(duration_ms or 0)
+            except (TypeError, ValueError):
+                durationValue = 0
+            if durationValue > 0:
+                formData["duration"] = str(durationValue)
+
             # 上传文件（真 multipart；同步 requests 下沉工作线程，别堵事件循环）
             response = await asyncio.to_thread(
                 self._feishu_multipart,
                 "/im/v1/files",
-                {
-                    "file_type": file_type,
-                    "file_name": os.path.basename(file_path),
-                },
+                formData,
                 {"file": (os.path.basename(file_path), file_content, mime_type)},
             )
 

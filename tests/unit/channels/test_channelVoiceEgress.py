@@ -32,6 +32,7 @@ from tests import ast_scan as _astScan  # noqa: E402
 from neurova.channels.voice_egress import (  # noqa: E402
     VOICE_OUT_AUDIO_FILE,
     VOICE_OUT_NONE,
+    VOICE_OUT_VOICE_BUBBLE,
     VoiceReply,
     resolveVoiceReply,
 )
@@ -247,13 +248,26 @@ class TestDeclaredCapabilityMustBeImplemented:
             for clsNode in [n for n in tree.body if isinstance(n, ast.ClassDef)]:
                 mode = None
                 for stmt in clsNode.body:
-                    if isinstance(stmt, ast.Assign) and any(
-                        isinstance(t, ast.Name) and t.id in cls._MODE_ATTRS for t in stmt.targets
+                    # 声明常见带类型注解（voiceOutMode: str = ... → ast.AnnAssign），
+                    # 只认 Assign 的旧扫描会把清单漏成空集（守卫空转变摆设）。
+                    if isinstance(stmt, ast.Assign):
+                        targets, value = stmt.targets, stmt.value
+                    elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+                        targets, value = [stmt.target], stmt.value
+                    else:
+                        continue
+                    if any(
+                        isinstance(t, ast.Name) and t.id in cls._MODE_ATTRS for t in targets
                     ):
-                        mode = _constName(stmt.value)
-                if mode in {VOICE_OUT_AUDIO_FILE}:
+                        mode = _constName(value)
+                if mode in {VOICE_OUT_AUDIO_FILE, VOICE_OUT_VOICE_BUBBLE}:
                     out.append((clsNode.name, ref.path, mode))
         return out
+
+    def test_declaredVoiceBubbleAdapterIsDetected(self):
+        """反向对照：凭文字声明 voice_bubble 也能被清单抓到（否则扩集合等于空转）。"""
+        names = {cls_name for cls_name, _path, mode in self._declarations() if mode == VOICE_OUT_VOICE_BUBBLE}
+        assert names, "没有任何适配器声明 voice_bubble——声明能力清单扫描失真"
 
     def test_everyDeclaringAdapterReadsTheFilePath(self):
         offenders = []
@@ -338,23 +352,70 @@ class TestFeishuEgressIsReal:
         return adapter
 
     @pytest.mark.asyncio
-    async def test_voiceSendUploadsThenSendsFileMessage(self, tmp_path):
+    async def test_voiceSendUploadsOpusThenSendsAudioMessage(self, tmp_path, monkeypatch):
+        """语音气泡：ffmpeg 转 opus → 上传 file_type=opus → 发 msg_type=audio。"""
         server, seen, thread = self._stubServer()
+        captured = {}
         try:
             base = f"http://127.0.0.1:{server.server_address[1]}"
             wav = _makeWav(tmp_path / "tts_sess-1_1700000009.wav")
             adapter = self._adapter(base)
 
+            def fakeEncode(inPath, outPath, timeout=60):
+                captured["in"] = str(inPath)
+                captured["out"] = str(outPath)
+                pathlib.Path(outPath).write_bytes(b"OggS-fake-opus")
+                return True, "", 2500
+
+            monkeypatch.setattr("neurova.core.ffmpeg.encodeVoiceOpus", fakeEncode, raising=False)
+
             mid = await adapter.send_message("oc_1", "", "voice", file_path=str(wav))
 
             assert mid == "om_1", f"语音发送没拿到消息号（实得 {mid!r}）"
-            # 按后缀比：`api_base` 含 /open-apis 前缀（生产就是这么拼的），判据不该把它写死
             hops = [s["path"].split("?")[0].rsplit("/im/", 1)[-1] for s in seen]
             assert hops == ["v1/files", "v1/messages"], f"两跳顺序/路径不对：{[s['path'] for s in seen]}"
+            uploadBody = seen[0]["body"]
             assert seen[0]["content_type"].startswith("multipart/form-data"), "上传不是 multipart"
-            assert b"fk_1" in seen[1]["body"], "文件消息没带上上传回来的 file_key"
+            assert captured.get("in") == str(wav), "转码输入不是回合 TTS 产物"
+            assert b"OggS-fake-opus" in uploadBody, "上传的不是转码后的 opus 内容"
+            assert b'name="file_type"' in uploadBody and b"\r\n\r\nopus\r\n" in uploadBody, (
+                "上传 file_type 不是 opus"
+            )
+            assert b'name="duration"' in uploadBody and b"2500" in uploadBody, "上传未带时长（毫秒）"
+            assert b"fk_1" in seen[1]["body"], "语音消息没带上上传回来的 file_key"
+            assert b'"msg_type": "audio"' in seen[1]["body"] or b'"msg_type":"audio"' in seen[1]["body"], (
+                "第二条消息的 msg_type 不是 audio"
+            )
+            assert not pathlib.Path(captured["out"]).exists(), "临时 opus 文件未清理"
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+    @pytest.mark.asyncio
+    async def test_bubbleTranscodeFailureFallsBackToAudioFile(self, tmp_path, monkeypatch):
+        """转码失败（如 ffmpeg 不可用）→ 回退音频文件消息，仍送达不装死。"""
+        server, seen, thread = self._stubServer()
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            wav = _makeWav(tmp_path / "tts_sess-1_1700000010.wav")
+            adapter = self._adapter(base)
+
+            def brokenEncode(inPath, outPath, timeout=60):
+                return False, "ffmpeg 不可用", 0
+
+            monkeypatch.setattr("neurova.core.ffmpeg.encodeVoiceOpus", brokenEncode, raising=False)
+
+            mid = await adapter.send_message("oc_1", "", "voice", file_path=str(wav))
+
+            assert mid == "om_1", f"降级文件消息未送达（实得 {mid!r}）"
+            hops = [s["path"].split("?")[0].rsplit("/im/", 1)[-1] for s in seen]
+            assert hops == ["v1/files", "v1/messages"], f"降级跳数不对：{[s['path'] for s in seen]}"
+            assert b'name="file_type"' in seen[0]["body"] and b"\r\n\r\nstream\r\n" in seen[0]["body"], (
+                "降级上传的 file_type 不是 stream"
+            )
             assert b'"msg_type": "file"' in seen[1]["body"] or b'"msg_type":"file"' in seen[1]["body"], (
-                "第二条消息的 msg_type 不是 file"
+                "降级消息的 msg_type 不是 file"
             )
         finally:
             server.shutdown()
@@ -377,7 +438,7 @@ class TestFeishuEgressIsReal:
             thread.join(timeout=5)
 
     def test_declaringModeIsBackedByAnUploadCall(self):
-        """AST 反查：声明 audio_file 的适配器，其语音分支必须真调用上传面。"""
+        """AST 反查：声明 voice_bubble 的适配器，其语音分支必须真调用上传面。"""
         src = (CHANNELS / "feishu.py").read_text(encoding="utf-8")
         tree = parseSource(src)
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "FeishuAdapter")
@@ -391,9 +452,13 @@ class TestFeishuEgressIsReal:
 
 
 def _constName(node):
-    """取常量引用名（`VOICE_OUT_AUDIO_FILE` 或字符串字面量）。"""
+    """取常量引用名对应**取值**（`VOICE_OUT_*` 名 → 实际模式串）或字符串字面量。"""
     if isinstance(node, ast.Name):
-        return node.id
+        return {
+            "VOICE_OUT_NONE": VOICE_OUT_NONE,
+            "VOICE_OUT_AUDIO_FILE": VOICE_OUT_AUDIO_FILE,
+            "VOICE_OUT_VOICE_BUBBLE": VOICE_OUT_VOICE_BUBBLE,
+        }.get(node.id, node.id)
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     return None

@@ -19,12 +19,14 @@ import asyncio
 import hmac
 import inspect
 import json
+import os
+import tempfile
 from neurova.core.logger import get_logger
 from typing import Any, Dict, Optional
 
 from neurova.channels.feishu_auth import AuthMixin
 from neurova.channels.feishu_media import MediaMixin
-from neurova.channels.voice_egress import VOICE_MESSAGE_TYPE, VOICE_OUT_AUDIO_FILE
+from neurova.channels.voice_egress import VOICE_MESSAGE_TYPE, VOICE_OUT_VOICE_BUBBLE
 from neurova.channels.voice_ingress import (
     AUDIO_BYTES_KEY,
     INBOUND_VOICE_PLACEHOLDER,
@@ -54,10 +56,10 @@ class FeishuAdapter(AuthMixin, MediaMixin, ChannelAdapter):
     tenant token 管理在此 Mixin（此前该 Mixin 与 MediaMixin 均为孤儿）。
     """
 
-    # 语音出站：以**音频文件**形式送达（上传拿 file_key → msg_type="file"）。
-    # 刻意不声明 voice_bubble：那条要求 opus 且有大小/时长约束，而本仓 TTS 产物是 WAV、
-    # 没有转码链路——与其把"能发语音气泡"写成假事实，不如以文件形式真送出去。
-    voiceOutMode: str = VOICE_OUT_AUDIO_FILE
+    # 语音出站：原生语音气泡（TTS 产物 → ffmpeg/libopus 转 opus → 上传
+    # file_type=opus 拿 file_key → msg_type="audio" 发 {"file_key": ...}）。
+    # 转码失败（ffmpeg 不可用/非零退出）时回退音频文件消息（仍可播放）。
+    voiceOutMode: str = VOICE_OUT_VOICE_BUBBLE
 
     # 飞书服务台原生事件：ticket.stage 1(机器人)→2(人工) 即人工接管开始；
     # stage=2 且 status 进入关闭态（50/51/52）即结束。无 Helpdesk 订阅时不产生事件。
@@ -570,7 +572,7 @@ class FeishuAdapter(AuthMixin, MediaMixin, ChannelAdapter):
         if message_type == VOICE_MESSAGE_TYPE:
             # 语音回发走自己的上传+发送路（纯 HTTP），不进 lark SDK 分支——
             # 语音产物不是文本，分片/AT 注入那套对它无意义。
-            return await self._sendAudioFile(chat_id, str(kwargs.get("file_path") or ""), kwargs)
+            return await self._sendVoice(chat_id, str(kwargs.get("file_path") or ""), kwargs)
         try:
             import lark_oapi as lark
             from lark_oapi.api.im.v1 import (
@@ -625,6 +627,77 @@ class FeishuAdapter(AuthMixin, MediaMixin, ChannelAdapter):
             logger.exception("Feishu send error: %s", e)
             return None
 
+    async def _sendVoice(
+        self,
+        chat_id: str,
+        file_path: str,
+        kwargs: Dict[str, Any],
+    ) -> Optional[str]:
+        """语音出站入口：先试原生语音气泡，失败回退音频文件消息。"""
+        if not file_path or not os.path.isfile(file_path):
+            logger.error("飞书语音出站：音频文件不在位（%r）", file_path)
+            return None
+        msgId = await self._sendVoiceBubble(chat_id, file_path, kwargs)
+        if msgId:
+            return msgId
+        logger.warning("飞书语音气泡未送达，回退音频文件消息：%s", os.path.basename(file_path))
+        return await self._sendAudioFile(chat_id, file_path, kwargs)
+
+    async def _sendVoiceBubble(
+        self,
+        chat_id: str,
+        file_path: str,
+        kwargs: Dict[str, Any],
+    ) -> Optional[str]:
+        """把回合的 TTS 产物作为飞书原生语音气泡送达。
+
+        飞书要求 opus（libopus / 单声道 / 16kHz）上传 file_type="opus" 拿
+        file_key，再以 msg_type="audio" 发 {"file_key": ...}。转码在本地
+        用 ffmpeg 完成，临时 opus 用完即删；任一环节失败返回 None（由
+        `_sendVoice` 回退音频文件消息），不装成功。
+        """
+        from neurova.core.ffmpeg import encodeVoiceOpus
+
+        fd, opusPath = tempfile.mkstemp(suffix=".opus", prefix="neurova_voice_")
+        os.close(fd)
+        try:
+            ok, err, durationMs = await asyncio.to_thread(encodeVoiceOpus, file_path, opusPath)
+            if not ok:
+                logger.warning("飞书语音气泡转码失败（%s）: %s", os.path.basename(file_path), err)
+                return None
+            file_key = await self.upload_file(opusPath, file_type="opus", duration_ms=durationMs)
+            if not file_key:
+                logger.error("飞书语音气泡：opus 上传失败（%s）", os.path.basename(file_path))
+                return None
+            try:
+                response = await asyncio.to_thread(
+                    self._feishu_post,
+                    "/im/v1/messages",
+                    {
+                        "receive_id": chat_id,
+                        "msg_type": "audio",
+                        "content": json.dumps({"file_key": file_key}),
+                    },
+                    params={"receive_id_type": kwargs.get("receive_id_type") or "chat_id"},
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.exception("飞书语音气泡：发送请求异常: %s", e)
+                return None
+            if response.get("code") != 0:
+                logger.error("飞书语音气泡：消息发送被拒 %s", response)
+                return None
+            msgId = str((response.get("data") or {}).get("message_id") or "")
+            logger.info(
+                "飞书语音气泡已送达：file_key=%s message_id=%s duration_ms=%s",
+                file_key, msgId, durationMs,
+            )
+            return msgId or file_key
+        finally:
+            try:
+                os.unlink(opusPath)
+            except OSError:
+                pass
+
     async def _sendAudioFile(
         self,
         chat_id: str,
@@ -637,8 +710,6 @@ class FeishuAdapter(AuthMixin, MediaMixin, ChannelAdapter):
         不能拿"发了"回执糊过去（语音在渠道链上最容易假成功：文本发出去了，
         对方却永远收不到那条音频）。
         """
-        import os
-
         if not file_path or not os.path.isfile(file_path):
             logger.error("飞书语音出站：音频文件不在位（%r）", file_path)
             return None

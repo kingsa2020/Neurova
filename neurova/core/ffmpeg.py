@@ -21,6 +21,7 @@ import asyncio
 import hashlib
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -366,3 +367,45 @@ def mix_bgm(ffmpeg: str, main_path, bgm_path, out_path, has_audio: bool,
         return False, str(e)[:200]
     ok = proc.returncode == 0 and Path(out_path).is_file()
     return ok, "" if ok else (proc.stderr or b"")[-200:].decode(errors="ignore")
+
+
+# ── 飞书语音气泡：TTS 产物 → opus（libopus / 单声道 / 16kHz） ──────────────
+
+_DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+
+
+def _parseDurationMs(text: str) -> int:
+    """从 ffmpeg 日志文本取时长（毫秒）；取不到返回 0（上传 duration 字段可选）。"""
+    match = _DURATION_RE.search(text or "")
+    if not match:
+        return 0
+    hours, minutes, seconds = int(match.group(1)), int(match.group(2)), float(match.group(3))
+    return int(round((hours * 3600 + minutes * 60 + seconds) * 1000))
+
+
+def encodeVoiceOpus(input_path, output_path, timeout: int = 60) -> "tuple[bool, str, int]":
+    """把 TTS 音频转成飞书语音气泡要求的 opus（libopus / 单声道 / 16kHz）。
+
+    返回 (ok, errTail, durationMs)。ffmpeg 不可得/转码失败/空产物一律
+    (False, 原因, 0)，由调用方回退音频文件消息；不抛。
+    """
+    ffmpeg = resolve_ffmpeg_path()
+    if not ffmpeg:
+        return False, "ffmpeg 不可用", 0
+    cmd = [
+        ffmpeg, "-y", "-hide_banner", "-i", str(input_path),
+        "-vn", "-c:a", "libopus", "-ac", "1", "-ar", "16000", "-b:a", "32k",
+        str(output_path),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
+    except Exception as e:  # noqa: BLE001 — 转码失败回退由调用方处理
+        return False, str(e)[:200], 0
+    stderr = (proc.stderr or b"").decode(errors="ignore")
+    try:
+        size = Path(output_path).stat().st_size
+    except OSError:
+        size = 0
+    if proc.returncode != 0 or size <= 0:
+        return False, (stderr[-200:] or f"ffmpeg rc={proc.returncode}"), 0
+    return True, "", _parseDurationMs(stderr)
