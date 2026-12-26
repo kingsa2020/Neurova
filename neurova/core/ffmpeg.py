@@ -383,18 +383,21 @@ def _parseDurationMs(text: str) -> int:
     return int(round((hours * 3600 + minutes * 60 + seconds) * 1000))
 
 
-def encodeVoiceOpus(input_path, output_path, timeout: int = 60) -> "tuple[bool, str, int]":
-    """把 TTS 音频转成飞书语音气泡要求的 opus（libopus / 单声道 / 16kHz）。
+def encodeVoiceOpus(input_path, output_path, timeout: int = 60,
+                    sampleRate: int = 16000, bitrate: str = "32k") -> "tuple[bool, str, int]":
+    """把 TTS 音频转成 opus（libopus / 单声道）。
 
-    返回 (ok, errTail, durationMs)。ffmpeg 不可得/转码失败/空产物一律
-    (False, 原因, 0)，由调用方回退音频文件消息；不抛。
+    飞书语音气泡要求 16kHz；Discord 语音消息客户端用 48kHz 32kbps OGG Opus，
+    由调用方传 ``sampleRate=48000`` 覆盖。返回 (ok, errTail, durationMs)；
+    ffmpeg 不可得/转码失败/空产物一律 (False, 原因, 0)，不抛。
     """
     ffmpeg = resolve_ffmpeg_path()
     if not ffmpeg:
         return False, "ffmpeg 不可用", 0
     cmd = [
         ffmpeg, "-y", "-hide_banner", "-i", str(input_path),
-        "-vn", "-c:a", "libopus", "-ac", "1", "-ar", "16000", "-b:a", "32k",
+        "-vn", "-c:a", "libopus", "-ac", "1", "-ar", str(int(sampleRate)),
+        "-b:a", str(bitrate),
         str(output_path),
     ]
     try:
@@ -409,3 +412,67 @@ def encodeVoiceOpus(input_path, output_path, timeout: int = 60) -> "tuple[bool, 
     if proc.returncode != 0 or size <= 0:
         return False, (stderr[-200:] or f"ffmpeg rc={proc.returncode}"), 0
     return True, "", _parseDurationMs(stderr)
+
+
+def encodeVoiceAmr(input_path, output_path, timeout: int = 60) -> "tuple[bool, str, int]":
+    """把 TTS 音频转成企业微信语音消息要求的 AMR-NB（libopencore_amrnb /
+    单声道 / 8000Hz / 12.2kbps）。返回 (ok, errTail, durationMs)，不抛。"""
+    ffmpeg = resolve_ffmpeg_path()
+    if not ffmpeg:
+        return False, "ffmpeg 不可用", 0
+    cmd = [
+        ffmpeg, "-y", "-hide_banner", "-i", str(input_path),
+        "-vn", "-c:a", "libopencore_amrnb", "-ac", "1", "-ar", "8000",
+        "-b:a", "12.2k", "-f", "amr", str(output_path),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
+    except Exception as e:  # noqa: BLE001
+        return False, str(e)[:200], 0
+    stderr = (proc.stderr or b"").decode(errors="ignore")
+    try:
+        size = Path(output_path).stat().st_size
+    except OSError:
+        size = 0
+    if proc.returncode != 0 or size <= 0:
+        return False, (stderr[-200:] or f"ffmpeg rc={proc.returncode}"), 0
+    return True, "", _parseDurationMs(stderr)
+
+
+def audioWaveform(input_path, maxPoints: int = 256, timeout: int = 60) -> bytes:
+    """生成 Discord 语音消息的 waveform（每 100ms 至多 1 字节，最多 256 点）。
+
+    解码为 8k 单声道 s16le 后按桶取峰值幅度映射为 0-255 字节；ffmpeg 不可得
+    或解码失败返回 b""（调用方诚实失败，不伪造波形）。
+    """
+    ffmpeg = resolve_ffmpeg_path()
+    if not ffmpeg:
+        return b""
+    cmd = [ffmpeg, "-v", "error", "-i", str(input_path),
+           "-ac", "1", "-ar", "8000", "-f", "s16le", "-"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
+    except Exception:  # noqa: BLE001
+        return b""
+    raw = proc.stdout or b""
+    if proc.returncode != 0 or len(raw) < 2:
+        return b""
+    import array
+
+    samples = array.array("h")
+    samples.frombytes(raw[: len(raw) // 2 * 2])
+    total = len(samples)
+    if total <= 0:
+        return b""
+    buckets = min(maxPoints, max(1, (total + 799) // 800))
+    out = bytearray()
+    for i in range(buckets):
+        start = i * total // buckets
+        end = max(start + 1, (i + 1) * total // buckets)
+        peak = 0
+        for value in samples[start:end]:
+            mag = -value if value < 0 else value
+            if mag > peak:
+                peak = mag
+        out.append(min(255, int(peak * 255 / 32768)))
+    return bytes(out)

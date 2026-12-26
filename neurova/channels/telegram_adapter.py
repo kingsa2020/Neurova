@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 from neurova.channels import ChannelAdapter, ChannelConfig, MessageChannel
 from neurova.channels.access_policy import chatAccessDecision, normalizeWhitelist, truthySetting
 from neurova.channels.base import ChannelEventType, ChannelMessage
+from neurova.channels.voice_egress import VOICE_OUT_VOICE_BUBBLE
 from neurova.channels.voice_ingress import AUDIO_BYTES_KEY, INBOUND_VOICE_PLACEHOLDER
 
 from neurova.channels.telegram_api_client import TelegramAPIMixin
@@ -43,6 +44,8 @@ class TelegramAdapter(
     """Telegram channel adapter — slim core composing 8 mixins."""
 
     API_BASE = "https://api.telegram.org"
+    # 语音出站：原生语音条（OGG/OPUS multipart 上传 sendVoice，带 duration 秒）。
+    voiceOutMode: str = VOICE_OUT_VOICE_BUBBLE
 
     @property
     def channel(self) -> MessageChannel:
@@ -340,6 +343,8 @@ class TelegramAdapter(
         if not await asyncio.to_thread(self._ensure_initialized):
             return None
         try:
+            if message_type == "voice":
+                return await self._send_voice_note(str(chat_id), str(kwargs.get("file_path") or ""))
             if message_type == "image" and kwargs.get("image_path"):
                 ok = await asyncio.to_thread(self._send_photo, str(chat_id), kwargs["image_path"])
                 return "sent" if ok else None
@@ -355,6 +360,67 @@ class TelegramAdapter(
         except Exception as e:  # noqa: BLE001
             logger.exception("Telegram 发送异常: %s", e)
             return None
+
+    async def _send_voice_note(self, chat_id: str, file_path: str) -> Optional[str]:
+        """语音气泡：TTS 产物 → OGG/OPUS（ffmpeg）→ sendVoice multipart 上传。
+
+        官方 sendVoice 接受本地文件 multipart（voice 字段）与可选 duration（秒）。
+        失败（转码/发送）返回 None 并点名，由 manager 记为该条发送失败；不装成功。
+        """
+        import os
+        import tempfile
+
+        from neurova.core.ffmpeg import encodeVoiceOpus
+
+        if not file_path or not os.path.isfile(file_path):
+            logger.error("Telegram 语音出站：音频文件不在位（%r）", file_path)
+            return None
+        if not REQUESTS_AVAILABLE:
+            logger.error("Telegram 语音出站：requests 未安装")
+            return None
+        fd, opusPath = tempfile.mkstemp(suffix=".ogg", prefix="neurova_tg_voice_")
+        os.close(fd)
+        try:
+            ok, err, durationMs = await asyncio.to_thread(encodeVoiceOpus, file_path, opusPath)
+            if not ok:
+                logger.warning("Telegram 语音转码失败（%s）: %s", os.path.basename(file_path), err)
+                return None
+            with open(opusPath, "rb") as f:
+                audioBytes = f.read()
+            form = {"chat_id": str(chat_id)}
+            if durationMs > 0:
+                form["duration"] = str(max(1, int(round(durationMs / 1000))))
+            url = f"{self.API_BASE}/bot{self.bot_token}/sendVoice"
+
+            def _post():
+                callKwargs = {
+                    "data": form,
+                    "files": {"voice": ("voice.ogg", audioBytes, "audio/ogg")},
+                    "timeout": 60,
+                }
+                if self._proxies:
+                    callKwargs["proxies"] = self._proxies
+                return requests.post(url, **callKwargs)
+
+            resp = await asyncio.to_thread(_post)
+            if resp.status_code != 200:
+                logger.error("Telegram 语音发送 HTTP %s", resp.status_code)
+                return None
+            data = resp.json()
+            if not data.get("ok"):
+                logger.error("Telegram 语音发送失败: %s", data.get("description"))
+                return None
+            mid = (data.get("result") or {}).get("message_id")
+            logger.info("Telegram 语音已发送: %s", mid or chat_id)
+            return str(mid) if mid else "sent"
+        except Exception as e:  # noqa: BLE001
+            logger.exception("Telegram 语音发送异常: %s", e)
+            return None
+        finally:
+            try:
+                os.unlink(opusPath)
+            except OSError:
+                pass
 
 
     def should_process_message(self, raw_data: Dict) -> bool:

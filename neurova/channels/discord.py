@@ -21,6 +21,7 @@ except ImportError:
 
 from neurova.channels import ChannelAdapter, ChannelConfig, ContentType, MessageChannel, UnifiedMessage
 from neurova.channels.access_policy import chatAccessDecision, normalizeWhitelist, truthySetting
+from neurova.channels.voice_egress import VOICE_OUT_VOICE_BUBBLE
 
 
 class DiscordAdapter(ChannelAdapter):
@@ -35,6 +36,8 @@ class DiscordAdapter(ChannelAdapter):
     """
 
     API_BASE = "https://discord.com/api/v10"
+    # 语音出站：原生语音消息（IS_VOICE_MESSAGE flag + 单音频附件 + duration_secs/waveform）。
+    voiceOutMode: str = VOICE_OUT_VOICE_BUBBLE
     inboundSupported = False
     inboundReason = "not_supported:discord_inbound_not_wired"
 
@@ -219,9 +222,97 @@ class DiscordAdapter(ChannelAdapter):
         """
         from neurova.channels.base import sendViaUnified
 
+        if message_type == "voice":
+            return await self._send_voice_message(chat_id, str(kwargs.get("file_path") or ""))
         return await sendViaUnified(
             self, chat_id, content, message_type, MessageChannel.DISCORD, "discord", **kwargs
         )
+
+    async def _send_voice_message(self, chat_id: str, file_path: str) -> Optional[str]:
+        """Discord 原生语音消息：OGG/OPUS(48kHz) 附件 + IS_VOICE_MESSAGE flag。
+
+        官方契约：flags 置 1<<13；attachments 请求体带 duration_secs 与 waveform
+        （base64，≤256 字节采样点）；multipart 以 files[0] 传音频、payload_json 传
+        元数据。任一步失败返回 None 并点名，不装成功。
+        """
+        import base64
+        import os
+        import tempfile
+
+        from neurova.core.ffmpeg import audioWaveform, encodeVoiceOpus
+
+        if not REQUESTS_AVAILABLE:
+            logging.warning("Discord 语音未发送: requests 未安装")
+            return None
+        if not file_path or not os.path.isfile(file_path):
+            logging.error("Discord 语音出站：音频文件不在位（%r）", file_path)
+            return None
+        if not await asyncio.to_thread(self._ensure_authenticated):
+            return None
+        fd, opusPath = tempfile.mkstemp(suffix=".ogg", prefix="neurova_dc_voice_")
+        os.close(fd)
+        try:
+            ok, err, durationMs = await asyncio.to_thread(
+                encodeVoiceOpus, file_path, opusPath, sampleRate=48000
+            )
+            if not ok:
+                logging.warning("Discord 语音转码失败（%s）: %s", os.path.basename(file_path), err)
+                return None
+            waveform = await asyncio.to_thread(audioWaveform, file_path)
+            if not waveform:
+                logging.warning("Discord 语音 waveform 生成失败（%s）", os.path.basename(file_path))
+                return None
+            with open(opusPath, "rb") as f:
+                audioBytes = f.read()
+            payload = {
+                "flags": 1 << 13,
+                "attachments": [{
+                    "id": 0,
+                    "filename": "voice-message.ogg",
+                    "duration_secs": round(durationMs / 1000.0, 3),
+                    "waveform": base64.b64encode(waveform).decode("ascii"),
+                }],
+            }
+            url = f"{self.API_BASE}/channels/{chat_id}/messages"
+            headers = {
+                "Authorization": f"Bot {self.bot_token}",
+                "User-Agent": "DiscordBot (https://github.com/neurova, 1.0)",
+            }
+
+            def _post():
+                callKwargs = {
+                    "headers": headers,
+                    "data": {"payload_json": json.dumps(payload)},
+                    "files": {"files[0]": ("voice-message.ogg", audioBytes, "audio/ogg")},
+                    "timeout": 60,
+                }
+                if self._proxies:
+                    callKwargs["proxies"] = self._proxies
+                return requests.post(url, **callKwargs)
+
+            resp = await asyncio.to_thread(_post)
+            if resp.status_code not in (200, 201):
+                logging.error("Discord 语音发送失败 HTTP %s: %s", resp.status_code,
+                              getattr(resp, "text", "")[:200])
+                return None
+            try:
+                data = resp.json()
+            except Exception:  # noqa: BLE001
+                data = {}
+            mid = str(data.get("id") or "")
+            if not mid:
+                logging.warning("Discord 语音发送响应缺消息 id，按本地 id 记账")
+                mid = f"discord_voice_{int(time.time() * 1000)}"
+            logging.info("Discord 语音已发送: %s", mid)
+            return mid
+        except Exception as e:  # noqa: BLE001
+            logging.exception("Discord 语音发送异常: %s", e)
+            return None
+        finally:
+            try:
+                os.unlink(opusPath)
+            except OSError:
+                pass
 
     def _send_unified(self, message: UnifiedMessage) -> Optional[str]:
         """发送Discord消息（UnifiedMessage 路径，供基类签名 send_message 委托）

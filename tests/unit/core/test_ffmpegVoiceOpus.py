@@ -79,3 +79,89 @@ class TestEncodeVoiceOpus:
         assert data[:4] == b"OggS", "产物不是 Ogg/Opus"
         assert len(data) > 100
         assert durationMs > 0, "未解析到音频时长"
+
+    def test_sampleRateOverrideForDiscord(self, tmp_path, monkeypatch):
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append(list(cmd))
+            Path(cmd[-1]).write_bytes(b"OggS")
+            return type("P", (), {"returncode": 0, "stderr": b"Duration: 00:00:01.00\n"})()
+
+        monkeypatch.setattr(ff, "resolve_ffmpeg_path", lambda preferred="": "/x/ffmpeg")
+        monkeypatch.setattr(ff.subprocess, "run", fake_run)
+        ok, err, durationMs = ff.encodeVoiceOpus(
+            str(tmp_path / "a.wav"), str(tmp_path / "a.ogg"), sampleRate=48000
+        )
+        assert ok is True and durationMs == 1000
+        cmd = calls[0]
+        assert cmd[cmd.index("-ar") + 1] == "48000"
+        assert cmd[cmd.index("-c:a") + 1] == "libopus"
+
+
+class TestEncodeVoiceAmr:
+    def test_buildsAmrCommandAndParsesDuration(self, tmp_path, monkeypatch):
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append(list(cmd))
+            Path(cmd[-1]).write_bytes(b"#!AMR\nfake")
+            return type("P", (), {"returncode": 0, "stderr": b"Duration: 00:00:03.00, start: 0\n"})()
+
+        monkeypatch.setattr(ff, "resolve_ffmpeg_path", lambda preferred="": "/x/ffmpeg")
+        monkeypatch.setattr(ff.subprocess, "run", fake_run)
+        ok, err, durationMs = ff.encodeVoiceAmr(
+            str(tmp_path / "a.wav"), str(tmp_path / "a.amr")
+        )
+        assert ok is True and err == "" and durationMs == 3000
+        cmd = calls[0]
+        assert cmd[cmd.index("-c:a") + 1] == "libopencore_amrnb"
+        assert cmd[cmd.index("-ar") + 1] == "8000"
+        assert cmd[cmd.index("-ac") + 1] == "1"
+        assert cmd[cmd.index("-f") + 1] == "amr"
+        assert cmd[-1] == str(tmp_path / "a.amr")
+
+    def test_missingFfmpegReturnsHonestFailure(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(ff, "resolve_ffmpeg_path", lambda preferred="": "")
+        ok, err, durationMs = ff.encodeVoiceAmr(str(tmp_path / "a.wav"), str(tmp_path / "a.amr"))
+        assert ok is False and "ffmpeg" in err.lower()
+        assert durationMs == 0
+
+    def test_realFfmpegProducesAmr(self, tmp_path):
+        if not ff.resolve_ffmpeg_path():
+            pytest.skip("本机无 ffmpeg")
+        import wave
+
+        wav = tmp_path / "real.wav"
+        with wave.open(str(wav), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * 3200)
+        out = tmp_path / "real.amr"
+        ok, err, durationMs = ff.encodeVoiceAmr(str(wav), str(out))
+        assert ok is True, f"真 AMR 转码失败: {err}"
+        assert out.read_bytes()[:5] == b"#!AMR\n", "产物不是 AMR"
+        assert durationMs > 0
+
+
+class TestAudioWaveform:
+    def test_downSamplesPcmIntoByteBuckets(self, tmp_path, monkeypatch):
+        import array
+
+        pcm = array.array("h", [0, 32767, -32768, 0] * 1000)  # 4000 samples @8k = 0.5s
+        raw = pcm.tobytes()
+
+        def fake_run(cmd, **kw):
+            return type("P", (), {"returncode": 0, "stdout": raw})()
+
+        monkeypatch.setattr(ff, "resolve_ffmpeg_path", lambda preferred="": "/x/ffmpeg")
+        monkeypatch.setattr(ff.subprocess, "run", fake_run)
+        wave_bytes = ff.audioWaveform(str(tmp_path / "a.wav"), maxPoints=256)
+        assert 1 <= len(wave_bytes) <= 256
+        assert all(0 <= b <= 255 for b in wave_bytes)
+        assert max(wave_bytes) > 200, "峰值未反映 PCM 幅度"
+
+    def test_missingFfmpegReturnsEmpty(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(ff, "resolve_ffmpeg_path", lambda preferred="": "")
+        assert ff.audioWaveform(str(tmp_path / "a.wav")) == b""

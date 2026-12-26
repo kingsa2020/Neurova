@@ -42,6 +42,7 @@ except ImportError:
 from neurova.channels import ChannelAdapter, ContentType, MessageChannel, UnifiedMessage
 from neurova.channels.access_policy import chatAccessDecision, normalizeWhitelist, truthySetting
 from neurova.channels.base import ChannelConfig
+from neurova.channels.voice_egress import VOICE_OUT_VOICE_BUBBLE
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,8 @@ class QQBotAdapter(ChannelAdapter):
 
     inboundSupported = False
     inboundReason = "not_supported:qqbot_inbound_not_wired"
+    # 语音出站：OneBot CQ:record（先 upload_file 拿 file_id 再发语音 CQ 码）。
+    voiceOutMode: str = VOICE_OUT_VOICE_BUBBLE
 
     @property
     def channel(self) -> MessageChannel:
@@ -248,6 +251,17 @@ class QQBotAdapter(ChannelAdapter):
         """
         from neurova.channels.base import sendViaUnified
 
+        if message_type == "voice":
+            filePath = str(kwargs.get("file_path") or "")
+            if not filePath or not os.path.isfile(filePath):
+                logging.error("QQ Bot 语音出站：音频文件不在位（%r）", filePath)
+                return None
+            ok = await asyncio.to_thread(self.send_voice, chat_id, filePath)
+            if not ok:
+                logging.error("QQ Bot 语音发送失败（%s）", os.path.basename(filePath))
+                return None
+            logging.info("QQ Bot 语音已发送: chat_id=%s", chat_id)
+            return f"qq_voice_{int(time.time() * 1000)}"
         return await sendViaUnified(
             self, chat_id, content, message_type, MessageChannel.QQBOT, "qqbot", **kwargs
         )

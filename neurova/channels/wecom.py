@@ -16,6 +16,8 @@ API 参考:
 
 import asyncio
 from neurova.core.logger import get_logger
+import os
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, Optional
@@ -26,6 +28,7 @@ from neurova.channels.base import (
     ChannelEventType,
     ChannelMessage,
 )
+from neurova.channels.voice_egress import VOICE_OUT_VOICE_BUBBLE
 from neurova.channels.voice_ingress import (
     AUDIO_BYTES_KEY,
     INBOUND_VOICE_PLACEHOLDER,
@@ -130,6 +133,9 @@ class WeComAdapter(ChannelAdapter):
     - 需要公网可访问的回调 URL
     - 支持被动回复消息
     """
+
+    # 语音出站：应用消息 msgtype=voice（AMR ≤2MB ≤60s；media/upload type=voice 取 media_id）。
+    voiceOutMode: str = VOICE_OUT_VOICE_BUBBLE
 
     def __init__(self, config: ChannelConfig):
         super().__init__(config)
@@ -435,6 +441,101 @@ class WeComAdapter(ChannelAdapter):
             async with session.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=10)) as resp:
                 return await resp.json()
 
+    async def _postMedia(self, url: str, file_path: str) -> Dict[str, Any]:
+        """POST multipart 上传语音素材并解析响应（可注入点，单测经实例属性覆写）。"""
+        import aiohttp
+
+        with open(file_path, "rb") as f:
+            content = f.read()
+        form = aiohttp.FormData()
+        form.add_field("media", content, filename="voice.amr", content_type="audio/amr")
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, data=form, timeout=aiohttp.ClientTimeout(total=30)) as resp:
+                return await resp.json()
+
+    async def _send_voice_message(self, chat_id: str, file_path: str) -> Optional[str]:
+        """企业微信原生语音气泡：TTS → AMR（libopencore_amrnb）→ media/upload
+        type=voice → msgtype=voice。
+
+        官方限制：语音仅支持 AMR、≤2MB、播放时长 ≤60s；超限或任一步失败如实返回
+        None 并点名原因（文本已另行送达，不装成功）。
+        """
+        from neurova.core.ffmpeg import encodeVoiceAmr
+
+        if not file_path or not os.path.isfile(file_path):
+            logger.error("WeCom 语音出站：音频文件不在位（%r）", file_path)
+            return None
+        fd, amrPath = tempfile.mkstemp(suffix=".amr", prefix="neurova_wecom_voice_")
+        os.close(fd)
+        try:
+            ok, err, durationMs = await asyncio.to_thread(encodeVoiceAmr, file_path, amrPath)
+            if not ok:
+                logger.warning("WeCom 语音转码失败（%s）: %s", os.path.basename(file_path), err)
+                return None
+            if durationMs > 60000:
+                logger.warning(
+                    "WeCom 语音超 60s 时长上限（%sms），未发送：%s",
+                    durationMs, os.path.basename(file_path),
+                )
+                return None
+            try:
+                size = os.path.getsize(amrPath)
+            except OSError:
+                size = 0
+            if size <= 0 or size > 2 * 1024 * 1024:
+                logger.warning("WeCom 语音超 2MB 上限或产物为空（%s bytes）", size)
+                return None
+            uploadUrl = f"{WECOM_API_BASE}/cgi-bin/media/upload?access_token={self._access_token}&type=voice"
+            result = await self._postMedia(uploadUrl, amrPath)
+            if result.get("errcode") in INVALID_TOKEN_ERRCODES:
+                logger.warning(
+                    "WeCom voice upload hit invalid token (errcode=%s), refreshing and retrying once",
+                    result.get("errcode"),
+                )
+                self._access_token = None
+                self._token_expires_at = 0
+                await self._refresh_access_token()
+                if not self._access_token:
+                    logger.error("WeCom voice upload failed: token refresh did not yield a token")
+                    return None
+                uploadUrl = f"{WECOM_API_BASE}/cgi-bin/media/upload?access_token={self._access_token}&type=voice"
+                result = await self._postMedia(uploadUrl, amrPath)
+            mediaId = str(result.get("media_id") or "") if result.get("errcode") == 0 else ""
+            if not mediaId:
+                logger.error("WeCom 语音素材上传失败: %s", result)
+                return None
+            payload = {
+                "touser": chat_id,
+                "msgtype": "voice",
+                "agentid": int(self._agentid) if self._agentid else 0,
+                "voice": {"media_id": mediaId},
+            }
+            sendUrl = f"{WECOM_API_BASE}/cgi-bin/message/send?access_token={self._access_token}"
+            sendResult = await self._postJson(sendUrl, payload)
+            if sendResult.get("errcode") in INVALID_TOKEN_ERRCODES:
+                self._access_token = None
+                self._token_expires_at = 0
+                await self._refresh_access_token()
+                if not self._access_token:
+                    logger.error("WeCom voice send failed: token refresh did not yield a token")
+                    return None
+                sendUrl = f"{WECOM_API_BASE}/cgi-bin/message/send?access_token={self._access_token}"
+                sendResult = await self._postJson(sendUrl, payload)
+            if sendResult.get("errcode") == 0:
+                msgId = sendResult.get("msgid", "")
+                logger.info("WeCom voice message sent: %s duration_ms=%s", msgId, durationMs)
+                return str(msgId)
+            logger.error("WeCom voice send failed: %s", sendResult)
+            return None
+        except Exception as e:  # noqa: BLE001
+            logger.exception("WeCom voice send error: %s", e)
+            return None
+        finally:
+            try:
+                os.unlink(amrPath)
+            except OSError:
+                pass
+
     async def send_message(
         self,
         chat_id: str,
@@ -455,6 +556,9 @@ class WeComAdapter(ChannelAdapter):
             if not self._access_token:
                 logger.error("Failed to get WeCom access token")
                 return None
+
+            if message_type == "voice":
+                return await self._send_voice_message(chat_id, str(kwargs.get("file_path") or ""))
 
             if message_type == "markdown":
                 body = {"content": content}

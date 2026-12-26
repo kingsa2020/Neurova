@@ -21,13 +21,17 @@ body 携带被动回复所需的 msg_id + 递增 msg_seq（官方：同一 msg_i
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
+import os
+import tempfile
 import threading
 import time
 from typing import Any, Dict, List, Optional
 
 from neurova.channels.base import ChannelAdapter, ChannelConfig, ChannelEventType
+from neurova.channels.voice_egress import VOICE_OUT_VOICE_BUBBLE
 
 try:
     import requests
@@ -61,6 +65,9 @@ _RECONNECT_DELAYS = [1, 2, 5, 10, 30, 60]
 
 class QQWebSocketAdapter(ChannelAdapter):
     """QQ 官方 WebSocket 网关收发适配器。"""
+
+    # 语音出站：官方富媒体语音（上传 file_type=3 拿 file_info → msg_type=7 media）。
+    voiceOutMode: str = VOICE_OUT_VOICE_BUBBLE
 
     def __init__(self, config: ChannelConfig):
         super().__init__(config)
@@ -375,6 +382,11 @@ class QQWebSocketAdapter(ChannelAdapter):
             return None
         seq_key = msg_id
         self._msg_seq[seq_key] = self._msg_seq.get(seq_key, 0) + 1
+        qqType = kwargs.get("qq_message_type", message_type)
+        if message_type == "voice":
+            return await self._send_voice_message(
+                chat_id, qqType, msg_id, self._msg_seq[seq_key], kwargs
+            )
         body: Dict[str, Any] = {
             "content": content, "msg_id": msg_id, "msg_seq": self._msg_seq[seq_key],
             "msg_type": 0 if message_type == "text" else kwargs.get("qq_msg_type", 0),
@@ -412,6 +424,98 @@ class QQWebSocketAdapter(ChannelAdapter):
         except Exception as e:
             logger.exception("qq 发送异常: %s", e)
             return None
+
+    async def _send_voice_message(
+        self,
+        chat_id: str,
+        qqType: str,
+        msg_id: str,
+        msg_seq: int,
+        kwargs: Dict[str, Any],
+    ) -> Optional[str]:
+        """QQ 官方富媒体语音：OGG/OPUS → 上传 file_type=3（file_data base64）→
+        msg_type=7 media.file_info 被动回复。
+
+        官方文档：语音支持 silk/mp3/wav/ogg；二进制直传 ≤5MB；仅单聊/群聊
+        （/v2/users|groups/{id}/files）有富媒体接口，频道/频道私信不伪造支持。
+        """
+        from neurova.core.ffmpeg import encodeVoiceOpus
+
+        filePath = str(kwargs.get("file_path") or "")
+        if not filePath or not os.path.isfile(filePath):
+            logger.error("qq 语音出站：音频文件不在位（%r）", filePath)
+            return None
+        if qqType in ("guild", "dm"):
+            logger.warning("qq 频道场景无富媒体语音接口，语音未发送: chat_id=%s", chat_id)
+            return None
+        isGroup = qqType == "group" or chat_id.startswith(("g_", "oc_"))
+        uploadUrl = f"{API_BASE}/v2/{'groups' if isGroup else 'users'}/{chat_id}/files"
+        fd, oggPath = tempfile.mkstemp(suffix=".ogg", prefix="neurova_qq_voice_")
+        os.close(fd)
+        try:
+            ok, err, durationMs = await asyncio.to_thread(encodeVoiceOpus, filePath, oggPath)
+            if not ok:
+                logger.warning("qq 语音转码失败（%s）: %s", os.path.basename(filePath), err)
+                return None
+            with open(oggPath, "rb") as f:
+                oggBytes = f.read()
+            if len(oggBytes) > 5 * 1024 * 1024:
+                logger.warning("qq 语音超过二进制直传 5MB 上限（%s bytes）", len(oggBytes))
+                return None
+            uploadPayload = {
+                "file_type": 3,
+                "file_name": "voice.ogg",
+                "file_data": base64.b64encode(oggBytes).decode("ascii"),
+                "srv_send_msg": False,
+            }
+
+            def _upload():
+                return requests.post(uploadUrl, json=uploadPayload,
+                                     headers=self._auth_headers(), timeout=15)
+
+            resp = await asyncio.to_thread(_upload)
+            if resp.status_code != 200:
+                logger.error("qq 语音上传失败 HTTP %s: %s", resp.status_code,
+                             getattr(resp, "text", "")[:200])
+                return None
+            uploadData = resp.json() or {}
+            fileInfo = str(uploadData.get("file_info") or "")
+            if not fileInfo:
+                logger.error("qq 语音上传未返回 file_info: %s", uploadData)
+                return None
+            body = {
+                "msg_type": 7,
+                "media": {"file_info": fileInfo},
+                "msg_id": msg_id,
+                "msg_seq": msg_seq,
+            }
+            replyUrl = self._reply_path(chat_id, qqType)
+
+            def _send():
+                return requests.post(replyUrl, json=body,
+                                     headers=self._auth_headers(), timeout=15)
+
+            resp2 = await asyncio.to_thread(_send)
+            if resp2.status_code not in (200, 202, 204):
+                logger.error("qq 语音消息发送失败 HTTP %s: %s", resp2.status_code,
+                             getattr(resp2, "text", "")[:200])
+                return None
+            try:
+                mid = str((resp2.json() or {}).get("id") or "")
+            except Exception:  # noqa: BLE001
+                mid = ""
+            mid = mid or f"qq_{int(time.time())}"
+            logger.info("qq 语音气泡已发送: file_info=%s message_id=%s duration_ms=%s",
+                        fileInfo, mid, durationMs)
+            return mid
+        except Exception as e:  # noqa: BLE001
+            logger.exception("qq 语音发送异常: %s", e)
+            return None
+        finally:
+            try:
+                os.unlink(oggPath)
+            except OSError:
+                pass
 
     async def disconnect(self):
         self._connected = False
