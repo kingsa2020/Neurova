@@ -81,7 +81,7 @@ edge-tts>=7.4.2
 # neurova/asr/streaming.py)。funasr 无 torchaudio 时需 kaldi-native-fbank 作
 # fbank 后端（缺任一则 generate 期报错，流式/批式识别整链不可用）
 funasr>=1.4.27
-kaldi-native-fbank>=1.23.3
+kaldi-native-fbank>=1.24.0
 
 # Embedding (ONNX-based local inference)
 sentence-transformers>=2.2.0
