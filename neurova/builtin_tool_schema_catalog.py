@@ -1365,7 +1365,7 @@ BUILTIN_SCHEMAS: Dict[str, Dict] = {
                 "language": {"type": "string", "description": "代码语言：python（默认）/ shell / javascript（经 node -e 执行，node 缺席时诚实报错）"},
                 "timeout": {"type": "integer", "description": "执行超时秒数（默认 60）"},
                 "runtime_type": {"type": "string", "description": "运行时类型：local（默认）或 docker", "enum": ["local", "docker"], "default": "local"},
-                "cwd": {"type": "string", "description": "工作目录（可选，默认执行器当前目录）"},
+                "cwd": {"type": "string", "format": "path", "description": "工作目录（可选，默认执行器当前目录）"},
                 "env": {"type": "object", "description": "附加环境变量字典（可选，如 {\"KEY\": \"value\"}）"},
                 "isolation": {"type": "string", "enum": ["default", "strong"], "default": "default",
                               "description": "隔离档位：default=本机执行器；strong=Docker 强隔离容器（无网络+只读根+资源上限+非 root；docker 不可用时诚实拒绝，不回退明文执行）"},

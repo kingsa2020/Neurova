@@ -138,6 +138,68 @@ class TestGuardCoversDataRoot:
         assert self._protectedInCommand(blocked)
 
 
+class TestRemoteDrivePathResolutionDoesNotBlock:
+    def testGuardDoesNotResolveRemoteDrivePath(self, dataRoot, monkeypatch):
+        """Windows 失联网络盘（DRIVE_REMOTE）路径不得进入 Path.resolve（SMB 超时会挂死守卫）。"""
+        import os
+        from pathlib import Path
+
+        if os.name != "nt":
+            pytest.skip("仅 Windows 盘符语义")
+        from neurova.core import safe_paths
+
+        monkeypatch.setattr(safe_paths, "_windowsDriveType", lambda drive: 4)
+        originalResolve = Path.resolve
+
+        def _guardedResolve(self, *args, **kwargs):
+            if str(self).upper().startswith("Z:"):
+                raise AssertionError(f"Path.resolve 不应作用于远程盘路径: {self}")
+            return originalResolve(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "resolve", _guardedResolve)
+        from neurova.security.protected_paths import (
+            isWorkspaceExemptPath,
+            protectedDataPathReason,
+        )
+
+        workspace = dataRoot / "agent" / "share" / "me" / "workspaces"
+        workspace.mkdir(parents=True)
+        assert protectedDataPathReason("Z:/definitely/missing.txt") is None
+        assert isWorkspaceExemptPath(
+            "Z:/definitely/missing.txt", str(dataRoot), str(workspace)
+        ) is False
+        result = ToolGuardEngine().guard(
+            "file_read",
+            {"file_path": "Z:/definitely/missing.txt"},
+            workspace_path=str(workspace),
+        )
+        assert isinstance(result.findings, list)
+
+
+class TestRunCodeCwdIsDeclaredPath:
+    def testRunCodeCwdEntersGovernancePathSurface(self, dataRoot):
+        """run_code.cwd 与 shell workdir 同为路径参数：声明 format=path 才进路径裁决面。"""
+        from neurova.security.tool_guard import pathValuesForTool
+
+        workspace = dataRoot / "agent" / "share" / "me" / "workspaces"
+        workspace.mkdir(parents=True)
+        assert ("cwd", str(dataRoot)) in pathValuesForTool(
+            "run_code", {"cwd": str(dataRoot)}
+        )
+        blocked = ToolGuardEngine().guard(
+            "run_code",
+            {"code": "print(1)", "cwd": str(dataRoot)},
+            workspace_path=str(workspace),
+        )
+        assert [f for f in blocked.findings if f.rule_id == "protected_path"]
+        allowed = ToolGuardEngine().guard(
+            "run_code",
+            {"code": "print(1)", "cwd": str(workspace)},
+            workspace_path=str(workspace),
+        )
+        assert not [f for f in allowed.findings if f.rule_id == "protected_path"]
+
+
 class TestFileToolsRejectProtectedPaths:
     def testFileReadAbsoluteSecretRejected(self, dataRoot):
         workspace = dataRoot / "agent" / "share" / "me" / "workspaces"

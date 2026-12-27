@@ -194,6 +194,62 @@ class TestShellExitCodeDiagnostics:
         assert "找不到文件" in str(body.get("stderr")), body
 
 
+class TestExecCommandFailureDiagnostics:
+    async def test_execCommandNonZeroExitBecomesFailureWithOutput(self, tmp_path):
+        """exec_command 完成信封没有 success 键：非零退出必须判失败且正文带 exit_code/output。"""
+        loop = _make_loop(str(tmp_path))
+        agent = loop.agent
+        original = agent.tool_executor.execute_tool
+
+        async def _exec(tool_name, params, user_input=""):
+            return {
+                "session_id": 7,
+                "status": "completed",
+                "exit_code": 3,
+                "output": "command-failed-output",
+                "truncated": False,
+            }
+
+        agent.tool_executor.execute_tool = _exec
+        try:
+            tool_msg, _ = await loop._execute_tool_call_worker(_tool_call("x", "call_exec"))
+        finally:
+            agent.tool_executor.execute_tool = original
+
+        body = json.loads(tool_msg["content"])
+        assert body.get("error"), f"非零退出必须走失败正文: {body}"
+        assert body.get("exit_code") == 3, body
+        assert "command-failed-output" in str(body.get("output")), body
+
+    async def test_structuredErrorEnvelopeFieldsSurviveFailureBody(self, tmp_path):
+        """SSH/UNSUPPORTED 等结构化失败信封的 error_code/retryable/executed/phase 不得蒸发。"""
+        loop = _make_loop(str(tmp_path))
+        agent = loop.agent
+        original = agent.tool_executor.execute_tool
+
+        async def _sshFail(tool_name, params, user_input=""):
+            return {
+                "success": False,
+                "error": "连接被拒绝（未执行）",
+                "error_code": "REMOTE_NOT_EXECUTED",
+                "phase": "connect",
+                "retryable": True,
+                "executed": False,
+            }
+
+        agent.tool_executor.execute_tool = _sshFail
+        try:
+            tool_msg, _ = await loop._execute_tool_call_worker(_tool_call("x", "call_ssh"))
+        finally:
+            agent.tool_executor.execute_tool = original
+
+        body = json.loads(tool_msg["content"])
+        assert body.get("error_code") == "REMOTE_NOT_EXECUTED", body
+        assert body.get("retryable") is True, body
+        assert body.get("executed") is False, body
+        assert body.get("phase") == "connect", body
+
+
 class TestReverseLock:
     async def test_removingDiagnosticsMerge_returnsGenericErrorOnly(self, tmp_path, monkeypatch):
         """反向锁：把诊断键名单清空 ⇒ 正文只剩兜底串 ⇒ 上一条用例必然回到红。"""

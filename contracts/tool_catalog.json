@@ -5062,6 +5062,7 @@
           },
           "cwd": {
             "description": "工作目录（可选，默认执行器当前目录）",
+            "format": "path",
             "type": "string"
           },
           "env": {

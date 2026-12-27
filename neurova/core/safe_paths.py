@@ -26,9 +26,68 @@ import sys
 from pathlib import Path
 from typing import Union
 
-__all__ = ["UnsafePathError", "isPathWithin", "resolve_within", "open_within"]
+__all__ = [
+    "UnsafePathError",
+    "isPathWithin",
+    "resolve_within",
+    "open_within",
+    "isRemoteDrivePath",
+    "resolvePathForBoundary",
+]
 
 _IS_WINDOWS = sys.platform == "win32"
+
+
+def _windowsDriveType(drive: str) -> int:
+    """Windows 盘符类型（0=未知 1=无根目录 2=可移动 3=固定 4=远程 5=光驱 6=内存盘）。"""
+    try:
+        import ctypes
+
+        return int(ctypes.windll.kernel32.GetDriveTypeW(drive + "\\"))
+    except Exception:  # noqa: BLE001 - 探测失败按未知处理（调用方保守退回）
+        return 0
+
+
+def isRemoteDrivePath(path: Union[str, Path]) -> bool:
+    """Windows 远程盘/UNC 路径判定（零 I/O；非 Windows 恒 False）。
+
+    用于避开对失联网络盘做文件系统探测：`os.path.exists`/`Path.resolve` 在映射
+    到失联 SMB 共享的盘符上会阻塞到超时（本机残留 Z: 映射实测 >8s），拖死调用它的
+    守卫/启动器热路径。盘符类型查询走 `GetDriveTypeW`，不触网。
+    """
+    if not _IS_WINDOWS:
+        return False
+    raw = str(path or "")
+    if raw.startswith("\\\\"):
+        return True
+    drive, _rest = os.path.splitdrive(raw)
+    if len(drive) == 2 and drive[1] == ":":
+        return _windowsDriveType(drive) == 4  # DRIVE_REMOTE
+    return False
+
+
+def resolvePathForBoundary(path: Union[str, Path]) -> str:
+    """路径边界判定用的规约：本地路径 resolve；Windows 远程/未知盘符不做 I/O。
+
+    `Path.resolve()` 在 Windows 上会对盘符做文件系统解析，映射到失联网络共享的
+    盘符会阻塞到 SMB 超时——治理/守卫热路径同步调用它会把整个事件循环卡死。
+    盘符类型可用零 I/O 的 `GetDriveTypeW` 判断：远程/未知/无根目录一律退回纯
+    字符串规范化（`os.path.abspath`），不做链接展开；远程路径不可能落在本地
+    受保护根或本地工作区内，边界比较仍 fail-closed。
+    """
+    raw = str(path or "")
+    if _IS_WINDOWS:
+        drive, _rest = os.path.splitdrive(raw)
+        if len(drive) == 2 and drive[1] == ":":
+            if _windowsDriveType(drive) in (0, 1, 4):
+                try:
+                    return os.path.abspath(raw)
+                except Exception:  # noqa: BLE001 - 绝对化失败退回原串
+                    return raw
+    try:
+        return str(Path(raw).resolve())
+    except Exception:  # noqa: BLE001 - 解析失败返回空串（调用方 fail-closed）
+        return ""
 
 
 class UnsafePathError(ValueError):

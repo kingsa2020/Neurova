@@ -53,8 +53,16 @@ def shellEnvWithProjectVenv(
 
 
 def resolveShellWorkdir(workspace: str, requested: Optional[str]) -> Optional[str]:
-    """shell 启动目录：缺省=agent 工作区；相对 workdir 锚定工作区。"""
+    """shell 启动目录：缺省=agent 工作区；相对 workdir 锚定工作区。
+
+    工作区必须是**真实目录**才作 cwd（与 `sandbox_root.resolveWorkspaceRoot`
+    同口径）：`workspace_path` 是替身/已删目录/畸形串时若原样下传，子进程启动
+    会抛 `WinError 267 目录名称无效`——看起来像 shell 坏了，其实是夹具/失配的
+    伪路径被当成了真工作区。
+    """
     workspaceText = str(workspace or "").strip()
+    if workspaceText and not os.path.isdir(workspaceText):
+        workspaceText = ""
     requestedText = str(requested or "").strip()
     if requestedText:
         if not os.path.isabs(requestedText) and workspaceText:

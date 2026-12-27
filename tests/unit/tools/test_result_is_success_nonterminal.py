@@ -41,6 +41,34 @@ class TestResultIsSuccessNonTerminal:
         assert ToolExecutor._result_is_success({"success": False, "result": "x"}) is False
 
     @pytest.mark.parametrize(
+        "envelope",
+        [
+            {"session_id": 1, "status": "completed", "exit_code": 3, "output": "boom"},
+            {"status": "completed", "exit_code": -1, "output": ""},
+            {"success": True, "stdout": "x", "returncode": 2},
+            {"returncode": 1, "stderr": "找不到文件"},
+        ],
+    )
+    def test_nonzero_exit_code_is_not_success(self, envelope):
+        """完成信封没有显式 success 时，非零 exit_code/returncode 是客观失败。
+
+        exec_command / write_stdin 的结果只有 status+exit_code+output；原判据
+        只看 error/success is False/非终态，非零退出被判成成功（假成功票）。
+        """
+        assert ToolExecutor._result_is_success(envelope) is False, envelope
+
+    @pytest.mark.parametrize(
+        "envelope",
+        [
+            {"status": "completed", "exit_code": 0, "output": "ok"},
+            {"status": "running", "exit_code": None, "output": "starting"},
+            {"returncode": 0, "stdout": "ok"},
+        ],
+    )
+    def test_zero_or_absent_exit_code_stays_success(self, envelope):
+        assert ToolExecutor._result_is_success(envelope) is True, envelope
+
+    @pytest.mark.parametrize(
         "result",
         [
             {"result": "ok"},

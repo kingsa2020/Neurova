@@ -39,6 +39,12 @@ def parseLocalLaunchCommand(command: str) -> Optional[str]:
         if target.lower().startswith(_URL_SCHEMES):
             return target
         path = os.path.expanduser(target)
+        from neurova.core.safe_paths import isRemoteDrivePath
+
+        # 失联网络盘（Windows DRIVE_REMOTE）上的 os.path.exists 会阻塞到 SMB 超时；
+        # 预存在性不可即时验证，保持原样交 shell（不猜测、不改写）。
+        if isRemoteDrivePath(path):
+            continue
         if os.path.exists(path):
             return path
     return None

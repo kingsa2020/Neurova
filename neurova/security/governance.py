@@ -74,6 +74,9 @@ def is_policy_denial(result: Any) -> bool:
     # `on_tool_executed` 的三处统计与熔断观察者，并经
     # `creation_governance` 的 MIN(success) 把该工具的结构身份永久判失败
     # ——用户按几次停止就能把一个好工具在治理面上钉死。
+    # gate_refusal 键：暂停位/控制模式/桌面授权/帧新鲜度等门控拒绝（tool_governance
+    # 的 `_gate_refusal` 统一出口）——同属决策非故障，否则暂停期间反复调用会把
+    # 好工具的成功率拖低并触发 avoid_tool 教训（与调控门自锁同族）。
     return bool(
         result.get("governance")
         or result.get("pending_approval")
@@ -82,6 +85,7 @@ def is_policy_denial(result: Any) -> bool:
         or result.get("hook_blocked")
         or result.get("metacog_advisory")
         or result.get("cancelled")
+        or result.get("gate_refusal")
     )
 
 

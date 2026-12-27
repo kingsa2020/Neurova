@@ -20,7 +20,7 @@ from typing import List, Optional
 
 from neurova.core.data_root import get_data_root
 from neurova.core.logger import get_logger
-from neurova.core.safe_paths import isPathWithin
+from neurova.core.safe_paths import isPathWithin, resolvePathForBoundary
 
 logger = get_logger(__name__)
 
@@ -85,15 +85,15 @@ def isWorkspaceExemptPath(path: str, protected_root: str, workspace_root: str) -
     """
     if not path or not protected_root or not workspace_root:
         return False
-    try:
-        workspace = Path(workspace_root).resolve()
-        root = Path(protected_root).resolve()
-        candidate = Path(path).resolve()
-    except Exception:  # noqa: BLE001 - 解析失败按不受豁免处理（fail-closed）
+    workspace = resolvePathForBoundary(workspace_root)
+    root = resolvePathForBoundary(protected_root)
+    candidate = resolvePathForBoundary(path)
+    if not workspace or not root or not candidate:
         return False
-    if workspace == root or not _isUnder(str(workspace), str(root)):
+    # 工作区必须严格位于受保护根内（相等或包含受保护根都不放宽）
+    if not _isUnder(workspace, root) or _isUnder(root, workspace):
         return False
-    return _isUnder(str(candidate), str(workspace))
+    return _isUnder(candidate, workspace)
 
 
 def protectedDataPathReason(path: str, *, workspace_root: str = "") -> Optional[str]:
@@ -117,10 +117,7 @@ def protectedDataPathReason(path: str, *, workspace_root: str = "") -> Optional[
     if baseName in _SENSITIVE_NAMES:
         return baseName
     for candidate in candidates:
-        try:
-            resolved = str(Path(candidate).resolve())
-        except Exception:  # noqa: BLE001
-            resolved = ""
+        resolved = resolvePathForBoundary(candidate)
         for probe in (candidate, resolved):
             for root in protectedDataPaths():
                 if not _isUnder(probe, root):

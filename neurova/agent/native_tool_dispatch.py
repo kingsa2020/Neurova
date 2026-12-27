@@ -32,6 +32,7 @@ FAILURE_DIAGNOSTIC_KEYS = (
     "returncode",
     "stderr",
     "stdout",
+    "output",
     "duration_ms",
     "runtime_type",
     "context",
@@ -41,6 +42,11 @@ FAILURE_DIAGNOSTIC_KEYS = (
     "park_id",
     "poll_after",
     "status",
+    # 结构化失败信封（UNSUPPORTED/SSH 未执行等）：模型据此判断重试与副作用边界。
+    "error_code",
+    "retryable",
+    "executed",
+    "phase",
 )
 
 

@@ -874,12 +874,14 @@ class FilePathGuardian(BaseGuardian):
             logger.debug("路径绝对化失败（保留原串候选）: %s", exc)
         # F-10：解析符号链接/目录联接后的真实路径纳入候选——工作区内指向
         # 受保护路径或凭据文件的链接不能靠"链接名无害"绕过判定。
+        # 远程/失联网络盘路径不做文件系统解析（SMB 超时挂死守卫，见 safe_paths）。
+        from neurova.core.safe_paths import resolvePathForBoundary
+
         resolved_candidates = set()
         for candidate in list(candidates):
-            try:
-                resolved_candidates.add(str(Path(candidate).resolve(strict=False)))
-            except Exception as exc:  # noqa: BLE001 - 解析失败保留原候选继续判
-                logger.debug("路径解析失败（保留原串候选）: %s", exc)
+            resolved = resolvePathForBoundary(candidate)
+            if resolved:
+                resolved_candidates.add(resolved)
         candidates.update(resolved_candidates)
         hit_protected: Optional[str] = None
         protectedRoots = list(self._protected_paths)

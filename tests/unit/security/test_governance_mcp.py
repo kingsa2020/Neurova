@@ -48,7 +48,7 @@ def _fake_policy(capture: dict, decision=GovernanceDecision.ALLOW) -> Governance
     policy = GovernancePolicy.__new__(GovernancePolicy)
     policy.tool_overrides = {}
 
-    def fake_evaluate(command, tool_name="shell", user_id=None, path_values=()):
+    def fake_evaluate(command, tool_name="shell", user_id=None, path_values=(), workspace_path=""):
         capture.update(
             command=command, tool_name=tool_name,
             user_id=user_id, path_values=path_values,
@@ -91,7 +91,7 @@ class TestEvaluateToolCall:
         """scan_all=True：任意键名的参数值必须整体进入裁决文本"""
         policy = GovernancePolicy.__new__(GovernancePolicy)
         capture = {}
-        policy.evaluate = lambda command, tool_name="shell", user_id=None, path_values=(): (
+        policy.evaluate = lambda command, tool_name="shell", user_id=None, path_values=(), workspace_path="": (
             capture.update(command=command, tool_name=tool_name, path_values=path_values),
             GovernanceResult(decision=GovernanceDecision.ALLOW),
         )[1]
@@ -103,7 +103,7 @@ class TestEvaluateToolCall:
     def test_scan_all_extracts_path_like_param(self):
         policy = GovernancePolicy.__new__(GovernancePolicy)
         capture = {}
-        policy.evaluate = lambda command, tool_name="shell", user_id=None, path_values=(): (
+        policy.evaluate = lambda command, tool_name="shell", user_id=None, path_values=(), workspace_path="": (
             capture.update(path_values=path_values),
             GovernanceResult(decision=GovernanceDecision.ALLOW),
         )[1]
@@ -122,7 +122,7 @@ class TestEvaluateToolCall:
         """非 scan_all 保持原四键名语义：exec 等其他键不进裁决文本"""
         policy = GovernancePolicy.__new__(GovernancePolicy)
         capture = {}
-        policy.evaluate = lambda command, tool_name="shell", user_id=None, path_values=(): (
+        policy.evaluate = lambda command, tool_name="shell", user_id=None, path_values=(), workspace_path="": (
             capture.update(command=command, path_values=path_values),
             GovernanceResult(decision=GovernanceDecision.ALLOW),
         )[1]

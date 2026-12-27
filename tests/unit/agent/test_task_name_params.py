@@ -170,12 +170,12 @@ class TestExecutionLayerStripping:
             seen["params"] = params
             return {"done": True}
 
-        _attach_skill(loop, "memory_probe", _execute_skill)
+        _attach_skill(loop, "skill_probe", _execute_skill)
 
         tool_call = {
             "id": "call_3",
             "function": {
-                "name": "memory_probe",
+                "name": "skill_probe",
                 "arguments": json.dumps({"action": "search", "taskNameActive": "查记忆"}),
             },
         }
@@ -344,11 +344,11 @@ class TestWorkspaceBaseDirInjection:
             seen["params"] = params
             return {"done": True}
 
-        _attach_skill(loop, "memory_probe", _execute_skill)
+        _attach_skill(loop, "skill_probe", _execute_skill)
 
         tool_call = {
             "id": "call_w2",
-            "function": {"name": "memory_probe", "arguments": json.dumps({"action": "search"})},
+            "function": {"name": "skill_probe", "arguments": json.dumps({"action": "search"})},
         }
         await loop._execute_tool_call_worker(tool_call)
 
@@ -396,3 +396,26 @@ class TestNestedToolCallStripping:
         assert result == {"success": True}
         assert captured["tool_name"] == "browser_tab_open"
         assert captured["params"] == {"url": "https://example.com"}
+
+
+class TestExecuteWithJournalStripping:
+    @pytest.mark.asyncio
+    async def test_directToolCallStripsTaskNameAtChokePoint(self, monkeypatch):
+        """任意入口（文本工具调用/外部 API）直达 `executeWithJournal` 时也要剥 taskName*。"""
+        from neurova.core import tool_call_journal
+
+        captured = {}
+
+        async def _dispatch(executor, tool_name, params):
+            captured["tool_name"] = tool_name
+            captured["params"] = params
+            return {"success": True}
+
+        monkeypatch.setattr(tool_call_journal, "_runJournaledCall", _dispatch)
+        await tool_call_journal.executeWithJournal(
+            object(),
+            "computer_list_windows",
+            {"taskNameActive": "列窗口", "taskNameComplete": "已列出"},
+        )
+        assert captured["tool_name"] == "computer_list_windows"
+        assert captured["params"] == {}

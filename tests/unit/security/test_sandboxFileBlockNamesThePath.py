@@ -68,7 +68,7 @@ def _executorWithSandboxVerdict():
     executor._SESSION_SHELL_TOOLS = set()
 
     class _Governance:
-        def evaluate_tool_call(self, tool_name, params, user_id=None, scan_all=False):
+        def evaluate_tool_call(self, tool_name, params, user_id=None, scan_all=False, workspace_path=""):
             # 真实治理返回的 `path_values` 就是取数口那一份清单；替身照此形状给，不另造口径。
             return _Verdict(governance.extract_adjudicable_params(tool_name, params, scan_all=False)[1])
 

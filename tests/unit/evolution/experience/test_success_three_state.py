@@ -30,9 +30,20 @@ class TestPolicyDenialClassification:
     """拦截是决策，不是故障——拦截结果不得粘成工具失败票。"""
 
     @pytest.mark.parametrize("key", ["governance", "pending_approval", "param_guard", "swarm_rejection",
-                                     "hook_blocked", "metacog_advisory"])
+                                     "hook_blocked", "metacog_advisory", "gate_refusal"])
     def test_all_decision_shapes_are_policy_denials(self, key):
         assert is_policy_denial({"success": False, key: {"any": "thing"}}) is True
+
+    def test_gate_refusal_envelope_is_policy_denial(self):
+        """暂停/模式/授权等门控拒绝是决策非故障：`_gate_refusal` 输出须可被识别。"""
+        from neurova.tool_layers.tool_governance import ToolGovernanceMixin
+
+        class _Gate(ToolGovernanceMixin):
+            pass
+
+        out = _Gate()._gate_refusal("computer_shell", "desktop_paused", "paused")
+        assert out.get("gate_refusal") is True
+        assert is_policy_denial(out) is True
 
     def test_real_failure_is_not_a_policy_denial(self):
         assert is_policy_denial({"success": False, "error": "磁盘满"}) is False

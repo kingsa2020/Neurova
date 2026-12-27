@@ -35,10 +35,15 @@ def _py(code: str) -> str:
     return " ".join(shlex.quote(a) for a in (sys.executable, "-c", code))
 
 
+#: 安全收口后常驻 shell 必须显式绑定属主（P0-03/04/10/12）：测试统一用固定属主。
+_OWNER = {"owner_user_id": "u1", "owner_agent_id": "a1"}
+
+
 class TestShellSessions:
     @pytest.mark.asyncio
     async def test_quick_command_completes_with_output(self, manager):
-        out = await manager.start_session(_py("print('hello-session')"), yield_time_ms=8000)
+        out = await manager.start_session(
+            _py("print('hello-session')"), yield_time_ms=8000, **_OWNER)
         assert out["status"] == "completed"
         assert out["exit_code"] == 0
         assert "hello-session" in out["output"]
@@ -47,13 +52,13 @@ class TestShellSessions:
     async def test_long_running_returns_session_then_stdin(self, manager):
         # 单行 -c 代码：cmd.exe 下多行参数会被换行截断（实测），一律单行
         code = "import sys,time;print('ready',flush=True);line=sys.stdin.readline();print('got:'+line.strip(),flush=True)"
-        first = await manager.start_session(_py(code), yield_time_ms=600)
+        first = await manager.start_session(_py(code), yield_time_ms=600, **_OWNER)
         assert first["status"] == "running"
         assert first["session_id"] > 0
         assert "ready" in first["output"]
 
         second = await manager.poll_session(
-            first["session_id"], chars="hi\n", yield_time_ms=8000
+            first["session_id"], chars="hi\n", yield_time_ms=8000, **_OWNER
         )
         assert second["status"] == "completed"
         assert "got:hi" in second["output"]
@@ -66,7 +71,8 @@ class TestShellSessions:
     @pytest.mark.asyncio
     async def test_output_token_cap_head_tail(self, manager):
         code = "print('H' * 20 + 'X' * 80000 + 'T' * 20)"
-        out = await manager.start_session(_py(code), yield_time_ms=15000, max_output_tokens=100)
+        out = await manager.start_session(
+            _py(code), yield_time_ms=15000, max_output_tokens=100, **_OWNER)
         assert out["truncated"] is True
         assert out["original_chars"] > 80000
         assert "H" * 20 in out["output"]      # 头部保留
@@ -77,27 +83,32 @@ class TestShellSessions:
     @pytest.mark.asyncio
     async def test_session_limit(self, manager, monkeypatch):
         monkeypatch.setattr(manager, "max_sessions", 2)
-        a = await manager.start_session(_py("import time; time.sleep(3)"), yield_time_ms=200)
-        b = await manager.start_session(_py("import time; time.sleep(3)"), yield_time_ms=200)
+        a = await manager.start_session(
+            _py("import time; time.sleep(3)"), yield_time_ms=200, **_OWNER)
+        b = await manager.start_session(
+            _py("import time; time.sleep(3)"), yield_time_ms=200, **_OWNER)
         assert a["status"] == "running" and b["status"] == "running"
-        c = await manager.start_session(_py("print('no room')"), yield_time_ms=200)
+        c = await manager.start_session(
+            _py("print('no room')"), yield_time_ms=200, **_OWNER)
         assert c["status"] == "rejected"
         await manager.kill_all()
 
     @pytest.mark.asyncio
     async def test_reap_expired_finished_sessions(self, manager, monkeypatch):
-        done = await manager.start_session(_py("print('done')"), yield_time_ms=8000)
+        done = await manager.start_session(
+            _py("print('done')"), yield_time_ms=8000, **_OWNER)
         assert done["status"] == "completed"
         # 把 TTL 调成 0 → 下一次 start 回收该已完成会话
         monkeypatch.setattr(manager, "finished_ttl_seconds", 0)
         total_before = len(manager.list_sessions())
-        await manager.start_session(_py("print('again')"), yield_time_ms=8000)
+        await manager.start_session(_py("print('again')"), yield_time_ms=8000, **_OWNER)
         ids = {s["session_id"] for s in manager.list_sessions()}
         assert done["session_id"] not in ids or total_before == 0
 
     @pytest.mark.asyncio
     async def test_kill_all_cleans_up(self, manager):
-        await manager.start_session(_py("import time; time.sleep(30)"), yield_time_ms=200)
+        await manager.start_session(
+            _py("import time; time.sleep(30)"), yield_time_ms=200, **_OWNER)
         await manager.kill_all()
         assert manager.list_sessions() == []
 
@@ -108,6 +119,7 @@ class TestShellSessions:
             _py("print(open('marker.txt', encoding='utf-8').read())"),
             workdir=str(tmp_path),
             yield_time_ms=8000,
+            **_OWNER,
         )
         assert "ANCHORED" in out["output"]
 
@@ -149,6 +161,10 @@ class TestSchemaAndDispatchWiring:
 
         agent = MagicMock()
         agent.config.workspace_path = ""
+        agent.config.user_id = "u1"
+        agent.config.agent_id = "a1"
+        agent.workspace_path = ""
+        agent._current_user_id = "u1"
         executor = ToolExecutor(agent)
         code = "import sys;print('ready',flush=True);sys.stdin.readline();print('pong',flush=True)"
         first = await executor._execute_exec_command(
@@ -167,13 +183,12 @@ if __name__ == "__main__":
 
 class TestSandboxEnforcePassThrough:
     @pytest.mark.asyncio
-    async def test_session_shell_not_hijacked_by_sandbox_verdict(self, monkeypatch):
-        """断点③核验：enforce 场景下 SANDBOX 裁决不再劫持会话 shell——
-        exec_command/write_stdin 直通自有执行器（审计已在上游落账）。"""
+    async def test_session_shell_sandbox_verdict_fails_closed(self, monkeypatch):
+        """P0-03/04/10/12 收口后：SANDBOX 裁决不得降级宿主进程，常驻 shell 结构化拒绝。"""
         from unittest.mock import MagicMock
 
-        from neurova.security.governance import GovernanceDecision
         from neurova import tool_executor as te
+        from neurova.security.governance import GovernanceDecision
 
         class _FakeVerdict:
             decision = GovernanceDecision.SANDBOX
@@ -199,4 +214,7 @@ class TestSandboxEnforcePassThrough:
             ("write_stdin", {"session_id": 1, "chars": "x"}),
         ):
             result = await executor._governance_precheck(name, params)
-            assert result is None, f"{name} 被沙箱裁决劫持"
+            assert isinstance(result, dict), f"{name} 未返回结构化拒绝"
+            assert result.get("success") is False
+            assert result.get("code") == "persistent_shell_sandbox_unsupported"
+            assert result["governance"]["decision"] == "sandbox"

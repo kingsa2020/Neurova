@@ -99,6 +99,15 @@ class TestShellWorkdirAndPath:
         first = env[pathKey].split(os.pathsep)[0]
         assert first.endswith("Scripts") or first.endswith("bin"), first
 
+    def test_nonDirectoryWorkspaceFallsBackWithoutInvalidCwd(self, tmp_path):
+        """workspace_path 不是真实目录（mock/已删目录）→ 不得把它当 cwd 传给子进程。"""
+        from neurova.execution_engine.shell_environment import resolveShellWorkdir
+
+        bogus = str(tmp_path / "does-not-exist")
+        assert resolveShellWorkdir(bogus, None) is None
+        assert resolveShellWorkdir(bogus, "sub") == "sub"
+        assert resolveShellWorkdir(bogus, str(tmp_path)) == str(tmp_path)
+
     @pytest.mark.asyncio
     async def test_execCommandDefaultsToWorkspaceAndVenvPath(
         self, monkeypatch, tmp_path

@@ -547,7 +547,14 @@ async def executeWithJournal(executor: Any, tool_name: str, params: Dict[str, An
     ``_agent``——存在经 ``object.__new__`` 跳过 ``__init__`` 的构造路径
     （如 A6 测试），一律 ``getattr`` 兜底，不假设属性必然存在。
     """
+    from neurova.builtin_tools import stripTaskNameParams
     from neurova.context import tool_search as _ts
+
+    # 执行咽喉统一剥 taskName* 展示元数据：文本工具调用（text_call_tools）、
+    # 外部 API 等不经过 loops/base.py 顶层剥离的入口也必须干净；严格参数白名单
+    # 的工具（computer_*/browser_*）收到这两个键会报「未知参数」。
+    if isinstance(params, dict):
+        params = stripTaskNameParams(params)
 
     if tool_name in ("tool_search", "tool_describe", "tool_call"):
         if tool_name == "tool_call":
@@ -562,8 +569,6 @@ async def executeWithJournal(executor: Any, tool_name: str, params: Dict[str, An
                 return {"error": f"工具 {real_name} 不在隐藏目录中（可能为直连工具，直接调用即可）"}
             # 嵌套 arguments 同样要剥 taskName* 展示元数据：外层处理只剥顶层参数，
             # 内层放行会让严格参数白名单的工具（如 browser_tab_open）报未知参数。
-            from neurova.builtin_tools import stripTaskNameParams
-
             return await _runJournaledCall(
                 executor, real_name, stripTaskNameParams(arguments)
             )

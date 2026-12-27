@@ -1019,13 +1019,18 @@ class ToolGovernanceMixin:
     ) -> Dict:
         """门控拒绝统一出口：拒绝结果携带 ActionResult 契约（P1-2）——
         模型据 refusal_code/retry 知道"该不该重试"（权限/互斥类 never，事实类 reobserve）。
-        契约附加失败不影响拒绝主结果。"""
+        契约附加失败不影响拒绝主结果。
+
+        `gate_refusal` 标记键：暂停/控制模式/授权/帧新鲜度等门控拒绝是**决策**
+        非工具故障，`is_policy_denial` 凭它跳过失败记账（与治理 DENY 同口径）。
+        """
         from neurova.computer_use import action_result as _ar
 
         out: Dict[str, Any] = {
             "success": False,
             "error": message,
             "tool_name": tool_name,
+            "gate_refusal": True,
             **extra,
         }
         try:

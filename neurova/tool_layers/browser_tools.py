@@ -717,7 +717,9 @@ class BrowserToolsMixin:
 
         # 上传边界（审计 C3 / F-04）：逐路径锚定 agent 工作区并做 containment，
         # 拒绝工作区外文件与工作区内的凭据文件；相对路径按工作区解析后传给后端。
-        workspace = Path(resolveWorkspaceRoot(getattr(self, "_agent", None))).resolve()
+        from neurova.core.safe_paths import isPathWithin, resolvePathForBoundary
+
+        workspace = resolvePathForBoundary(resolveWorkspaceRoot(getattr(self, "_agent", None)))
         guardian = FilePathGuardian()
         resolvedPaths = []
         for raw in paths:
@@ -725,8 +727,10 @@ class BrowserToolsMixin:
             if not text:
                 continue
             rawPath = Path(text)
-            candidate = (rawPath if rawPath.is_absolute() else workspace / text).resolve()
-            if candidate != workspace and workspace not in candidate.parents:
+            candidate = resolvePathForBoundary(
+                text if rawPath.is_absolute() else str(Path(workspace) / text)
+            )
+            if not candidate or not isPathWithin(candidate, workspace):
                 return {
                     "success": False,
                     "error": (
@@ -734,12 +738,12 @@ class BrowserToolsMixin:
                         "（browser_upload 只允许上传工作区内文件）"
                     ),
                 }
-            if not candidate.is_file():
+            if not Path(candidate).is_file():
                 return {"success": False, "error": f"文件不存在: {text}"}
-            sensitive = guardian._match_sensitive_component(str(candidate))
+            sensitive = guardian._match_sensitive_component(candidate)
             if sensitive:
                 return {"success": False, "error": f"拒绝上传敏感文件（{sensitive}）: {text}"}
-            resolvedPaths.append(str(candidate))
+            resolvedPaths.append(candidate)
         name = params.get("name")
         generation = params.get("generation")
         try:
