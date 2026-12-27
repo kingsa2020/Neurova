@@ -25,7 +25,7 @@
     "@vue-flow/minimap": "^1.5.2",
     "3d-force-graph": "^1.81.0",
     "ant-design-vue": "^4.2.6",
-    "axios": "^1.22.0",
+    "axios": "^1.23.0",
     "d3-force-3d": "^3.0.9",
     "dayjs": "^1.11.23",
     "dompurify": "^3.5.2",
@@ -35,7 +35,7 @@
     "lodash-es": "^4.17.21",
     "lucide-vue-next": "^0.469.0",
     "maplibre-gl": "^6.23.0",
-    "marked": "^18.4.1",
+    "marked": "^18.4.4",
     "mermaid": "^13.0.0",
     "nanoid": "6.0.2",
     "ogl": "^1.0.11",
@@ -46,7 +46,7 @@
     "vue": "^3.5.48",
     "vue-echarts": "^8.4.0",
     "vue-i18n": "^11.5.2",
-    "vue-router": "^5.7.3"
+    "vue-router": "^5.7.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -61,8 +61,8 @@
     "@vue/test-utils": "^2.6.0",
     "cross-env": "^10.1.0",
     "eslint": "^10.17.0",
-    "eslint-plugin-vue": "^10.13.0",
-    "globals": "^17.15.0",
+    "eslint-plugin-vue": "^10.14.0",
+    "globals": "^17.15.1",
     "jsdom": "^31.1.0",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.76.0",
