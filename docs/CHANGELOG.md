@@ -11,16 +11,49 @@
 
 ## 当前版本
 
-**1.0.1-beta1**（读自 `neurova/__init__.py::__version__`，核对基准 2026-12-24）
+**1.0.1-beta2**（读自 `neurova/__init__.py::__version__`，核对基准 2026-12-28）
 
-- 版本线：`1.0.1-beta1`（1.0.0 之后首个迭代预发布）。
-- 数据库升级：相对 1.0.0 新增 8 个迁移域、5 个既有域推进版本；安装新版后首次启动由
-  `bootstrapRuntimeServices()` 调 `neurova.core.db_upgrade` 自动检测数据版本并升级，
-  亦可手动执行 `python -m neurova.core.db_upgrade [--data-dir DIR] [--dry-run]`。
+- 版本线：`1.0.1-beta2`（1.0.0 之后第二个迭代预发布；相对 1.0.1-beta1 的增量发布）。
+- 数据库升级：相对 1.0.1-beta1 无 schema/迁移变更（无新增域/列/表）；1.0.0 → 1.0.1 的
+  `neurova.core.db_upgrade` 自动检测升级机制保持有效并兼容 1.0.0 直接升级（8 个新迁移域 + 5 个既有域推进，详见 1.0.1-beta1 更新说明），启动时由 `bootstrapRuntimeServices()` 调用，亦可手动执行
+  `python -m neurova.core.db_upgrade [--data-dir DIR] [--dry-run]`。
 - 代码内架构自称：**Neurova CogArch 1.0.0**（见 `neurova/execution_engine/__init__.py`、
   `neurova/cognitive_layers/meta_cognition_layer/__init__.py` 等模块 docstring）。
   设计文档中的「CogArch 2.0」是 2026-05-12 的设计快照代号，与代码内版本标识不一致时，
   以代码为准。
+
+### 1.0.1-beta2 更新内容（对比 v1.0.1-beta1，按 git 历史 `v1.0.1-beta1..HEAD` 归纳）
+
+#### 新增功能
+
+- 渠道出站流式与 Web 实时观察：渠道回合支持 `stream_mode` 驱动的 `OutboundStreamSink` 与适配器编辑/分页/回执能力；Web 端订阅会话 WS 即可实时看到主 Agent 的思考/工具/正文过程（AGENT_STREAM_CHUNK / AGENT_TOOL_CALL 生产点与前端消费）；补齐重放标记与隐私门控；修复非流式回合重复广播 AGENT_REPLY 定稿
+- 语音回复升级为原生语音气泡（五渠道）：飞书语音回复改 `ffmpeg/opus → 上传 file_type=opus → msg_type=audio`（新增 `encodeVoiceOpus`，libopus 单声道 16kHz 32k）；Telegram（sendVoice）、Discord（Voice Messages flag=1<<13）、QQ 官方 WS（v2 files + msg_type=7）与 OneBot、企业微信（AMR-NB 上传临时素材 + msgtype=voice）原生语音气泡适配，转码→上传→发送并如实报失败；无语音类型的渠道（钉钉机器人/WeCom aibot/微信 ilink 等）不伪造
+- 电脑操控 RA 系列：RA-1 快照令牌生命周期（帧代次、时间衰减、画面变化失效、坐标覆盖面）；RA-2 业务幂等四态（在途 claim、dirty、不确定态、投递态回带）；RA-3/4/5/6/9 控制模式三态、急停覆盖（暂停位覆盖 computer_shell / computer_ssh_exec / 设备桥 / remote_exec）、被控端契约（guest 分项授权与能力广告）、MCP 导出收口（ToolAnnotations/scope 授权/限额）；RA-7 语义树口令字段固定打码 `[REDACTED]`；流式 lane 结果字段更名 `voice_available`
+- Agent 长任务自动续轮：TokenBudgetGate 在工具轮任务未完成时返回 `INTERRUPT_AND_CONTINUE`（注入自动续轮提示并翻页），主出口 `isLoopExit` 时 BYPASS 交 GoalGate 验收；补 OpenAI 非流式路径 usage 累计
+- 开源协议切换为 MIT + NO CLAUDE License（MITNC-1.0）
+
+#### Bug 修复
+
+- 流式收尾三问题根治：轨迹落盘序列化（TTS audio_data bytes / event_emitter callable 致 trace json.dumps 必炸、整条轨迹保存失败）、FunASR 子进程被 coverage 遮蔽（RSI G0 世代门禁被拒）、SSE done 在正文结束后延迟 47–82s
+- 跨轮上下文修复：附件注入标记携 `file_id`、历史恢复按 `metadata.attachments` 补句柄、新增 `attachment_read` 原语（只认 file_id + 属主校验 + `max_chars` 有界截断，同步 schema/分派/权限/工具目录快照）；历史窗口改按落盘 user/assistant 行选窗（不再把 tool_calls 展开后切 `[-20:]` 挤掉任务原文或清空历史）；新增 TurnExecutionAnchor（逐批登记在途工具调用、`update_plan` 写计划槽、失败/取消落点写「未完成状态」段，下一轮「继续」有据可依）
+- ASR 与语音：惰性引擎预加载离开事件循环 + 冷启动/推理超时分层（首条语音占位根因）；批式 FunASR 中文转写去掉逐字空格
+- 工具层：四类工具连败根因（门拦截自锁 / 工作区豁免 / fake-ip / 只读判定 / park 回灌）；预存失败清理与同类工具缺陷（工作区回落 / 死网络盘 / 结果契约 / 门控拒绝 / 路径声明）
+- 渠道：已进入 agent 回合的失败不再被入站队列重投（同内容三进 agent 根因）
+- LLM / 音频：流式降级 stream 参数冲突；TTS 引擎名三处同源
+- 启动链路：统一启动入口解释器口径为项目 `.venv`（start.py 早交接/探测/提示文档）
+- 电脑操控 §3.3 残余修复批：TTL 清理 / 在场单源 / 审计保留 / 远程会话回收 / 设备屏幕工具；远程控制面批：宿主误落 / guest 缺口 / 脱敏残留 / 只读误标
+- 安全：CodeQL 64 条告警收口（18 条实修 + 46 条逐条核验登记，含明文日志/栈泄露/路径注入/ReDoS/SSRF）；`model_admin` 清除吞异常棘轮两处；REST computer 命令入口经 TurnState 门面写轮身份并补读方台账
+- 记忆：线索向量通道加分封顶于主路头名，保住 TM-1 描述性 top-1 地板
+- 脚本/CI：脚本路径引导、UTF-8 钉 stdout 与 Kai 导入 `sessions_dir` 接线修复；OSV 预检认干净 JSON 扫描不再误杀为无裁决；依赖审计允许清单接入离线/直连双通路 + transformers 安全升级；模型管理契约测试对齐一键综合探测与编辑落库
+
+#### 优化与改进
+
+- 启动性能：后端冷装配去重（`neurova.agent` 懒导入 / providers 25 salt 并行解密 / EntryLedger 治理批量 / 路由预热 / /health 限流组档延迟初始化 / tool_park 顶层导入），`start.py` 双端 14.3s 就绪
+- 会话加载提速：console_reads.getHistory 去重重试、session_manager 文件前缀匹配隔离兄弟会话、sidecar key 归一、冷索引去重、前端 switchSession 并行/分页时间线
+- 依赖升级：NeurUI npm-minor-patch 组 7 项（d3-force-3d/dompurify/maplibre-gl/three/vue/playwright/plugin-vue）与 10 项 + mermaid 13 主版本（共用一份锁重编）、Tauri 桌壳 tauri 2.13.1 / tauri-build 2.8.1、npx-runtime context7-mcp 4.9.14 三处同源、pip 批五笔（anthropic 2.x 对齐重编双锁）
+- 架构与重构：删除已退役空壳包 `neurova/shared_core`；原生协议客户端请求体组装收口为 `NativeBodyMixin`
+- CI/测试与文档：单元分片 CI 剩余 9 项失败收口（互操作路径/分片登记/子端 UTF-8/DNS 替身）；同名函数盘点守卫在无本地台账 CI 上按条件跳过；受保护子集存量失败收口；OpenAPI/API 清单/组件表与死线台账重生成并修文档悬空引用
+- 发布工程：新增 `.github/workflows/release-asset-mirror.yml`（workflow_dispatch：CNB 源下载 → 校验 sha256 → `gh release upload --clobber`），解决本机 GitHub 大附件上传慢导致超时的问题
 
 ### 1.0.1-beta1 更新内容（对比 v1.0.0，按 git 历史 `v1.0.0..HEAD` 归纳）
 
