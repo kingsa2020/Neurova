@@ -63,7 +63,7 @@ numpy>=1.24.0
 # gp_surrogate.py 的超参边缘似然优化（scipy.optimize.minimize）与
 # inversion.py 的拉丁超立方先验初始化（scipy.stats.qmc）；线性代数走 numpy
 scipy>=1.10.0
-tiktoken>=0.5.0
+tiktoken>=0.14.0
 sqlglot>=25.0  # query_database 的 SQL AST 复核与表名审计（纯 Python 零依赖）
 # 知识向量 ANN（基础部署镜像内置；未安装时代码自动回退 JSON 全量余弦）
 hnswlib>=0.8.0
