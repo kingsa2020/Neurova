@@ -65,6 +65,9 @@ _RECONNECT_DELAYS = [1, 2, 5, 10, 30, 60]
 
 class QQWebSocketAdapter(ChannelAdapter):
     """QQ 官方 WebSocket 网关收发适配器。"""
+    streamOutSupported = True
+    streamMinInterval = 1.0
+    streamPreviewLimit = 2  # 被动回复还要为定稿、工具和语音留出次数
 
     # 语音出站：官方富媒体语音（上传 file_type=3 拿 file_info → msg_type=7 media）。
     voiceOutMode: str = VOICE_OUT_VOICE_BUBBLE
@@ -375,14 +378,16 @@ class QQWebSocketAdapter(ChannelAdapter):
                            message_type: str = "text", **kwargs) -> Optional[str]:
         if not await asyncio.to_thread(self._ensure_token):
             return None
-        msg_id = kwargs.get("message_id") or self._last_msg_id.get(chat_id, "")
+        # 同一群的下一条入站可能已覆盖最近消息；优先绑定触发本轮的原始事件。
+        replyMeta = kwargs.get("reply_metadata") or {}
+        msg_id = kwargs.get("message_id") or replyMeta.get("qq_msg_id") or self._last_msg_id.get(chat_id, "")
         if not msg_id:
             logger.warning(
                 "qq 无法主动发消息给 %s：官方仅支持被动回复（需入站 msg_id）", chat_id)
             return None
         seq_key = msg_id
         self._msg_seq[seq_key] = self._msg_seq.get(seq_key, 0) + 1
-        qqType = kwargs.get("qq_message_type", message_type)
+        qqType = kwargs.get("qq_message_type") or replyMeta.get("qq_message_type") or message_type
         if message_type == "voice":
             return await self._send_voice_message(
                 chat_id, qqType, msg_id, self._msg_seq[seq_key], kwargs
@@ -397,7 +402,7 @@ class QQWebSocketAdapter(ChannelAdapter):
         at_uid = kwargs.get("at_user_id") or ""
         if kwargs.get("chat_type") == "group" and at_uid:
             body["at"] = {"name": "", "qq": str(at_uid), "type": 3}
-        path = self._reply_path(chat_id, kwargs.get("qq_message_type", message_type))
+        path = self._reply_path(chat_id, qqType)
 
         async def _post(b):
             resp = await asyncio.to_thread(

@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import typing
 
 from fastapi import HTTPException
@@ -24,26 +25,20 @@ logger = get_logger(__name__)
 
 
 async def getHistory(session_id: str, request, current_user) -> typing.Dict[str, typing.Any]:
-    """获取聊天历史。"""
+    """获取聊天历史。
+
+    会话定位与归属校验在同一处完成，随后按定位到的 agent 目录直接读取；
+    磁盘解析下沉工作线程，避免读大历史时阻塞事件循环（WS/其他请求同栈）。
+    """
     from neurova.api.endpoints import console as consoleModule
 
     repo = consoleModule.get_session_repository()
     # 归属校验（根因修复 2026-09-07：原实现无鉴权可读任意会话）
-    consoleModule._find_session_target(
-        repo, session_id, consoleModule._get_user_id(request, current_user))
-    # history 端点没有 agent_id 参数，用空字符串查询（SessionManager 支持）
-    messages = repo.get_history(agent_id="", session_id=session_id)
-    if not messages:
-        # 尝试扫描所有 agent 目录（session_id 唯一）
-        sessions = repo.list_sessions()
-        matched = [
-            s for s in sessions
-            if s.get("session_id") == session_id or s.get("id") == session_id
-        ]
-        if not matched:
-            raise HTTPException(status_code=404, detail="Session not found")
-        agent_id = matched[0].get("agent_id", "")
-        messages = repo.get_history(agent_id=agent_id, session_id=session_id)
+    user_id = consoleModule._get_user_id(request, current_user)
+    target = await asyncio.to_thread(consoleModule._find_session_target, repo, session_id, user_id)
+    agent_id = str(target.get("agent_id", "") or "")
+    # 已经过归属校验的会话目录直读：不再以空 agent_id 试读后全库扫描。
+    messages = await asyncio.to_thread(repo.get_history, agent_id=agent_id, session_id=session_id)
     return {
         "code": 0,
         "message": "success",
@@ -64,16 +59,19 @@ async def getTimeline(
 
     user_id = consoleModule._get_user_id(request, current_user)
     repo = consoleModule.get_session_repository()
-    target = consoleModule._find_session_target(repo, session_id, user_id) or {}
+    target = await asyncio.to_thread(consoleModule._find_session_target, repo, session_id, user_id) or {}
     agent_id = str(target.get("agent_id", ""))
     readPage = getattr(repo, "readTimelinePage", None)
     if callable(readPage):
-        page = readPage(agent_id, session_id, limit=limit, offset=offset)
+        page = await asyncio.to_thread(readPage, agent_id, session_id, limit=limit, offset=offset)
         events = page.get("events") or []
         total = int(page.get("total") or 0)
     else:
         read_tl = getattr(repo, "read_timeline", None)
-        fullEvents = read_tl(agent_id, session_id, limit=0) if callable(read_tl) else []
+        fullEvents = (
+            await asyncio.to_thread(read_tl, agent_id, session_id, limit=0)
+            if callable(read_tl) else []
+        )
         total = len(fullEvents)
         events = sliceTimelineEvents(fullEvents, limit=limit, offset=offset)
     return {
@@ -91,7 +89,7 @@ async def listSessions(
 
     user_id = consoleModule._get_user_id(request, current_user)
     repo = consoleModule.get_session_repository()
-    sessions = repo.list_sessions(agent_id=agent_id, user_id=user_id)
+    sessions = await asyncio.to_thread(repo.list_sessions, agent_id=agent_id, user_id=user_id)
     # 区分群聊与单聊：过滤掉协作房间会话（session_id 以 project_ 前缀），
     # 群记录只在协作房间页按 room_id 读取，不混入单聊侧栏。
     sessions = [
@@ -128,7 +126,8 @@ async def listArchived(
 
     user_id = consoleModule._get_user_id(request, current_user)
     repo = consoleModule.get_session_repository()
-    sessions = repo.list_archived_sessions(agent_id=agent_id, user_id=user_id)
+    sessions = await asyncio.to_thread(
+        repo.list_archived_sessions, agent_id=agent_id, user_id=user_id)
     summaries = [consoleModule._session_summary(s) for s in sessions]
     return {
         "code": 0,
@@ -151,8 +150,8 @@ async def getFeedbackStats(
     user_id = consoleModule._get_user_id(request, current_user)
     repo = consoleModule.get_session_repository()
     try:
-        agg = repo.get_feedback_aggregate(
-            agent_id=agent_id, user_id=user_id, limit=limit)
+        agg = await asyncio.to_thread(
+            repo.get_feedback_aggregate, agent_id=agent_id, user_id=user_id, limit=limit)
     except Exception as e:  # noqa: BLE001 - 聚合失败按空读数，不阻断看板
         logger.warning("feedback stats 聚合失败: %s", e)
         agg = {"like": 0, "dislike": 0, "recent": [], "sessions_scanned": 0}

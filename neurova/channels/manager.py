@@ -369,15 +369,27 @@ class ChannelManager:
         `?agent_id=kai` 在 kai 名下没配这条渠道时会**由 default 的 bot 把这条消息发出去**、
         回执还写 success。回落不是兼容，是拿别人的身份说话（§6-189 同一条纪律的出站半边）。
         """
+        return await self._deliver(channel_type, chat_id, content, message_type, kwargs, streaming=False)
+
+    async def send_stream_chunk(
+        self, channel_type: str, chat_id: str, content: str, message_type: str = "text", **kwargs,
+    ) -> Optional[str]:
+        """单次流式写入与普通消息共用实例选择、连接、重试和失败台账。"""
+        return await self._deliver(channel_type, chat_id, content, message_type, kwargs, streaming=True)
+
+    async def _deliver(
+        self, channel_type: str, chat_id: str, content: str, message_type: str, kwargs: dict, *, streaming: bool,
+    ) -> Optional[str]:
         agent_id = str(kwargs.pop("agent_id", "default") or "default")
-        session_scope = kwargs.pop("session_scope", "") or chat_id  # 回复广播按 scope 反查
-        adapter = getattr(self, "_agent_adapters", {}).get((agent_id, channel_type))
-        if adapter is None and agent_id == "default":
-            # 兼容视图：只给 default 那一态用（点名别的 agent 却回落到它，就是错投）
-            adapter = self._adapters.get(channel_type)
+        session_scope = kwargs.pop("session_scope", "") or chat_id
+        sync_reply = kwargs.pop("sync_reply", True)
+        adapter = self.get_adapter(channel_type, agent_id)
         if adapter is None:
             logger.error("渠道 %s 没有登记在 agent=%s 名下的实例（不做跨 agent 回落）",
                          channel_type, agent_id)
+            return None
+        if streaming and not adapter.streamOutSupported:
+            logger.error("渠道 %s 未声明流式出站能力", channel_type)
             return None
         if not adapter.is_connected:
             logger.warning("Adapter %s not connected, attempting connect", channel_type)
@@ -393,6 +405,7 @@ class ChannelManager:
             SPLIT_POLICY_ALLOW,
             SPLIT_POLICY_FORBID,
             split_message,
+            streamParts,
             text_limit_for,
             truncate_forbidden,
         )
@@ -409,8 +422,10 @@ class ChannelManager:
             parts = [truncated]
         else:
             parts = [content]
-            if message_type == "text":
-                parts = split_message(content, text_limit_for(channel_type))
+            # 流式页已由 sink 按实际送达游标切好，不能二次拆分或丢掉 MQTT 空结束帧。
+            if message_type == "text" and not streaming:
+                parts = (streamParts(content, channel_type) if channel_type == "wecom"
+                         else split_message(content, text_limit_for(channel_type)))
 
         # 批 F：失败片同片重试一次（抓瞬态），重试仍败落出口失败台账——
         # 此前只告警（半静默），失败片没有可查的归宿。
@@ -422,7 +437,8 @@ class ChannelManager:
             last_error = ""
             for attempt in range(1, OUTBOUND_CHUNK_RETRIES + 2):
                 try:
-                    result = await adapter.send_message(chat_id, part, message_type, **kwargs)
+                    send = adapter.send_stream_chunk if streaming else adapter.send_message
+                    result = await send(chat_id, part, message_type, **kwargs)
                     last_error = ""
                 except Exception as e:  # noqa: BLE001 - 异常按失败片记账，不静默上抛
                     result = None
@@ -457,7 +473,9 @@ class ChannelManager:
                 first_id = result
             # CHAN-05：只有真正发出去的片才同步为 AGENT_REPLY。失败片此前
             # 照样广播，其他渠道看到"已发送"，用户端却收不到。
-            if result is not None:
+            # 流式回合由 ChatPipeline._sync_final_reply 广播一次定稿；非流式
+            # 渠道回合同样由管线定稿单点广播，回发分片不再逐片重复记 AGENT_REPLY。
+            if result is not None and not streaming and sync_reply:
                 await self._sync_reply_to_session(session_scope, part, channel_type)
         if failed:
             logger.error("渠道 %s 回复有 %d/%d 片发送失败（chat=%s）", channel_type, failed, len(parts), str(chat_id)[:20])
@@ -767,6 +785,7 @@ class ChannelManager:
                 message.channel_type,
                 message.chat_id,
                 str(part),
+                sync_reply=not bool(getattr(message, "replyFinalSynced", False)),
                 **self._reply_kwargs(message),
             )
 
@@ -823,6 +842,8 @@ class ChannelManager:
                     try:
                         reply = await handler(message)
                         succeeded += 1
+                        if message.replyStreamed and not reply:
+                            break
                         if reply:
                             # 2026-09-14 契约扩展：handler 可返回多条消息（思考/工具/
                             # 正文拆分）；2026-10-12 起项可为文本或 VoiceReply（语音）。

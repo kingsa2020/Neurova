@@ -58,6 +58,8 @@ class QQBotAdapter(ChannelAdapter):
     - 消息发送和接收
     """
 
+    # OneBot 仅提供发送侧时仍可按相同增量契约逐段下发，供手动/桥接出口使用。
+    streamOutSupported = True
     inboundSupported = False
     inboundReason = "not_supported:qqbot_inbound_not_wired"
     # 语音出站：OneBot CQ:record（先 upload_file 拿 file_id 再发语音 CQ 码）。
@@ -829,6 +831,7 @@ def create_qqbot_adapter(
     access_token/http_url，UI 配置的 closed/whitelist/mention 在创建时被丢弃。
     """
     adapter = QQBotAdapter()
+    adapter.config.extra = dict(extra or {})
     if access_token:
         adapter.authenticate(
             {

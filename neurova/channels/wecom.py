@@ -133,6 +133,8 @@ class WeComAdapter(ChannelAdapter):
     - 需要公网可访问的回调 URL
     - 支持被动回复消息
     """
+    streamOutSupported = True
+    streamMinInterval = 1.0
 
     # 语音出站：应用消息 msgtype=voice（AMR ≤2MB ≤60s；media/upload type=voice 取 media_id）。
     voiceOutMode: str = VOICE_OUT_VOICE_BUBBLE

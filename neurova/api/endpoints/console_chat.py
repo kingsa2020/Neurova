@@ -50,6 +50,8 @@ def _buildChatMetadata(body, current_user, user_id: str, *, eventEmitter=None) -
         metadata["emit_tool_events"] = True
         # 429 重试/切换倒计时事件转发（retry_status → SSE retry）
         metadata["emit_status_events"] = True
+        # Web 观察面：流式回合同步广播会话事件（本页 SSE 由前端抑制，不双重渲染）
+        metadata["emit_session_sync"] = True
     # R-3 修复: 附件元数据注入（file_ids → attachments，供 pipeline 附件注入）
     attachments = consoleModule.attach_files(getattr(body, "file_ids", None), user_id)
     logger.info("[附件注入] file_ids=%s user_id=%s → attachments=%d",

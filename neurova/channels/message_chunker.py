@@ -15,7 +15,7 @@ CHANNEL_TEXT_LIMITS = {
     "telegram": 4000,
     "qq": 4000,
     "qqbot": 4000,
-    "wecom": 1800,       # 企微 text 2048 字节，中文按字符保守
+    "wecom": 1800,       # 企微另受 2048 字节限制，见 streamParts
     "dingtalk": 3500,
     "feishu": 4000,
     "wechat": 4000,
@@ -65,6 +65,24 @@ def truncate_forbidden(text: str, channel_type: str) -> str:
     if len(text) <= budget:
         return text
     return text[: budget - len(_TRUNCATION_MARKER)] + _TRUNCATION_MARKER
+
+
+def streamParts(text: str, channelType: str) -> List[str]:
+    """按固定边界无损切页，避免新 token 改变已发页的段落位置。企微另有字节上限。"""
+    limit = text_limit_for(channelType)
+    if channelType != "wecom":
+        return [text[i:i + limit] for i in range(0, len(text), limit)]
+    parts = []
+    start = used = 0
+    for index, char in enumerate(text):
+        size = len(char.encode("utf-8"))
+        if used + size > 2048 or index - start >= limit:
+            parts.append(text[start:index])
+            start, used = index, 0
+        used += size
+    if start < len(text):
+        parts.append(text[start:])
+    return parts
 
 
 def split_message(text: str, limit: int) -> List[str]:

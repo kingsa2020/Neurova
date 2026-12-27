@@ -462,6 +462,10 @@ async def _handle_dingtalk_webhook(adapter, body: bytes, query_params, headers) 
         message_type=msg_type,
         raw_event=data,
     )
+    # Webhook 回调与 Stream 回调同形：带上一次性 sessionWebhook 供回复使用，
+    # 否则回发只能走企业 API（缺 token 时整条回复外发失败）。
+    if data.get("sessionWebhook"):
+        channel_msg.metadata["session_webhook"] = str(data["sessionWebhook"])
 
     await adapter._emit_event(ChannelEventType.MESSAGE_RECEIVED, channel_msg)
     return {"errcode": 0}

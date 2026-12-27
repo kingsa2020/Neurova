@@ -291,13 +291,25 @@ export function replayTimelineInto(
   const pending = rounds.slice(skipRounds)
   const tail = messages.length > 0 ? messages[messages.length - 1] : undefined
 
-  if (options.continueTail && tail && tail.role === 'assistant') {
-    const [head, ...rest] = pending
-    if (head && head.content.startsWith(tail.content || '')) {
-      const delta = head.content.slice((tail.content || '').length)
-      if (delta) tail.content = (tail.content || '') + delta
+  if (options.continueTail && tail) {
+    const lastRound = pending[pending.length - 1]
+    if (tail.role === 'assistant') {
+      // 历史末条已是助手消息：只可能续写同一轮。时间线最后一轮与它同内容
+      // （已完成）或以其为前缀（进行中续写）时收口到既有气泡，其余一律不追加
+      // ——全量重放历史轮次制造重复气泡是切会话变慢又变脏的根因之一。
+      if (!lastRound) return []
+      const tailContent = tail.content || ''
+      if (lastRound.content === tailContent) return []
+      if (lastRound.content.startsWith(tailContent)) {
+        const delta = lastRound.content.slice(tailContent.length)
+        if (delta) tail.content = tailContent + delta
+        return []
+      }
+      return []
     }
-    return rest
+    // 历史末条是用户消息（回合进行中，助手尚未落盘）：只补最后一轮，
+    // 之前已完成轮次已在历史里，不得再次追加。
+    return lastRound ? [lastRound] : []
   }
 
   return pending

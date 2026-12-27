@@ -91,6 +91,8 @@ class DingTalkAdapter(ChannelAdapter):
     - 群机器人 Webhook（只能发消息，不能收消息）
     - 自建应用 Webhook（需要公网 URL）
     """
+    streamOutSupported = True
+    streamMinInterval = 3.0
 
     # Stream 模式机器人消息回调 topic（官方 dingtalk-stream SDK
     # Python/Java/Node 三语言实现一致，见 chatbot.ChatbotMessage.TOPIC）

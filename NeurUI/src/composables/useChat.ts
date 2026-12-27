@@ -86,6 +86,12 @@ export interface UseChatOptions {
 /** 会话切换请求序号（BUG-3 守卫） */
 let switchSessionSeq = 0
 
+/**
+ * 切换会话时的时间线补课上限：只取最近一段事件用于续写未收口尾轮，
+ * 不再拉取整份时间线（长会话工具/正文事件成千上万，全量读取会阻塞切换）。
+ */
+export const TIMELINE_SWITCH_REPLAY_LIMIT = 500
+
 /** UO-6：合并回答 metadata 里的事实引用与条目引用 id（去重保序）。 */
 function mergeCitationIds(metadata: Record<string, unknown> | undefined): string[] | undefined {
   if (!metadata) return undefined
@@ -360,7 +366,10 @@ export function useChat(options: UseChatOptions = {}) {
       // 是两份事实，中途断流那一轮的增量只在时间线里。此前这行只长在 ChatPage 的
       // switchSession wrapper 上，而刷新走的 `loadSessions → auto-select` 直接调本函数、
       // 绕过 wrapper ⇒ 同一个"切会话"动作两份实现、一份补课一份不补。现在两条都只经这一处。
-      await replaySessionTimeline(sessionId, { continueTail: true })
+      await replaySessionTimeline(sessionId, {
+        continueTail: true,
+        limit: TIMELINE_SWITCH_REPLAY_LIMIT,
+      })
       // 切换真成功了才记：失败/过期响应走不到这一行，不会把"没打开成"记成上次会话
       writeLastSession(sessionId)
       return { ok: true }

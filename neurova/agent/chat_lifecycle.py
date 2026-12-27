@@ -79,13 +79,16 @@ class ChatLifecycleMixin:
 
         from neurova.sync.session_sync_manager import EventType as _ET
 
+        # E2 隐私门控：定稿事件同样携带工具摘录，出口一律过脱敏。
+        from neurova.security.privacy_gate import redact_tool_messages_for_channel
+
         await self._sync_event(
             ctx,
             _ET.AGENT_REPLY,
             {
                 "content": ctx.reply,
                 "reasoning": self._agent.current_reasoning,
-                "tool_messages": self._collect_tool_messages(),
+                "tool_messages": redact_tool_messages_for_channel(self._collect_tool_messages()),
                 "metadata": ctx.metadata,
             },
         )
@@ -142,6 +145,7 @@ class ChatLifecycleMixin:
 
     def _init_agent_state(self, ctx: ChatContext):
         """初始化 Agent 的临时状态（经 Agent 轮次级显式 API，P3-c 收窄）"""
+        self._syncToolEventsEmitted = False
         self._agent.set_current_reasoning(None)
         self._agent.reset_tool_messages()
         # 能力缺口收件箱与工具消息账本同生命周期：同轮起点清空，
@@ -225,6 +229,14 @@ class ChatLifecycleMixin:
             candidate = ctx.metadata.get("event_emitter")
             if callable(candidate):
                 ctx.event_emitter = candidate
+        # Web 实时观察面独立于外部出站流：渠道即使关闭平台流式，也走流式
+        # 管线把思考/工具/正文增量广播到会话事件（正文外发仍按原配置整条发）。
+        if (
+            isinstance(ctx.metadata, dict)
+            and ctx.metadata.get("emit_session_sync")
+            and not ctx.stream
+        ):
+            ctx.stream = True
 
     async def _step_activity_tracking(self, ctx: ChatContext):
         """记录活动、会话恢复、轨迹启动"""

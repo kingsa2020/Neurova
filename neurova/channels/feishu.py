@@ -55,6 +55,9 @@ class FeishuAdapter(AuthMixin, MediaMixin, ChannelAdapter):
     复审断链修复③: 补继承 AuthMixin——_download_media_bytes 依赖的
     tenant token 管理在此 Mixin（此前该 Mixin 与 MediaMixin 均为孤儿）。
     """
+    streamOutSupported = True
+    streamEdits = True
+    streamMinInterval = 1.0
 
     # 语音出站：原生语音气泡（TTS 产物 → ffmpeg/libopus 转 opus → 上传
     # file_type=opus 拿 file_key → msg_type="audio" 发 {"file_key": ...}）。
@@ -597,6 +600,18 @@ class FeishuAdapter(AuthMixin, MediaMixin, ChannelAdapter):
             else:
                 msg_content = content
                 receive_id_type = kwargs.get("receive_id_type", "chat_id")
+
+            editId = kwargs.get("stream_message_id")
+            if editId:
+                from lark_oapi.api.im.v1 import UpdateMessageRequest, UpdateMessageRequestBody
+
+                editBody = UpdateMessageRequestBody.builder().msg_type(message_type).content(msg_content).build()
+                editRequest = UpdateMessageRequest.builder().message_id(editId).request_body(editBody).build()
+                response = await asyncio.to_thread(self._client.im.v1.message.update, editRequest)
+                if response.success():
+                    return editId
+                logger.error("飞书编辑消息失败：code=%s", response.code)
+                return None
 
             body = (
                 CreateMessageRequestBody.builder()

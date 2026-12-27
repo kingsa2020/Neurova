@@ -131,6 +131,11 @@ class ChannelMessage:
     raw_event: Dict[str, Any] = field(default_factory=dict)  # 原始事件
     metadata: Dict[str, Any] = field(default_factory=dict)  # 附加元数据
 
+    # 仅在本次分发中标记正文已送达，不进入 asdict 序列化的入站队列载荷。
+    replyStreamed = False
+    # 本轮最终回复已由 ChatPipeline 广播到 Session Sync，回发分片不再逐片重复广播。
+    replyFinalSynced = False
+
 
 # 事件回调类型
 ChannelEventCallback = Callable[[ChannelEventType, ChannelMessage], Coroutine[Any, Any, None]]
@@ -170,6 +175,14 @@ class ChannelAdapter(ABC):
     # 置为 audio_file / voice_bubble 就必须真实现出口——由
     # tests/unit/channels/test_channelVoiceEgress.py 按 AST 反查"声明即已实现"。
     voiceOutMode: str = VOICE_OUT_NONE
+
+    # 出站流式能力。适配器可用 send_stream_chunk 覆盖原生更新协议，
+    # 默认实现按增量消息发送，保持协议失败时的诚实语义。
+    streamOutSupported: bool = False
+    streamEdits: bool = False
+    streamEndMarker: bool = False
+    streamMinInterval: float = 0.0
+    streamPreviewLimit: int = 0  # 0 表示不限制预览次数
 
     # 平台是否提供原生的“人工接管开始/结束”事件。默认 False＝不支持，
     # 能力位只由真能解析该平台事件、并在适配器内 `_emit_event` 的适配器置 True；
@@ -251,6 +264,21 @@ class ChannelAdapter(ABC):
             str: 发送成功时返回消息 ID，失败返回 None
         """
         ...
+
+    async def send_stream_chunk(
+        self,
+        chat_id: str,
+        content: str,
+        message_type: str = "text",
+        **kwargs: Any,
+    ) -> Optional[str]:
+        """发送一段出站流式正文。
+
+        平台没有原生消息编辑接口时，增量片段作为普通消息逐段发送。需要
+        原生更新的适配器可在自身实现同名方法，并消费 stream_id、stream_sequence
+        与 stream_final 标记。
+        """
+        return await self.send_message(chat_id, content, message_type, **kwargs)
 
     async def health_check(self) -> Dict[str, Any]:
         """

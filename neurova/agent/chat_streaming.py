@@ -13,6 +13,44 @@ logger = get_logger(__name__)
 class ChatStreamingMixin:
     """流式内容、状态、工具与门控终止事件。"""
 
+    async def _emitStreamSync(self, ctx: ChatContext, kind: str, data) -> None:
+        """把流式过程投影为会话同步事件（仅 metadata.emit_session_sync 开启时）。"""
+        metadata = ctx.metadata if isinstance(ctx.metadata, dict) else {}
+        if not metadata.get("emit_session_sync"):
+            return
+        try:
+            from neurova.sync.session_sync_manager import EventType
+
+            if kind == "content":
+                text = str(data or "")
+                if text:
+                    await self._sync_event(ctx, EventType.AGENT_STREAM_CHUNK, {"content": text})
+                return
+            if kind == "reasoning":
+                text = str(data or "")
+                if text:
+                    await self._sync_event(
+                        ctx, EventType.AGENT_THINKING,
+                        {"stage": "reasoning", "content": text},
+                    )
+                return
+            if kind == "tool_call":
+                from neurova.agent.stream_sync_events import buildToolCallPayload
+
+                payload = buildToolCallPayload(data)
+                if payload:
+                    await self._sync_event(ctx, EventType.AGENT_TOOL_CALL, payload)
+                return
+            if kind == "tool_result":
+                from neurova.agent.stream_sync_events import buildToolResultPayload
+
+                payload = buildToolResultPayload(data)
+                if payload:
+                    self._syncToolEventsEmitted = True
+                    await self._sync_event(ctx, EventType.AGENT_TOOL_RESULT, payload)
+        except Exception as exc:  # noqa: BLE001 - 观察面失败不影响对话主流程
+            logger.debug("session sync 流式事件转发失败: %s", exc)
+
     async def _call_loop_stream(self, ctx: ChatContext, tools_for_llm: Optional[List]) -> str:
         """流式调用 Agent Loop。
 
@@ -71,15 +109,17 @@ class ChatStreamingMixin:
                 continue
             etype = event.get("type")
             if etype == "content":
-                reply_parts.append(event.get("data", ""))
+                _raw = event.get("data", "")
+                reply_parts.append(_raw)
+                _out = cit_buf.feed(_raw) if cit_buf else _raw
                 # [蜂群流式] 转发 chunk 给事件发射器（如 SwarmManager）
-                if emitter is not None:
+                if emitter is not None and _out:
                     try:
-                        _out = cit_buf.feed(event.get("data", "")) if cit_buf else event.get("data", "")
-                        if _out:
-                            emitter("content", _out)
+                        emitter("content", _out)
                     except Exception as e:  # noqa: BLE001 - 发射失败不影响主流程
                         logger.debug("event_emitter 回调失败: %s", e)
+                if _out:
+                    await self._emitStreamSync(ctx, "content", _out)
             elif etype == "done":
                 _recordFinishOutcome(event.get("finish_reason"))
                 _recordFinishReason(ctx, event.get("finish_reason"))
@@ -91,11 +131,13 @@ class ChatStreamingMixin:
                 # （统一记录 model/provider/调用次数，此处再记会与调用层双计）。
             elif etype == "reasoning":
                 # [蜂群流式] reasoning chunk 同样转发
+                _reasoning = event.get("data", "")
                 if emitter is not None:
                     try:
-                        emitter("reasoning", event.get("data", ""))
-                    except Exception as e:  # noqa: BLE001
+                        emitter("reasoning", _reasoning)
+                    except Exception as e:  # noqa: BLE001 - 发射失败不影响主流程
                         logger.debug("event_emitter 回调失败: %s", e)
+                await self._emitStreamSync(ctx, "reasoning", _reasoning)
             elif etype == "retry_status":
                 # 429 重试/切换倒计时事件：reset=
                 # 半截回复作废（清空 reply_parts，防重复拼接）；经 emitter
@@ -142,13 +184,16 @@ class ChatStreamingMixin:
                 # [真流式] 仅当调用方显式开启 emit_tool_events（console SSE 桥接）
                 # 时才转发工具事件；默认关闭——该通道同时服务蜂群子 Agent
                 # 逐 token 流，需保持纯文本契约（见 test_chat_stream_events）
+                _tool_data = event.get("data")
+                # Web 观察面：工具开始/结果先于定稿到达会话订阅者，独立于 emitter 门
+                await self._emitStreamSync(ctx, etype, _tool_data)
                 if (
                     emitter is not None
                     and isinstance(ctx.metadata, dict)
                     and ctx.metadata.get("emit_tool_events")
                 ):
                     try:
-                        _e2_data = event.get("data")
+                        _e2_data = _tool_data
                         if etype == "tool_result" and isinstance(_e2_data, dict):
                             # E2：流式工具结果出口同样过隐私门控（与 AGENT_TOOL_RESULT 同源）
                             from neurova.security.privacy_gate import redact_tool_messages_for_channel
@@ -163,6 +208,7 @@ class ChatStreamingMixin:
                 _tail = cit_buf.flush()
                 if _tail:
                     emitter("content", _tail)
+                    await self._emitStreamSync(ctx, "content", _tail)
             except Exception:  # noqa: BLE001
                 logger.debug("citation 缓冲结清失败", exc_info=True)
         body = "".join(reply_parts)
@@ -175,4 +221,5 @@ class ChatStreamingMixin:
                     emitter("content", _notice)
                 except Exception:  # noqa: BLE001 - 交代发不出去也不该打断收尾
                     logger.debug("门控终止说明转发失败", exc_info=True)
+            await self._emitStreamSync(ctx, "content", _notice)
         return body

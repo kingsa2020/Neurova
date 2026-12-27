@@ -341,6 +341,61 @@ class SessionContext:
 
 ## 4. 跨渠道消息流程
 
+### 出站流式回复
+
+在渠道公共设置里开启流式回复，对应 `extra.stream_mode`。未设置或关闭时仍然整条发送。
+顶层 `use_stream` 只控制接入方式。企业微信自建应用使用 `extra.mode=enterprise`
+和 HTTP 回调（`use_stream=false`），与智能机器人长连接分开配置。
+
+`channel_router.make_handler` 在准入通过后启用 Agent 事件回调。
+`outbound_stream.OutboundStreamSink` 只发送正文，按回合独立维护发送位置和消息 ID。
+默认累计 64 个字符或从本批第一段起经过 0.25 秒触发，先满足的条件生效。
+需要调节时可在 `extra` 中填写 `stream_flush_chars` 和 `stream_flush_interval`（秒）。
+发送期间产生的正文合并处理，结束时立即结清余文。思考、工具摘要和语音沿用各自的开关与发送路径。
+
+| 渠道 | 接收端表现 |
+| --- | --- |
+| 飞书 | 首段发文本消息，随后编辑同一条，满页另发一条。群聊首条保留对提问者的提醒。 |
+| Telegram | 首段使用 `sendMessage`，后续用 `editMessageText` 更新。流式正文用纯文本，避免未闭合的格式标记导致解析失败。 |
+| 钉钉 | 按段发送，优先复用本轮会话的 `session_webhook`，后续片段不重复提醒。 |
+| 企业微信自建应用 | 按段发送应用消息，每段同时满足渠道字符预算和 UTF-8 的 2048 字节上限。 |
+| QQ | 保留触发回合的 `qq_msg_id` 和会话类型，按 `msg_seq` 递增发送。最多推送两次中途预览，再发剩余正文。 |
+| MQTT | 通过已配置的发布主题发送增量 JSON，按下文协议拼接。 |
+
+中途刷新间隔在钉钉至少为 3 秒，在飞书、Telegram、企微自建应用和 QQ 至少为 1 秒。
+这些间隔是本项目用来控制消息频率的默认限制。只支持分段发送的出口无法撤回已经送达的旧稿。
+上游重试触发重置时，未发出的旧稿会被清掉。编辑失败时先重试，仍失败则记录出口失败台账，
+在收尾时单独补发未送达的内容。没有正文事件的指令仍走整条回复。流式片段不逐条写入会话历史，
+由 `ChatPipeline._sync_final_reply` 广播定稿。Session Sync 的 REST 和 WebSocket 请求不触发平台投递。
+
+#### MQTT 订阅端
+
+每帧的 `content` 是增量文本。按 `metadata.stream_id` 分组，按从 1 开始的
+`metadata.stream_sequence` 排序，同一序号或相同 `message_id` 只处理一次。
+`metadata.stream_reset=true` 时先清空该流已拼接的正文，再追加当前帧。
+`metadata.stream_final=true` 表示正常结束。正文恰好已全部发送时，最后一帧的
+`content` 为空，仍需消费结束标记。断线、取消和永久投递失败可能导致流不完整，
+订阅端应为缺号或未结束的流设置超时。QoS 1 和 2 的发布回执由代理服务器确认，不代表用户已读。
+
+#### Web 实时观察
+
+Web 端通过会话同步 WebSocket（`/api/v1/sync/ws/{session_id}`）观察主 Agent 的回合过程，
+不依赖外部平台是否开启流式出站。渠道回合在 `metadata` 上开启 `emit_session_sync`，
+由 `ChatPipeline` 把思考增量（`agent_thinking`）、工具开始/结果（`agent_tool_call` /
+`agent_tool_result`）、正文增量（`agent_stream_chunk`）和唯一一次定稿（`agent_reply`）
+广播到 `SessionSyncManager`；工具载荷统一过隐私门控，外部渠道仍只按 `stream_mode`
+与 `show_thinking` / `show_tool_messages` 配置接收正文或摘要。`stream_mode` 关闭时
+外部平台仍收到整条回复，但 Web 观察照常实时。
+
+WebSocket 历史重放帧带 `replayed` 标记，重放最后一条带 `replay_last`；前端据此只补
+最后定稿之后未收口的尾轮，不把历史已完成轮次重新渲染。控制台本机 SSE 正在渲染同一
+会话时，前端抑制该会话的 WS 主 Agent 投影，避免双通道重复。切换会话时时间线补课固定
+取最近 500 条并只续写未收口尾轮，历史已落盘轮次不再追加；只读会话接口的磁盘解析在
+工作线程执行，渠道会话写盘同步维护摘要索引。
+
+本地验证可运行 `.venv/Scripts/python.exe -m pytest -q tests/unit/channels/test_outbound_streaming.py tests/integration/channels/test_outbound_streaming.py`。
+集成测试只监听本机回环地址，使用本地 HTTP 接收端和 MQTT 协议对端，无需平台凭据。
+
 ```
 用户发送消息 (微信)
     ↓

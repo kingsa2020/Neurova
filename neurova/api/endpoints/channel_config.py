@@ -1415,6 +1415,7 @@ def _create_adapter(
                 port=extra.get("port", 1883),
                 username=extra.get("username", ""),
                 password=extra.get("password", ""),
+                extra=extra,
             )
         except Exception as e:
             logger.warning("Failed to create mqtt adapter: %s", e)

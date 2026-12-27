@@ -390,21 +390,19 @@ class SessionManager(SessionRepository):
 
     @staticmethod
     def _find_session_files(agent_dir: Path, session_id: str) -> List[Path]:
-        """按会话号取全部日期文件——字面匹配，不走 glob 模式。
+        """按会话号取全部日期文件——文件名词干精确匹配，不走前缀匹配。
 
         源 id 可能带 [ ] * ? 这些 fnmatch 元字符（按 id 拼模式会误配也漏配），而冒号在
         Windows 根本不成其为文件名。归一名与源名都找，谁有结果用谁。
+        文件名按 `session_{sid}_{date}.json` 解析出 sid 后整串相等比较——
+        前缀匹配会让 `group` 命中同日的 `group_other`，把兄弟会话历史并进来。
         """
-        candidates = [normalize_store_key(str(session_id)), str(session_id)]
+        candidates = set(dict.fromkeys([normalize_store_key(str(session_id)), str(session_id)]))
         seen: List[Path] = []
-        by_name = {}
         for path in sorted(agent_dir.glob("session_*.json")):
-            by_name.setdefault(path.name, path)
-        for candidate in dict.fromkeys(candidates):
-            prefix = f"session_{candidate}_"
-            for name, path in by_name.items():
-                if name.startswith(prefix) and path not in seen:
-                    seen.append(path)
+            sid = SessionManager._sid_from_filename(path)
+            if sid in candidates:
+                seen.append(path)
         return seen
 
     def _get_archived_dir(self, agent_id: str) -> Path:
@@ -2274,14 +2272,17 @@ class SessionManager(SessionRepository):
             logger.debug("写入 %s 失败: %s", file_path, e)
             return False
 
-    def _session_fingerprint(self, agent_dir: Path, session_id: str) -> int:
+    def _session_fingerprint(
+        self, agent_dir: Path, session_id: str, files: Optional[List[Path]] = None
+    ) -> int:
         """单会话指纹 = 全部日期文件的 st_mtime_ns + st_size 之和。
 
         内容级变更探测：任何绕过 manager 的写入都会改变 mtime/size →
         指纹失配 → 读路径回退重建。零 JSON 解析，仅 stat。
+        `files` 由调用方预先分组复用时，避免按会话重复 glob 整目录。
         """
         total = 0
-        for fp in self._find_session_files(agent_dir, session_id):
+        for fp in (files if files is not None else self._find_session_files(agent_dir, session_id)):
             try:
                 st = fp.stat()
             except OSError:
@@ -2326,7 +2327,8 @@ class SessionManager(SessionRepository):
         return data
 
     def _compute_sidecar_entry(
-        self, agent_dir: Path, session_id: str, quarantine: bool = True
+        self, agent_dir: Path, session_id: str, quarantine: bool = True,
+        files: Optional[List[Path]] = None,
     ) -> Optional[Dict[str, Any]]:
         """从该会话的全部日期文件重算索引条目（rep 摘要 + 全量反馈聚合 + 指纹）。
 
@@ -2334,13 +2336,15 @@ class SessionManager(SessionRepository):
         隔离会取会话文件锁，与写路径「会话锁→sidecar 锁」次序成环；
         损坏文件由其他读路径（列表回退/历史读取）照常隔离，隔离后文件
         消失 → 指纹变化 → 下次读路径重建收敛。
+        `files` 允许冷重建按目录一次分组后逐会话复用，避免 O(N²) 目录 glob。
         """
         rep: Optional[Dict[str, Any]] = None
         like = 0
         dislike = 0
         items: List[Dict[str, Any]] = []
         activity = messageActivitySummary([])
-        for fp in self._find_session_files(agent_dir, session_id):
+        session_files = files if files is not None else self._find_session_files(agent_dir, session_id)
+        for fp in session_files:
             if quarantine:
                 data = self._read_session_file(fp)
             else:
@@ -2366,7 +2370,7 @@ class SessionManager(SessionRepository):
         entry["dislike_count"] = dislike
         entry["recent_feedback"] = items[-self._SIDECAR_FEEDBACK_ITEMS_MAX:]
         entry.update(activity)
-        entry["fp"] = self._session_fingerprint(agent_dir, session_id)
+        entry["fp"] = self._session_fingerprint(agent_dir, session_id, files=session_files)
         return entry
 
     def _compute_activity_fields(self, agent_dir: Path, session_id: str) -> Dict[str, Any]:
@@ -2391,14 +2395,14 @@ class SessionManager(SessionRepository):
         """
         if not agent_dir.is_dir():
             return None
-        sids = set()
+        files_by_sid: Dict[str, List[Path]] = {}
         for fp in agent_dir.glob("session_*.json"):
             sid = self._sid_from_filename(fp)
             if sid:
-                sids.add(sid)
+                files_by_sid.setdefault(sid, []).append(fp)
         entries: Dict[str, Dict[str, Any]] = {}
-        for sid in sorted(sids):
-            entry = self._compute_sidecar_entry(agent_dir, sid)
+        for sid, session_files in sorted(files_by_sid.items()):
+            entry = self._compute_sidecar_entry(agent_dir, sid, files=session_files)
             if entry is not None:
                 entries[sid] = entry
         index = {
@@ -2562,6 +2566,9 @@ class SessionManager(SessionRepository):
         任何异常降级为移除索引文件（下次读路径全量重建），绝不阻断主写路径。
         """
         idx_path = agent_dir / self._SIDECAR_NAME
+        # 索引键与全量重建口径一致：落盘文件名词干（规范化后的 store key），
+        # 不是调用方传入的原始 session_id（冒号/斜杠会被净化成另一个字形）。
+        session_key = normalize_store_key(str(session_id))
         try:
             lock = self._get_file_lock(idx_path)
             with lock:
@@ -2580,23 +2587,23 @@ class SessionManager(SessionRepository):
                     }
                 sessions = index["sessions"]
                 if remove:
-                    sessions.pop(session_id, None)
+                    sessions.pop(session_key, None)
                 else:
-                    entry = sessions.get(session_id)
+                    entry = sessions.get(session_key)
                     if entry is None:
                         # 锁外不可行的重算：quarantine=False 避免持 sidecar
                         # 锁时取会话文件锁（锁序成环，见 _compute_sidecar_entry）
-                        entry = self._compute_sidecar_entry(agent_dir, session_id, quarantine=False)
+                        entry = self._compute_sidecar_entry(agent_dir, session_key, quarantine=False)
                         if entry is None:
                             return
-                        sessions[session_id] = entry
+                        sessions[session_key] = entry
                     else:
                         if summary_data is not None:
                             summary = self._summary_from_data(summary_data)
                             if str(summary.get("created_at", "")) >= str(entry.get("created_at", "")):
                                 entry.update(summary)
                         if recompute_activity:
-                            entry.update(self._compute_activity_fields(agent_dir, session_id))
+                            entry.update(self._compute_activity_fields(agent_dir, session_key))
                         elif summary_data is not None:
                             if "activity_dates" in entry and "first_message_at" in entry:
                                 entry.update(
@@ -2606,7 +2613,7 @@ class SessionManager(SessionRepository):
                                     )
                                 )
                             else:
-                                entry.update(self._compute_activity_fields(agent_dir, session_id))
+                                entry.update(self._compute_activity_fields(agent_dir, session_key))
                         if like_delta or dislike_delta or add_items or remove_item_timestamps:
                             entry["like_count"] = int(entry.get("like_count", 0)) + like_delta
                             entry["dislike_count"] = int(entry.get("dislike_count", 0)) + dislike_delta
@@ -2621,7 +2628,7 @@ class SessionManager(SessionRepository):
                             for it in add_items or []:
                                 items.append(dict(it))
                             entry["recent_feedback"] = items[-self._SIDECAR_FEEDBACK_ITEMS_MAX:]
-                    entry["fp"] = self._session_fingerprint(agent_dir, session_id)
+                    entry["fp"] = self._session_fingerprint(agent_dir, session_key)
                 if self._atomic_write_json(idx_path, index):
                     # 写后直刷进程内缓存：杜绝 mtime_ns+size 同刻不变导致的
                     # 读陈旧窗口（读路径本会因键变化失效，此为双保险）

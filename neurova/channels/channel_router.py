@@ -20,12 +20,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Callable, Dict, Optional
 
 from neurova.channels.base import ChannelMessage, ChannelTurnError
 from neurova.channels.access_policy import chatAccessDecision, truthySetting
 from neurova.channels.voice_egress import turnAudioCandidate
+from neurova.channels.outbound_stream import OutboundStreamSink, streamConfig
 from neurova.channels.mediaIngress import hasInboundMedia, landInboundMedia
 from neurova.voice_context_module import VOICE_CONTEXT_KEY, attachVoiceContext
 from neurova.channels.group_leadership import (
@@ -330,6 +332,18 @@ def make_handler(
             }
             return reasons.get(outcome["reason"], "绑定失败，请重试。")
 
+        # Session Sync 已有独立的广播出口，它的 session_id 不是平台会话 ID。
+        enabled, flushChars, flushInterval = streamConfig(cfg)
+        observe_sync = session_id is None and turn_identity is None
+        # Web 实时观察独立于外部平台出站流：即使 stream_mode 关闭或无流式能力，
+        # 回合仍向会话事件广播思考/工具/正文增量（正文外发仍走原配置）。
+        if observe_sync:
+            meta["emit_session_sync"] = True
+        stream_enabled = (
+            enabled and observe_sync
+            and getattr(manager.get_adapter(message.channel_type, agent_id=agent_id), "streamOutSupported", False)
+        )
+        stream_sink = None
         ledger = AgentRunLedger(scopedSessionId, owner or "", agent_id, content)
         try:
             # 唯一那条身份通道装的是**发送者**（§6-163 裁定甲）：配额、usage、
@@ -380,7 +394,7 @@ def make_handler(
                     "agent_id": agent_id,
                     "session_id": scopedSessionId,
                     "model": None,
-                    "stream": False,
+                    "stream": stream_enabled,
                 },
             )
             if not admission.allowed:
@@ -399,9 +413,31 @@ def make_handler(
                     ]
                 return [parkReceiptText(admission, resumableWhere="请在网页控制台该会话里点「续跑」")]
 
+            streamOptions = {}
+            if stream_enabled:
+                meta["emit_status_events"] = True  # 接收上游重试时的 reset
+                stream_sink = OutboundStreamSink(
+                    manager,
+                    channel_type=message.channel_type,
+                    chat_id=message.chat_id,
+                    send_kwargs=manager._reply_kwargs(message),
+                    flush_chars=flushChars,
+                    flush_interval=flushInterval,
+                )
+                streamOptions = {"stream": True, "event_emitter": stream_sink.emit}
             try:
-                resp = await agent.chat(user_input=content, session_id=scopedSessionId, metadata=meta)
+                resp = await agent.chat(
+                    user_input=content, session_id=scopedSessionId, metadata=meta, **streamOptions,
+                )
+            except asyncio.CancelledError:
+                ledger.settleResult({"stopped": True})
+                if stream_sink is not None:
+                    await stream_sink.abort()
+                await _reportAdmission(admission)
+                raise
             except Exception as exc:
+                if stream_sink is not None:
+                    await stream_sink.abort()
                 logger.exception("ChannelRouter: agent.chat 失败（channel=%s agent=%s）", message.channel_type, agent_id)
                 ledger.settleResult({"error": "chat_error"})
                 await _reportAdmission(admission)
@@ -412,17 +448,18 @@ def make_handler(
                     f"ChannelRouter: agent.chat 失败（channel={message.channel_type} agent={agent_id}）"
                 ) from exc
             ledger.settleResult(resp if isinstance(resp, dict) else {})
+            # 回合已走完 ChatPipeline：最终回复由其单点广播，回发分片不再重复记 AGENT_REPLY。
+            message.replyFinalSynced = True
             await _reportAdmission(admission)
+            text = str((resp.get("text") if isinstance(resp, dict) else resp) or "")
+            if stream_sink is not None:
+                await stream_sink.finish(text)
+                message.replyStreamed = stream_sink.sent_any
+                text = stream_sink.text or text
         finally:
             clear_request_user_id()
-        if isinstance(resp, dict):
-            text = resp.get("text") or ""
-        else:
-            text = str(resp or "")
-        text = text.strip()
 
-        # 2026-09-14 需求：思考/工具/正文拆成独立消息条（此前全拼一条大消息，
-        # 思考过程混在正文里）。顺序：思考 → 工具摘要 → 正文。
+        # 思考和工具摘要只在定稿后装配。流式正文已经投递，整条模式的正文排在摘要后。
         parts: list = []
         # show_thinking 传导：本轮思考过程（agent.current_reasoning，ContextVar）
         # 单独一条——此前渠道从不转发思考，飞书"没收到思考过程"即此断链。
@@ -452,8 +489,9 @@ def make_handler(
                             break
                     lines.append(f"• {name}（{label}）" if label else f"• {name}")
                 parts.append("🔧 本轮工具调用：\n" + "\n".join(lines))
-        if text:
-            parts.append(text)
+        # 无正文事件的短路或首片未送达时仍走普通回复。已启动的流自行补余文。
+        if text.strip() and not message.replyStreamed:
+            parts.append(text.strip())
         # 语音出站（§6-168 缺口②）：回合的 TTS 产物此前在这里被整份丢掉——
         # `post_chat_pipeline._step_generate_tts` 已把音频落盘、`chat_pipeline` 已把它
         # 放进 `resp["audio_path"]`，而这里只取 `resp["text"]`。带出去即可，

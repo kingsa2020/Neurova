@@ -15,6 +15,7 @@ pip install paho-mqtt
 import asyncio
 import json
 import logging
+import threading
 import time
 from datetime import datetime
 from typing import Any, Dict, Optional
@@ -35,6 +36,7 @@ from neurova.channels import (
     MessageChannel,
     UnifiedMessage,
 )
+from neurova.channels.access_policy import truthySetting
 
 
 class MQTTAdapter(ChannelAdapter):
@@ -52,6 +54,8 @@ class MQTTAdapter(ChannelAdapter):
         "chat_id": "...", "operator_id": "...", "reason": "..."}`
       即 emit 对应渠道事件；这是 MQTT 传输层的显式事件，不从消息文本推断。
     """
+    streamOutSupported = True
+    streamEndMarker = True
 
     # MQTT 是用户可控的通用传输：接管事件是协议约定，不是平台特性探测。
     humanTakeoverEvents = True
@@ -104,6 +108,7 @@ class MQTTAdapter(ChannelAdapter):
         # P1-7: paho 网络线程回调分发所需的主循环引用（feishu P0-4 同型），
         # 在运行中事件循环的上下文里初始化连接时捕获
         self._main_loop = None
+        self._connectionAck = threading.Event()
 
     def authenticate(self, config: Dict[str, str]) -> bool:
         """
@@ -129,10 +134,14 @@ class MQTTAdapter(ChannelAdapter):
             "tls_keyfile": "客户端私钥路径",
         }
         """
-        # 基础配置
+        self._configure(config)
+        return self._init_connection()
+
+    def _configure(self, config: Dict[str, Any]) -> None:
+        self.config.extra = dict(config)
         self.bot_prefix = config.get("bot_prefix", "@bot")
-        self.show_tool_messages = config.get("show_tool_messages", "true").lower() == "true"
-        self.show_thinking = config.get("show_thinking", "true").lower() == "true"
+        self.show_tool_messages = truthySetting(config.get("show_tool_messages"), True)
+        self.show_thinking = truthySetting(config.get("show_thinking"), True)
 
         # MQTT 连接配置
         self.host = config.get("host", "127.0.0.1")
@@ -140,7 +149,7 @@ class MQTTAdapter(ChannelAdapter):
         self.transport = config.get("transport", "tcp")
         self.username = config.get("username", "")
         self.password = config.get("password", "")
-        self.clean_session = config.get("clean_session", "true").lower() == "true"
+        self.clean_session = truthySetting(config.get("clean_session"), True)
         self.qos = int(config.get("qos", "2"))
 
         # 主题配置
@@ -148,28 +157,24 @@ class MQTTAdapter(ChannelAdapter):
         self.publish_topic = config.get("publish_topic", "client/{client_id}/down")
 
         # TLS 配置
-        self.tls_enabled = config.get("tls_enabled", "false").lower() == "true"
+        self.tls_enabled = truthySetting(config.get("tls_enabled"), False)
         self.tls_ca_certs = config.get("tls_ca_certs", "")
         self.tls_certfile = config.get("tls_certfile", "")
         self.tls_keyfile = config.get("tls_keyfile", "")
 
-        return self._init_connection()
-
     async def connect(self) -> bool:
         """Gen2 契约：建立连接——走真实 paho 初始化路径（_init_connection）。
 
-        同步网络调用经 to_thread 下沉工作线程；paho-mqtt 未安装时诚实失败
-        （不复刻 authenticate 路径的"模拟初始化"假成功）。P1-7：_init_connection
-        在工作线程上无法捕获运行中事件循环，成功后在此补捕获，保证 paho
-        网络线程回调能 run_coroutine_threadsafe 调度回主 loop。
+        同步网络调用经 to_thread 下沉工作线程，paho-mqtt 缺席时返回失败。
+        先捕获运行中事件循环，让首个网络回调就能调度回主循环。
         """
         if not MQTT_AVAILABLE:
             logging.error("MQTT connect 失败: paho-mqtt 未安装（安装命令: pip install paho-mqtt）")
             return False
-        ok = await asyncio.to_thread(self._init_connection)
-        if ok:
-            self._main_loop = asyncio.get_running_loop()
-        return ok
+        self._main_loop = asyncio.get_running_loop()
+        if self._initialized and self._connected:
+            return True
+        return await asyncio.to_thread(self._init_connection)
 
     def _init_connection(self) -> bool:
         """初始化 MQTT 连接"""
@@ -225,7 +230,11 @@ class MQTTAdapter(ChannelAdapter):
             self._client.connect(self.host, self.port, keepalive=60)
 
             # 启动循环（非阻塞）
+            self._connectionAck.clear()
             self._client.loop_start()
+            # loop_start 只启动网络线程。等 CONNACK 回调后再判定，避免首次连接必败。
+            if not self._client.is_connected():
+                self._connectionAck.wait(timeout=10)
 
             # BUG-18: 连接失败清理 + 订阅重试
             if not self._client.is_connected():
@@ -256,6 +265,8 @@ class MQTTAdapter(ChannelAdapter):
                     logging.error("MQTT 订阅失败: %s", self.subscribe_topic)
         else:
             logging.error("MQTT 连接失败，返回码: %s", rc)
+
+        self._connectionAck.set()
 
     def _on_disconnect(self, client, userdata, rc):
         """断开连接回调"""
@@ -407,6 +418,12 @@ class MQTTAdapter(ChannelAdapter):
         成功返回消息标识，失败返回 None；发布经 to_thread 下沉（paho 客户端
         线程模型下 publish 本身轻量，to_thread 保证事件循环零占用）。
         """
+        if kwargs.get("stream_id"):
+            # 只公开订阅方需要的帧头，不把入站 metadata、会话作用域等内部信息带下去。
+            kwargs = {key: kwargs[key] for key in (
+                "stream_id", "stream_sequence", "stream_final", "stream_reset",
+            ) if key in kwargs}
+            kwargs["message_id"] = f'{kwargs["stream_id"]}:{kwargs["stream_sequence"]}'
         message = UnifiedMessage(
             message_id=kwargs.get("message_id", ""),
             channel=MessageChannel.MQTT,
@@ -456,11 +473,17 @@ class MQTTAdapter(ChannelAdapter):
                 payload["metadata"] = message.metadata
 
             # 发布消息
-            result, mid = self._client.publish(
+            receipt = self._client.publish(
                 topic, payload=json.dumps(payload, ensure_ascii=False), qos=self.qos, retain=False
             )
 
+            result, mid = receipt
             if result == mqtt.MQTT_ERR_SUCCESS:
+                if (message.metadata or {}).get("stream_id"):
+                    receipt.wait_for_publish(timeout=10)
+                    if not receipt.is_published():
+                        logging.error("MQTT 流式发布回执超时，mid=%s", mid)
+                        return False
                 logging.debug("MQTT 消息发布成功 [%s]", topic)
                 return True
             else:
@@ -547,10 +570,11 @@ class MQTTAdapter(ChannelAdapter):
     def _close_client(self):
         """释放 paho 客户端（同步清理路径，供 _init_connection 失败分支复用）"""
         if self._client:
-            self._client.loop_stop()
             self._client.disconnect()
+            self._client.loop_stop()
             self._client = None
             self._connected = False
+            self._initialized = False
             logging.info("MQTT 连接已断开")
 
     async def disconnect(self):
@@ -559,21 +583,15 @@ class MQTTAdapter(ChannelAdapter):
         P1-8: 原同步 def 覆写基类 async 抽象（base.py:161），
         manager.stop/restart 的 gather 对其 await 必然异常——改 async 对齐契约。
         """
-        self._close_client()
+        await asyncio.to_thread(self._close_client)
 
 
 def create_mqtt_adapter(
-    host: str = "127.0.0.1", port: int = 1883, username: str = "", password: str = ""
+    host: str = "127.0.0.1", port: int = 1883, username: str = "", password: str = "",
+    extra: Optional[Dict[str, Any]] = None,
 ) -> MQTTAdapter:
     """创建 MQTT 适配器"""
     adapter = MQTTAdapter()
-    if host:
-        adapter.authenticate(
-            {
-                "host": host,
-                "port": str(port),
-                "username": username,
-                "password": password,
-            }
-        )
+    # 工厂只装配配置；连接由异步 connect 建立，避免注册前启动第二个网络线程。
+    adapter._configure({**(extra or {}), "host": host, "port": port, "username": username, "password": password})
     return adapter

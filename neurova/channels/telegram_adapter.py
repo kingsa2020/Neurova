@@ -42,6 +42,9 @@ class TelegramAdapter(
     ChannelAdapter,
 ):
     """Telegram channel adapter — slim core composing 8 mixins."""
+    streamOutSupported = True
+    streamEdits = True
+    streamMinInterval = 1.0
 
     API_BASE = "https://api.telegram.org"
     # 语音出站：原生语音条（OGG/OPUS multipart 上传 sendVoice，带 duration 秒）。
@@ -348,6 +351,19 @@ class TelegramAdapter(
             if message_type == "image" and kwargs.get("image_path"):
                 ok = await asyncio.to_thread(self._send_photo, str(chat_id), kwargs["image_path"])
                 return "sent" if ok else None
+            if kwargs.get("stream_id"):
+                # 未闭合的 Markdown 不能按实体解析；首发必须保留真实 ID，供后续编辑。
+                editId = kwargs.get("stream_message_id")
+                body = {"chat_id": str(chat_id), "text": content}
+                if editId:
+                    body["message_id"] = int(editId)
+                method = "editMessageText" if editId else "sendMessage"
+                resp = await asyncio.to_thread(self._api_request, "POST", f"/bot{self.bot_token}/{method}", json=body)
+                if resp.get("ok"):
+                    mid = editId or (resp.get("result") or {}).get("message_id")
+                    return str(mid) if mid else None
+                logger.warning("Telegram 流式发送失败（%s，错误码 %s）", method, resp.get("error_code"))
+                return None
             resp = await asyncio.to_thread(self._send_text_message, str(chat_id), content)
             if isinstance(resp, dict) and resp.get("ok"):
                 mid = (resp.get("result") or {}).get("message_id")
@@ -461,6 +477,7 @@ class TelegramAdapter(
 
 def create_telegram_adapter(bot_token: str = "", **kwargs) -> TelegramAdapter:
     adapter = TelegramAdapter()
+    adapter.config.extra = dict(kwargs)
     if bot_token:
         config = {"bot_token": bot_token, **kwargs}
         adapter.authenticate(config)

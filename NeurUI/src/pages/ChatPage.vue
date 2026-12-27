@@ -597,7 +597,8 @@ import {
 } from '@/utils/chatSteps'
 import { createQueueDrainer } from '@/utils/queueDrain'
 import type { ThinkingEffort } from '@/composables/useThinkingEffort'
-import { useSessionSync } from '@/composables/useSessionSync'
+import { useSessionSync, type SessionSyncEvent } from '@/composables/useSessionSync'
+import { MainAgentSyncProjector, isMainAgentSyncEvent, tailReplayEvents } from '@/utils/mainAgentSync'
 import { listModels } from '@/api/modules/models'
 import { listProviders } from '@/api/modules/providers'
 import { normalizeModel } from '@/types/model'
@@ -705,14 +706,124 @@ function onStructuralSubagentEvent(eventType: string): boolean {
   return eventType === 'subagent_started' || eventType === 'subagent_completed'
 }
 
-function onSessionSyncEvent(event: { event_type: string; payload: Record<string, unknown> }) {
+// ── 主 Agent 实时事件（WS → 当前聊天消息流）──────────────────────────
+// 渠道回合与后台回合的思考/工具/正文经会话事件广播；这里复用 processSSEEvent
+// 渲染现有消息形状，并在本页 SSE 正在渲染同一会话时让路（不双重渲染）。
+const agentSyncProjector = new MainAgentSyncProjector()
+let agentSyncReplayBuffer: SessionSyncEvent[] = []
+let agentSyncDeferredReplay: SessionSyncEvent[] = []
+let agentSyncDeferred: SessionSyncEvent[] = []
+
+function isLocalSseStreaming(): boolean {
+  return isStreaming.value && (activeStreamSessionId || currentSessionId.value) === currentSessionId.value
+}
+
+function createMainAgentSyncPlaceholder(): ChatMessage {
+  const lastUser = [...messages.value].reverse().find((m) => m.role === 'user')
+  const assistantMsg: ChatMessage = {
+    role: 'assistant',
+    content: '',
+    reasoning: '',
+    reasoningOpen: false,
+    steps: [],
+    toolCalls: [],
+    toolOpen: false,
+    streaming: true,
+    timestamp: lastUser?.timestamp,
+  }
+  return chatStore.addMessage(assistantMsg)
+}
+
+function applyMainAgentSyncEvent(event: SessionSyncEvent): void {
+  agentSyncProjector.handle(messages.value, event, {
+    processSse: (sseEvent, msg) => {
+      processSSEEvent(sseEvent, msg)
+      scrollToBottom()
+    },
+    createPlaceholder: () => createMainAgentSyncPlaceholder(),
+    finalize: (msg) => {
+      if (msg) scrollToBottom()
+    },
+  })
+}
+
+function applyMainAgentReplay(buffered: SessionSyncEvent[]): void {
+  if (isLocalSseStreaming()) return
+  let toApply = tailReplayEvents(buffered)
+  if (!toApply.length) {
+    // 竞态兜底：历史抓取早于回合末落盘，重放尾帧是刚完成的 AGENT_REPLY，
+    // 历史末条仍是用户消息时补投这一条定稿（历史已有同内容则被投影器去重）。
+    const lastReply = [...buffered].reverse().find((e) => e.event_type === 'agent_reply')
+    const lastMsg = messages.value[messages.value.length - 1]
+    if (lastReply && lastMsg?.role === 'user') toApply = [lastReply]
+  }
+  for (const event of toApply) applyMainAgentSyncEvent(event)
+}
+
+function flushMainAgentReplay(): void {
+  if (!agentSyncReplayBuffer.length) return
+  const buffered = agentSyncReplayBuffer
+  agentSyncReplayBuffer = []
+  if (switchingSession.value) {
+    // 等历史/时间线落到 store 后再裁剪，避免被 setMessages 覆盖或误判重复。
+    agentSyncDeferredReplay.push(...buffered)
+    return
+  }
+  applyMainAgentReplay(buffered)
+}
+
+function flushMainAgentDeferred(): void {
+  if (switchingSession.value) return
+  const replayPending = agentSyncDeferredReplay
+  agentSyncDeferredReplay = []
+  const livePending = agentSyncDeferred
+  agentSyncDeferred = []
+  const sid = currentSessionId.value
+  if (!sid || isLocalSseStreaming()) return
+  const replayForSession = replayPending.filter((event) => event.session_id === sid)
+  if (replayForSession.length) applyMainAgentReplay(replayForSession)
+  for (const event of livePending) {
+    if (event.session_id === sid) applyMainAgentSyncEvent(event)
+  }
+}
+
+function updateMainAgentSyncSession(_sid: string | null): void {
+  agentSyncProjector.reset()
+  agentSyncReplayBuffer = []
+  agentSyncDeferredReplay = []
+  agentSyncDeferred = []
+}
+
+function handleMainAgentSyncEvent(event: SessionSyncEvent): void {
+  if (!event.session_id || event.session_id !== currentSessionId.value) return
+  if (event.replayed) {
+    agentSyncReplayBuffer.push(event)
+    if (event.replay_last) flushMainAgentReplay()
+    return
+  }
+  if (agentSyncReplayBuffer.length) flushMainAgentReplay()
+  if (switchingSession.value) {
+    agentSyncDeferred.push(event)
+    return
+  }
+  if (isLocalSseStreaming()) return
+  applyMainAgentSyncEvent(event)
+}
+
+function onSessionSyncEvent(event: SessionSyncEvent) {
   const payload = (event.payload || {}) as Record<string, any>
+  if (!event.replayed && agentSyncReplayBuffer.length) flushMainAgentReplay()
+  if (event.replay_last && !isMainAgentSyncEvent(event.event_type)) flushMainAgentReplay()
   // 构建交互回答后服务端自动拉起的 Agent 回合：消息已落盘并广播 AGENT_REPLY，
   // 按 build_resume 标记重载当前会话（不重复发客户端续跑消息）。
   if (event.event_type === 'agent_reply') {
     if (payload.metadata?.build_resume && currentSessionId.value) {
       void _switchSession(currentSessionId.value)
+      return
     }
+  }
+  if (isMainAgentSyncEvent(event.event_type)) {
+    handleMainAgentSyncEvent(event)
     return
   }
   if (event.event_type === 'build_interaction_required') {
@@ -2985,6 +3096,7 @@ watch(agentId, (newId, oldId) => {
 // P2-15（审计 2026-09-11）：会话切换回收子 Agent 浮窗（模块级单例跨会话残留）。
 // 浮窗状态不随会话持久化，切换后旧窗不再有事件流入，一律整栈回收。
 watch(currentSessionId, async (sid) => {
+  updateMainAgentSyncSession(sid ?? null)
   clearSubAgentWindows()
   swarmGraph.value = null
   // §6-78 L 条：回收之后从台账读面把这条会话派出的子任务捡回来——
@@ -2993,6 +3105,11 @@ watch(currentSessionId, async (sid) => {
   // 协作拓扑图随会话切换重取（无蜂群活动的会话投影为空，面板不占位）
   void refreshSwarmGraph()
 }, { immediate: true })   // 刷新进页面时 currentSessionId 已有值，不等它也就不回读
+
+// 切换会话的历史/时间线重放完成后再合并 WS 缓冲事件，避免被 setMessages 覆盖。
+watch(switchingSession, (value) => {
+  if (!value) flushMainAgentDeferred()
+})
 
 onMounted(() => {
   loadSessions()

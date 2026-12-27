@@ -29,6 +29,10 @@ export interface SessionSyncEvent {
   payload: Record<string, unknown>
   /** 服务端 per-session 单调序号（session_sync_manager 盖章）；控制帧无此字段 */
   seq?: number
+  /** 服务端历史重放帧标记（建连/断线补发，前端与实时帧分流处理） */
+  replayed?: boolean
+  /** 本次重放的最后一条（用于清空/裁剪重放缓冲） */
+  replay_last?: boolean
 }
 
 export interface SessionSyncHandle {

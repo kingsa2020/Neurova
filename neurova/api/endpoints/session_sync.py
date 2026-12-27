@@ -89,10 +89,21 @@ class WebSocketConnection:
         self.connected_at = datetime.now(timezone.utc)
         self.last_heartbeat = datetime.now(timezone.utc)
 
-    async def send_event(self, event: SessionEvent):
-        """发送事件到 WebSocket 客户端"""
+    async def send_event(self, event: SessionEvent, *, replayed: bool = False, replayLast: bool = False):
+        """发送事件到 WebSocket 客户端。
+
+        `replayed=True` 标记服务端历史重放帧（连接建连/断线补发），前端据此
+        把重放与本轮实时事件分开投影，不把历史已完成轮次再渲染一遍。
+        """
         try:
-            data = event.to_json()
+            if replayed:
+                payload = event.to_dict()
+                payload["replayed"] = True
+                if replayLast:
+                    payload["replay_last"] = True
+                data = json.dumps(payload, ensure_ascii=False)
+            else:
+                data = event.to_json()
             await self.websocket.send_text(data)
         except Exception as e:
             logger.error("WebSocket send error: %s", e)
@@ -215,9 +226,11 @@ async def websocket_sync(
     # 发送历史事件（最近 50 条）。事件在 add_event 时已盖章 per-session
     # 单调 seq，重放帧天然带序号——客户端据此重建 gap 检测游标。
     history = session.get_history(limit=50)
-    for event in history:
+    for index, event in enumerate(history):
         try:
-            await ws_conn.send_event(event)
+            await ws_conn.send_event(
+                event, replayed=True, replayLast=(index == len(history) - 1)
+            )
         except Exception:
             break
 
@@ -248,9 +261,11 @@ async def websocket_sync(
                 last_seq = message.get("last_seq")
                 if isinstance(last_seq, (int, float)) and last_seq >= 0:
                     resumed = [e for e in session.get_history(limit=1000) if (e.seq or 0) > int(last_seq)]
-                    for event in resumed:
+                    for index, event in enumerate(resumed):
                         try:
-                            await ws_conn.send_event(event)
+                            await ws_conn.send_event(
+                                event, replayed=True, replayLast=(index == len(resumed) - 1)
+                            )
                         except Exception:
                             break
                 await websocket.send_json({"type": "sync_resume_done"})
