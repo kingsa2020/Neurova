@@ -5,17 +5,25 @@
 ## 快速开始
 
 ```bash
+# 首次：用宿主 Python 运行安装器，创建项目 .venv 并安装依赖
+python install.py
+
+# 之后一律用项目 .venv 解释器（start.py 自身也会强制/自愈到 .venv）
 # 后端（端口 9527）
-python start.py --backend
+.venv\Scripts\python.exe start.py --backend   # Windows
+.venv/bin/python start.py --backend           # Linux/macOS
+# 或一键入口 start.bat / ./start.sh（内部自动优先选项目 .venv）
 
 # 前端（端口 8100）
 cd NeurUI && npm install && npm run dev
 
 # 后端+前端+浏览器
-python start.py --chat
+.venv\Scripts\python.exe start.py --chat      # Windows
+.venv/bin/python start.py --chat              # Linux/macOS
 
 # 服务健康检查
-python start.py --check
+.venv\Scripts\python.exe start.py --check     # Windows
+.venv/bin/python start.py --check             # Linux/macOS
 ```
 
 环境要求：Python >= 3.10（`scripts/config.py` 强制）、Node.js 22+、`.env` 从 `.env.example` 复制。

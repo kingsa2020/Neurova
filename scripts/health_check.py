@@ -130,7 +130,10 @@ def wait_for_server(
             print("  [无法读取日志文件]")
         print("  " + "-" * 50)
     else:
-        print(f"  未生成日志文件，请手动运行: python start_server.py")
+        print(
+            "  未生成日志文件，请用项目 .venv 解释器启动后端"
+            "（start.py --backend，或直接用 .venv 解释器运行 start_server.py）"
+        )
     
     return False
 

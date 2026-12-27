@@ -395,11 +395,13 @@ cli.run()
 ### 4.3 CLI 使用示例
 
 ```bash
-# 启动 CLI 客户端
-python cli.py
+# 启动 CLI 客户端（AGENTS.md §0：解释器一律用项目 .venv）
+.venv\Scripts\python.exe cli.py    # Windows
+.venv/bin/python cli.py            # Linux/macOS
 
 # 指定服务器 URL
-python cli.py --url http://192.168.1.100:9527
+.venv\Scripts\python.exe cli.py --url http://192.168.1.100:9527  # Windows
+.venv/bin/python cli.py --url http://192.168.1.100:9527          # Linux/macOS
 
 # 交互式会话示例
 ╔═══════════════════════════════════════════════════════════════╗
@@ -756,7 +758,7 @@ Content-Type: application/json
 - 查看日志中的错误信息
 
 **CLI 无法连接服务器**
-- 确认服务器已启动（`python start.py`）
+- 确认服务器已启动（项目 .venv 下运行 `start.py --backend`）
 - 检查 URL 是否正确（默认 `http://localhost:9527`）
 - 检查网络连接和防火墙设置
 

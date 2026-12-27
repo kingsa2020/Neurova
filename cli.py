@@ -23,6 +23,17 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+# AGENTS.md §0：解释器一律用项目 .venv。本地仓库存在可用 .venv 时先重执行到它，
+# 再装载 .env / 清代理变量；必须早于 httpx/rich 等第三方导入（宿主 Python 缺依赖时
+# 会在交接前 ImportError）。容器/桌面包没有 .venv 时沿用当前解释器。
+if __name__ == "__main__":
+    from neurova.core.config import clearProxyEnv, loadEnvFile
+    from neurova.core.server_bootstrap import ensureProjectInterpreter
+
+    ensureProjectInterpreter(__file__, root=Path(__file__).resolve().parent)
+    loadEnvFile(Path(__file__).resolve().parent / ".env")
+    clearProxyEnv()
+
 import httpx
 from rich import box
 from rich.console import Console
@@ -2059,7 +2070,10 @@ class NeurovaCLI:
             render_welcome_icon_line(SYM_INFO, f"服务器  {self.base_url}", style="accent"),
         ]
         if not self.check_health():
-            self._err(f"无法连接到后端 {self.base_url}——请先启动 (python start_server.py)")
+            self._err(
+                f"无法连接到后端 {self.base_url}——请先启动后端"
+                "（项目 .venv 下运行 start.py --backend，或直接用 .venv 解释器运行 start_server.py）"
+            )
             return
         welcome_lines.append(render_welcome_icon_line(SYM_OK, "后端连接成功"))
         try:

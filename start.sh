@@ -19,27 +19,27 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# 查找 Python 3.10+。解释器取向与 AGENTS.md §0 对齐：项目 .venv 优先
-# （与 Windows 侧"只用项目 .venv"同一纪律），系统 Python 仅在无 .venv 时兜底。
-PYTHON_CMD=""
-if [ -x ".venv/bin/python" ]; then
-    major=$(".venv/bin/python" -c "import sys; print(sys.version_info.major)" 2>/dev/null)
-    minor=$(".venv/bin/python" -c "import sys; print(sys.version_info.minor)" 2>/dev/null)
-    if [ "$major" -ge 3 ] && [ "$minor" -ge 10 ] 2>/dev/null; then
-        PYTHON_CMD=".venv/bin/python"
-    fi
-fi
+# 解释器判据与 start.py / start.bat 同一口径（AGENTS.md §0：项目 .venv 优先）：
+# 可运行且 >= 3.10 才算可用。Windows Git Bash 的 .venv 解释器在 Scripts/python.exe，
+# 不能只找 bin/python（旧版正是在 Windows Git Bash 下落到宿主 Python）。
+isSupportedPython() {
+    "$1" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >/dev/null 2>&1
+}
 
+PYTHON_CMD=""
+for candidate in ".venv/bin/python" ".venv/Scripts/python.exe"; do
+    if [ -x "$candidate" ] && isSupportedPython "$candidate"; then
+        PYTHON_CMD="$candidate"
+        break
+    fi
+done
+
+# 无可用 .venv 时由宿主 Python 启动 start.py：start.py 会先自愈/重执行到项目 .venv。
 if [ -z "$PYTHON_CMD" ]; then
     for cmd in python3.10 python3 python; do
-        if command -v "$cmd" &>/dev/null; then
-            version=$("$cmd" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>/dev/null)
-            major=$("$cmd" -c "import sys; print(sys.version_info.major)" 2>/dev/null)
-            minor=$("$cmd" -c "import sys; print(sys.version_info.minor)" 2>/dev/null)
-            if [ "$major" -ge 3 ] && [ "$minor" -ge 10 ] 2>/dev/null; then
-                PYTHON_CMD="$cmd"
-                break
-            fi
+        if command -v "$cmd" &>/dev/null && isSupportedPython "$cmd"; then
+            PYTHON_CMD="$cmd"
+            break
         fi
     done
 fi

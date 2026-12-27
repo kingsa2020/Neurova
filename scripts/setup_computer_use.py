@@ -2,8 +2,9 @@
 
 一次性搞定桌面控制 + 浏览器自动化所需的后端环境：
 
-    python scripts/setup_computer_use.py            # 体检：报告各项能力是否就绪
-    python scripts/setup_computer_use.py --install  # 安装缺失的包 + Chromium 内核
+    .venv\\Scripts\\python.exe scripts/setup_computer_use.py            # Windows 体检
+    .venv\\Scripts\\python.exe scripts/setup_computer_use.py --install  # Windows 安装
+    .venv/bin/python scripts/setup_computer_use.py --install            # Linux/Mac
 
 覆盖内容：
 - Pillow        桌面截图（PIL.ImageGrab）
@@ -11,7 +12,8 @@
 - playwright    浏览器自动化（含 Chromium 内核下载，约 150MB）
 
 说明：所有包都装进"当前解释器"（即运行本脚本的 python/venv），
-后端必须用同一解释器启动才能生效。项目运行时请使用 .venv。
+后端必须用同一解释器启动才能生效。项目运行时请使用 .venv；
+本地仓库存在可用 .venv 时，本脚本会先自动重执行到它再执行安装/体检。
 """
 
 from __future__ import annotations
@@ -141,7 +143,9 @@ def print_report() -> bool:
     if all_ready:
         print("全部就绪。Agent 可使用 computer_* / browser_* 工具。")
     else:
-        print("存在缺失项，可执行: python scripts/setup_computer_use.py --install")
+        print("存在缺失项，可执行（项目 .venv 解释器）:")
+        print(r"  Windows:  .venv\Scripts\python.exe scripts/setup_computer_use.py --install")
+        print("  Linux/Mac: .venv/bin/python scripts/setup_computer_use.py --install")
     return all_ready
 
 
@@ -165,4 +169,8 @@ def main(argv: typing.Optional[typing.List[str]] = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from neurova.core.server_bootstrap import ensureProjectInterpreter
+
+    ensureProjectInterpreter(__file__, root=Path(__file__).resolve().parents[1])
     sys.exit(main())

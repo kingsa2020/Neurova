@@ -13,15 +13,110 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
+import sys
+from pathlib import Path
 from typing import Optional, Tuple
 
 from neurova.core import config
+from neurova.core.data_root import repoRoot
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 9527
 
 VALID_LOG_LEVEL_NAMES = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 DEFAULT_LOG_LEVEL_NAME = "INFO"
+
+
+# ---------------------------------------------------------------------------
+# 项目解释器（.venv）唯一判据与启动前交接（AGENTS.md §0）
+# ---------------------------------------------------------------------------
+def projectVenvDir(root: Optional[Path] = None) -> Path:
+    """项目虚拟环境目录（仓库根下 `.venv`）；路径口径只此一处。"""
+    base = Path(root) if root is not None else repoRoot()
+    return base / ".venv"
+
+
+def projectVenvPython(venvDir: Optional[Path] = None) -> Path:
+    """项目 `.venv` 解释器路径（Windows `Scripts/python.exe`；POSIX `bin/python`）。"""
+    base = Path(venvDir) if venvDir is not None else projectVenvDir()
+    if sys.platform == "win32":
+        return base / "Scripts" / "python.exe"
+    return base / "bin" / "python"
+
+
+def projectVenvPip(venvDir: Optional[Path] = None) -> Path:
+    """项目 `.venv` 的 pip 路径（平台差异与解释器同源）。"""
+    base = Path(venvDir) if venvDir is not None else projectVenvDir()
+    if sys.platform == "win32":
+        return base / "Scripts" / "pip.exe"
+    return base / "bin" / "pip"
+
+
+def isSameInterpreter(left, right) -> bool:
+    """两个解释器路径是否同一份（只做大小写/相对段规范化，不解析符号链接）。"""
+    return os.path.normcase(os.path.abspath(str(left))) == os.path.normcase(
+        os.path.abspath(str(right))
+    )
+
+
+def probeProjectInterpreter(pythonPath, timeout: int = 30) -> bool:
+    """项目解释器可用判据：文件在且能跑通 `-c "import sys"`（超时防挂死启动器）。"""
+    path = Path(pythonPath)
+    if not path.exists():
+        return False
+    try:
+        probe = subprocess.run(
+            [str(path), "-c", "import sys"], capture_output=True, timeout=timeout
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return probe.returncode == 0
+
+
+def reexecIntoProjectInterpreter(
+    projectPython, scriptPath, argv, *, cwd: Optional[str] = None
+) -> None:
+    """把当前进程交给项目解释器重跑同一脚本（成功交接后不返回）。
+
+    POSIX 用 `os.execve` 原地替换进程；Windows 用 `subprocess.run` 透传退出码后
+    `SystemExit`。两平台语义与 start.py 既有交接逐字一致。
+    """
+    target = str(projectPython)
+    script = str(Path(scriptPath).resolve())
+    childArgv = [target, script, *[str(part) for part in argv]]
+    childCwd = cwd if cwd is not None else str(Path(script).parent)
+    if sys.platform == "win32":
+        result = subprocess.run(
+            childArgv, cwd=childCwd, env=os.environ.copy(), check=False
+        )
+        raise SystemExit(result.returncode)
+    os.execve(target, childArgv, os.environ.copy())
+
+
+def ensureProjectInterpreter(
+    scriptPath,
+    argv: Optional[list] = None,
+    *,
+    root: Optional[Path] = None,
+    timeout: int = 30,
+) -> bool:
+    """宽松交接：项目 `.venv` 可用时把当前进程切到它；否则留在当前解释器。
+
+    面向本地入口（start_server.py / cli.py / scripts/setup_computer_use.py）：
+    容器镜像与桌面打包态没有 `.venv`（依赖装进镜像/运行时解释器），留在当前
+    解释器是既定部署形态；本地仓库存在可用 `.venv` 时一律交接，避免 AGENTS.md
+    §0 描述的系统 Python 静默降级。返回 True 表示已发起交接。
+    """
+    venvPython = projectVenvPython(projectVenvDir(root) if root is not None else None)
+    if isSameInterpreter(sys.executable, venvPython):
+        return False
+    if not probeProjectInterpreter(venvPython, timeout=timeout):
+        return False
+    reexecIntoProjectInterpreter(
+        venvPython, scriptPath, sys.argv[1:] if argv is None else argv
+    )
+    return True
 
 
 def prepareServerEnvironment() -> None:

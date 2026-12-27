@@ -129,7 +129,7 @@ if __name__ == "__main__":
     try:
         run_conversation_loop()
     except requests.exceptions.ConnectionError:
-        print("[ERROR] 无法连接到后端服务，请先启动: python start.py --backend")
+        print("[ERROR] 无法连接到后端服务，请先启动后端（项目 .venv 下 start.py --backend）")
         sys.exit(1)
     except Exception as e:
         print(f"[ERROR] 测试异常: {e}")

@@ -27,6 +27,15 @@ except Exception:
 # 添加项目路径
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# AGENTS.md §0：解释器一律用项目 .venv。本地仓库存在可用 .venv 时，先于 .env 装配
+# 与任何项目模块导入完成重执行；容器镜像/桌面运行时没有 .venv，沿用当前解释器。
+if __name__ == "__main__":
+    from pathlib import Path
+
+    from neurova.core.server_bootstrap import ensureProjectInterpreter
+
+    ensureProjectInterpreter(__file__, root=Path(__file__).resolve().parent)
+
 # .env 装配必须先于任何环境变量读取（含本模块顶部的 NEUROVA_LOG_LEVEL）。
 # 标准启动器此前不加载 .env，凡经 start.py 的重启都会丢掉 .env 里的部署配置
 # （NEUROVA_ADVERTISED_BASE_URL 丢失 → 移动端 ws_url 通告退回 ws:// → 空回复）。

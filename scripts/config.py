@@ -14,19 +14,24 @@ ROOT_DIR = Path(__file__).parent.parent.resolve()
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-# 目录配置
-VENV_DIR = ROOT_DIR / ".venv"
+# 端口/地址/解释器路径默认值单源在 neurova.core.server_bootstrap（OPS-03/06）：
+# 环境变量优先于默认值；start.py 在导入本模块前已加载 .env。
+from neurova.core.server_bootstrap import (
+    DEFAULT_HOST as BACKEND_HOST,
+    DEFAULT_PORT as BACKEND_DEFAULT_PORT,
+    projectVenvDir,
+    projectVenvPip,
+    projectVenvPython,
+)
+
+# 目录配置（VENV_DIR 走解释器路径单源，不再手工拼平台目录）
+VENV_DIR = projectVenvDir(ROOT_DIR)
 FRONTEND_DIR = ROOT_DIR / "NeurUI"
 MODELS_DIR = ROOT_DIR / "models"
 LOGS_DIR = ROOT_DIR / "logs"
 
 # Python 版本要求
 MIN_PYTHON_VERSION = (3, 10)
-
-# 端口/地址默认值单源在 neurova.core.server_bootstrap（OPS-03/06）：
-# 环境变量优先于默认值；start.py 在导入本模块前已加载 .env。
-from neurova.core.server_bootstrap import DEFAULT_HOST as BACKEND_HOST
-from neurova.core.server_bootstrap import DEFAULT_PORT as BACKEND_DEFAULT_PORT
 
 BACKEND_PORT = int(os.environ.get("NEUROVA_PORT") or BACKEND_DEFAULT_PORT)
 FRONTEND_PORT = int(os.environ.get("NEUROVA_FRONTEND_PORT") or 8100)
@@ -46,28 +51,22 @@ LOG_FILE = LOGS_DIR / "server.log"
 
 def get_venv_python() -> Path:
     """
-    获取虚拟环境的 Python 路径
-    
+    获取虚拟环境的 Python 路径（平台差异由 server_bootstrap 单源定义）
+
     Returns:
         Path: 虚拟环境 Python 路径
     """
-    if sys.platform == "win32":
-        return VENV_DIR / "Scripts" / "python.exe"
-    else:
-        return VENV_DIR / "bin" / "python"
+    return projectVenvPython(VENV_DIR)
 
 
 def get_venv_pip() -> Path:
     """
-    获取虚拟环境的 pip 路径
-    
+    获取虚拟环境的 pip 路径（平台差异由 server_bootstrap 单源定义）
+
     Returns:
         Path: 虚拟环境 pip 路径
     """
-    if sys.platform == "win32":
-        return VENV_DIR / "Scripts" / "pip.exe"
-    else:
-        return VENV_DIR / "bin" / "pip"
+    return projectVenvPip(VENV_DIR)
 
 
 def get_health_url(port: Optional[int] = None) -> str:

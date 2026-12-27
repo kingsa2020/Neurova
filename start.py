@@ -15,22 +15,24 @@ Neurova 统一启动脚本
 启动时自动检查环境，如不满足则自动执行一键安装（已安装的跳过）。
 支持 Windows / Linux / macOS 跨平台运行。
 
-使用方式:
-    python start.py              # 同时启动前后端 (默认，自动检查环境)
-    python start.py --backend    # 仅启动后端
-    python start.py --frontend   # 仅启动前端
-    python start.py --prod       # 生产模式（仅后端，服务静态文件）
-    python start.py --cli        # 启动后端 + CLI 聊天
-    python start.py --chat       # 启动前后端 + 自动打开浏览器
-    python start.py --restart     # 交互式重启前后端
-    python start.py --force-restart  # 强制重启（跳过确认 + 强制释放端口）
-    python start.py --restart --backend  # 仅重启后端
-    python start.py --check      # 仅检查服务状态
-    python start.py --skip-install  # 跳过自动环境检查
+使用方式（AGENTS.md §0：解释器唯一口径是项目 .venv）:
+    Windows:   .venv\\Scripts\\python.exe start.py   [选项]
+    Linux/Mac: .venv/bin/python start.py           [选项]
+    或一键入口: start.bat / ./start.sh（内部固定优先选项目 .venv）
 
-一键启动:
-    Windows:  start.bat [--options]
-    Linux/Mac: ./start.sh [--options]
+    以宿主 Python 调用时，start.py 会在加载 .env / 导入项目模块之前先自动重执行
+    到项目 .venv（缺失则先经 install.py 自愈），因此参数写法不变：
+    start.py                     # 同时启动前后端 (默认，自动检查环境)
+    start.py --backend           # 仅启动后端
+    start.py --frontend          # 仅启动前端
+    start.py --prod              # 生产模式（仅后端，服务静态文件）
+    start.py --cli               # 启动后端 + CLI 聊天
+    start.py --chat              # 启动前后端 + 自动打开浏览器
+    start.py --restart           # 交互式重启前后端
+    start.py --force-restart     # 强制重启（跳过确认 + 强制释放端口）
+    start.py --restart --backend # 仅重启后端
+    start.py --check             # 仅检查服务状态
+    start.py --skip-install      # 跳过自动环境检查
 """
 
 import argparse
@@ -55,18 +57,189 @@ if hasattr(sys.stderr, "reconfigure"):
 # 添加项目路径
 sys.path.insert(0, str(Path(__file__).parent.resolve()))
 
+# 项目解释器（AGENTS.md §0）与启动环境单源：解释器路径/探测/重执行判据统一来自
+# neurova.core.server_bootstrap，start.py / start_server.py / cli.py / scripts.config
+# 全部消费同一份，不在各入口各写一套平台分支。
+from neurova.core.config import clearProxyEnv, loadEnvFile
+from neurova.core.server_bootstrap import (
+    isSameInterpreter,
+    probeProjectInterpreter,
+    projectVenvDir,
+    projectVenvPython,
+    reexecIntoProjectInterpreter,
+)
+from scripts.common import print_logo, c, Colors, ProgressBar
+
+ROOT_DIR = Path(__file__).resolve().parent
+VENV_DIR = projectVenvDir(ROOT_DIR)
+
+
+def get_venv_python() -> Path:
+    """项目 .venv 解释器路径（平台差异由 server_bootstrap 单源定义）。"""
+    return projectVenvPython(VENV_DIR)
+
+
+def _rotateLogFile(path: Path, max_bytes: int, backups: int, *, logFailure: bool) -> None:
+    try:
+        if not path.exists() or path.stat().st_size < max_bytes:
+            return
+        oldest = path.with_name(f"{path.name}.{backups}")
+        oldest.unlink(missing_ok=True)
+        for i in range(backups - 1, 0, -1):
+            src = path.with_name(f"{path.name}.{i}")
+            if src.exists():
+                os.replace(src, path.with_name(f"{path.name}.{i + 1}"))
+        os.replace(path, path.with_name(f"{path.name}.1"))
+    except Exception as exc:
+        # 轮转失败不阻塞启动，但必须留痕（A01-03：静默吞掉会让 20MB 上限悄悄失效）。
+        # 错误路径禁止再触发 launcher.log 轮转：那会在轮转再次失败时递归到栈溢出。
+        if logFailure:
+            _appendLauncherLog(f"[launcher] 日志轮转失败: {type(exc).__name__}: {exc}")
+
+
+def _rotate_log_file(path: Path, max_bytes: int = 20 * 1024 * 1024, backups: int = 3) -> None:
+    """资源修复: 日志单文件只增不减, 长跑后磁盘无界增长。
+    启动时若超出阈值则轮转: server.log → .1 → .2 → .3, 最旧丢弃。"""
+    _rotateLogFile(path, max_bytes, backups, logFailure=True)
+
+
+def _appendLauncherLog(message: str) -> None:
+    """快速退出路径取证：_mirror_console_log 生效前也把原因落到 launcher.log。
+
+    2026-12-09 闪退事故：.venv 被清空后入口守卫只打三行控制台就 Exit 1，
+    而镜像写在守卫之后——logs/launcher.log 全空，窗口一关现场不可归案。
+    日志不可写只丢证据，不改变启动行为（与轮转同姿态：不阻塞）。
+    """
+    try:
+        log_dir = ROOT_DIR / "logs"
+        log_dir.mkdir(exist_ok=True)
+        path = log_dir / "launcher.log"
+        _rotateLogFile(path, 20 * 1024 * 1024, 3, logFailure=False)
+        with open(path, "a", encoding="utf-8", errors="replace") as fh:
+            fh.write(message.rstrip("\n") + "\n")
+    except OSError:
+        pass
+
+
+def _runProjectInstaller(reason: str) -> bool:
+    """用项目 install.py 自动补全 venv/Python 依赖；返回是否成功。
+
+    只传跳过可选资产的开关：启动修复只补解释器与运行期依赖，不触发
+    模型/前端/浏览器下载（那三件各自有显式安装入口）。
+    """
+    install_script = ROOT_DIR / "install.py"
+    print(f"\n  {c('!', Colors.YELLOW)} {reason}，正在自动执行 install.py 修复...")
+    _appendLauncherLog(f"[launcher] {reason}，自动执行 install.py")
+    if not install_script.exists():
+        print(f"  {c('✗', Colors.RED)} 安装脚本不存在: {install_script}")
+        _appendLauncherLog(f"[launcher] install.py 不存在: {install_script}")
+        return False
+    try:
+        result = subprocess.run(
+            [
+                sys.executable, str(install_script), "--lang", "zh",
+                "--skip-models", "--skip-asr", "--skip-frontend", "--skip-browser",
+            ],
+            cwd=str(ROOT_DIR),
+            check=False,
+        )
+    except OSError as exc:
+        print(f"  {c('✗', Colors.RED)} install.py 启动失败: {exc}")
+        _appendLauncherLog(f"[launcher] install.py 启动失败: {exc}")
+        return False
+    _appendLauncherLog(f"[launcher] install.py 退出码: {result.returncode}")
+    if result.returncode != 0:
+        print(f"  {c('✗', Colors.RED)} install.py 退出码 {result.returncode}")
+        return False
+    return True
+
+
+def _probeVenvInterpreter(venv_python: Path) -> bool:
+    """venv 解释器可用判据：委托 server_bootstrap 单源（30s 超时防挂死启动器）。"""
+    return probeProjectInterpreter(venv_python, timeout=30)
+
+
+def _quarantineBrokenVenv(venv_python: Path) -> None:
+    """venv 目录非空但解释器不可用时，改名保留现场，让 install.py 重建。
+
+    空目录直接交给 python -m venv 覆写即可，不必改名；非空坏件若不挪开，
+    install.py 会因解释器路径已存在而跳过创建，修复永远不生效。
+    安全闸：只有被探测的解释器确实位于 VENV_DIR 内才改名——否则
+    （测试替换 get_venv_python、或自定义解释器路径）挪动 .venv 会误伤真环境。
+    """
+    try:
+        resolved_venv = VENV_DIR.resolve()
+        resolved_python = Path(venv_python).resolve()
+        if resolved_venv not in resolved_python.parents:
+            _appendLauncherLog(
+                f"[launcher] 解释器不在项目 .venv 下，跳过改名: {venv_python}"
+            )
+            return
+        if not VENV_DIR.exists() or not any(VENV_DIR.iterdir()):
+            return
+        backup = VENV_DIR.with_name(
+            f"{VENV_DIR.name}.broken-{time.strftime('%Y%m%d%H%M%S')}"
+        )
+        VENV_DIR.rename(backup)
+        _appendLauncherLog(f"[launcher] 损坏的 .venv 已改名保留: {backup.name}")
+    except OSError as exc:
+        _appendLauncherLog(f"[launcher] 损坏的 .venv 无法改名: {exc}")
+
+
+def _ensureProjectInterpreter() -> None:
+    """启动器自身也只允许项目 .venv；缺失/损坏时先自动补全再重执行。
+
+    首次启动（或 .venv 被清空/损坏）不再三行报错走人：先按项目安装器
+    install.py 补 venv 与运行期依赖，成功后再重执行到项目解释器；
+    补全失败保持诚实 Exit 1，并把原因写进 logs/launcher.log。
+    已在项目解释器内运行时直接返回——不再为确认自己起子进程探测。
+    """
+    venv_python = get_venv_python()
+    if isSameInterpreter(sys.executable, venv_python):
+        return
+    if not _probeVenvInterpreter(venv_python):
+        _appendLauncherLog(f"[launcher] 项目虚拟环境不可用: {venv_python}")
+        _quarantineBrokenVenv(venv_python)
+        if not _runProjectInstaller("项目虚拟环境缺失或不完整"):
+            print(f"\n  {c('✗', Colors.RED)} 自动补全失败，无法启动项目解释器。")
+            print(f"  请手动运行: {c('python install.py', Colors.BOLD)}")
+            _appendLauncherLog("[launcher] 自动补全失败，启动中止")
+            raise SystemExit(1)
+        venv_python = get_venv_python()
+        if not _probeVenvInterpreter(venv_python):
+            print(f"\n  {c('✗', Colors.RED)} install.py 完成后虚拟环境仍不可用: {venv_python}")
+            print("  请检查安装日志后重试。")
+            _appendLauncherLog("[launcher] install.py 完成后虚拟环境仍不可用")
+            raise SystemExit(1)
+
+    script = str(Path(__file__).resolve())
+    try:
+        reexecIntoProjectInterpreter(
+            venv_python,
+            script,
+            sys.argv[1:],
+            cwd=str(Path(script).parent),
+        )
+    except OSError as exc:
+        print(f"\n  {c('✗', Colors.RED)} 项目解释器无法运行: {venv_python} ({exc})")
+        _appendLauncherLog(f"[launcher] 项目解释器重执行失败: {exc}")
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    # 必须先于 .env 加载与 scripts.* 导入：此后整段启动流程（含依赖检查、子进程）
+    # 都跑在项目 .venv 里，宿主 Python 只负责把进程交给它。
+    _ensureProjectInterpreter()
+
 # OPS-02 / OPS-04：.env 必须在 scripts.config 求值前加载（BACKEND_PORT 等模块级常量
 # 在 import 期就读取环境变量）；代理变量在启动器进程内清一次，子进程继承的就是干净环境。
 # 显式进程环境优先于 .env（loadEnvFile -> python-dotenv override=False），CLI 参数优先于两者。
-from neurova.core.config import clearProxyEnv, loadEnvFile
-
 loadEnvFile(Path(__file__).resolve().parent / ".env")
 clearProxyEnv()
 
-from scripts.common import print_logo, c, Colors, ProgressBar
 from scripts.config import (
-    ROOT_DIR, FRONTEND_DIR, BACKEND_PORT, FRONTEND_PORT, VENV_DIR,
-    get_venv_python, get_backend_script, is_venv_available,
+    FRONTEND_DIR, BACKEND_PORT, FRONTEND_PORT,
+    get_backend_script, is_venv_available,
     is_frontend_available, frontendInstallArgv,
 )
 from scripts.port_utils import (
@@ -160,176 +333,6 @@ def _get_backend_python() -> list:
         "系统 Python 缺 prometheus-client/jwt/langchain 等依赖时会静默降级。"
     )
     raise SystemExit(1)
-
-
-def _ensureProjectInterpreter() -> None:
-    """启动器自身也只允许项目 .venv；缺失/损坏时先自动补全再重执行。
-
-    首次启动（或 .venv 被清空/损坏）不再三行报错走人：先按项目安装器
-    install.py 补 venv 与运行期依赖，成功后再重执行到项目解释器；
-    补全失败保持诚实 Exit 1，并把原因写进 logs/launcher.log。
-    """
-    venv_python = get_venv_python()
-    if not _probeVenvInterpreter(venv_python):
-        _appendLauncherLog(f"[launcher] 项目虚拟环境不可用: {venv_python}")
-        _quarantineBrokenVenv(venv_python)
-        if not _runProjectInstaller("项目虚拟环境缺失或不完整"):
-            print(f"\n  {c('✗', Colors.RED)} 自动补全失败，无法启动项目解释器。")
-            print(f"  请手动运行: {c('python install.py', Colors.BOLD)}")
-            _appendLauncherLog("[launcher] 自动补全失败，启动中止")
-            raise SystemExit(1)
-        venv_python = get_venv_python()
-        if not _probeVenvInterpreter(venv_python):
-            print(f"\n  {c('✗', Colors.RED)} install.py 完成后虚拟环境仍不可用: {venv_python}")
-            print("  请检查安装日志后重试。")
-            _appendLauncherLog("[launcher] install.py 完成后虚拟环境仍不可用")
-            raise SystemExit(1)
-
-    project_python = str(venv_python)
-    current_key = os.path.normcase(os.path.abspath(sys.executable))
-    project_key = os.path.normcase(os.path.abspath(project_python))
-    if current_key == project_key:
-        return
-    script = str(Path(__file__).resolve())
-    if sys.platform == "win32":
-        try:
-            result = subprocess.run(
-                [project_python, script, *sys.argv[1:]],
-                cwd=str(Path(script).parent),
-                env=os.environ.copy(),
-                check=False,
-            )
-        except OSError as exc:
-            print(f"\n  {c('✗', Colors.RED)} 项目解释器无法运行: {project_python} ({exc})")
-            _appendLauncherLog(f"[launcher] 项目解释器重执行失败: {exc}")
-            raise SystemExit(1)
-        raise SystemExit(result.returncode)
-    try:
-        os.execve(
-            project_python,
-            [project_python, script, *sys.argv[1:]],
-            os.environ.copy(),
-        )
-    except OSError as exc:
-        print(f"\n  {c('✗', Colors.RED)} 项目解释器无法运行: {project_python} ({exc})")
-        _appendLauncherLog(f"[launcher] 项目解释器重执行失败: {exc}")
-        raise SystemExit(1)
-
-
-def _rotate_log_file(path: Path, max_bytes: int = 20 * 1024 * 1024, backups: int = 3) -> None:
-    """资源修复: 日志单文件只增不减, 长跑后磁盘无界增长。
-    启动时若超出阈值则轮转: server.log → .1 → .2 → .3, 最旧丢弃。"""
-    _rotateLogFile(path, max_bytes, backups, logFailure=True)
-
-
-def _rotateLogFile(path: Path, max_bytes: int, backups: int, *, logFailure: bool) -> None:
-    try:
-        if not path.exists() or path.stat().st_size < max_bytes:
-            return
-        oldest = path.with_name(f"{path.name}.{backups}")
-        oldest.unlink(missing_ok=True)
-        for i in range(backups - 1, 0, -1):
-            src = path.with_name(f"{path.name}.{i}")
-            if src.exists():
-                os.replace(src, path.with_name(f"{path.name}.{i + 1}"))
-        os.replace(path, path.with_name(f"{path.name}.1"))
-    except Exception as exc:
-        # 轮转失败不阻塞启动，但必须留痕（A01-03：静默吞掉会让 20MB 上限悄悄失效）。
-        # 错误路径禁止再触发 launcher.log 轮转：那会在轮转再次失败时递归到栈溢出。
-        if logFailure:
-            _appendLauncherLog(f"[launcher] 日志轮转失败: {type(exc).__name__}: {exc}")
-
-
-def _appendLauncherLog(message: str) -> None:
-    """快速退出路径取证：_mirror_console_log 生效前也把原因落到 launcher.log。
-
-    2026-12-09 闪退事故：.venv 被清空后入口守卫只打三行控制台就 Exit 1，
-    而镜像写在守卫之后——logs/launcher.log 全空，窗口一关现场不可归案。
-    日志不可写只丢证据，不改变启动行为（与轮转同姿态：不阻塞）。
-    """
-    try:
-        log_dir = ROOT_DIR / "logs"
-        log_dir.mkdir(exist_ok=True)
-        path = log_dir / "launcher.log"
-        _rotateLogFile(path, 20 * 1024 * 1024, 3, logFailure=False)
-        with open(path, "a", encoding="utf-8", errors="replace") as fh:
-            fh.write(message.rstrip("\n") + "\n")
-    except OSError:
-        pass
-
-
-def _runProjectInstaller(reason: str) -> bool:
-    """用项目 install.py 自动补全 venv/Python 依赖；返回是否成功。
-
-    只传跳过可选资产的开关：启动修复只补解释器与运行期依赖，不触发
-    模型/前端/浏览器下载（那三件各自有显式安装入口）。
-    """
-    install_script = ROOT_DIR / "install.py"
-    print(f"\n  {c('!', Colors.YELLOW)} {reason}，正在自动执行 install.py 修复...")
-    _appendLauncherLog(f"[launcher] {reason}，自动执行 install.py")
-    if not install_script.exists():
-        print(f"  {c('✗', Colors.RED)} 安装脚本不存在: {install_script}")
-        _appendLauncherLog(f"[launcher] install.py 不存在: {install_script}")
-        return False
-    try:
-        result = subprocess.run(
-            [
-                sys.executable, str(install_script), "--lang", "zh",
-                "--skip-models", "--skip-asr", "--skip-frontend", "--skip-browser",
-            ],
-            cwd=str(ROOT_DIR),
-            check=False,
-        )
-    except OSError as exc:
-        print(f"  {c('✗', Colors.RED)} install.py 启动失败: {exc}")
-        _appendLauncherLog(f"[launcher] install.py 启动失败: {exc}")
-        return False
-    _appendLauncherLog(f"[launcher] install.py 退出码: {result.returncode}")
-    if result.returncode != 0:
-        print(f"  {c('✗', Colors.RED)} install.py 退出码 {result.returncode}")
-        return False
-    return True
-
-
-def _probeVenvInterpreter(venv_python: Path) -> bool:
-    """venv 解释器可用判据：文件在且能进程内跑通（30s 超时防挂死启动器）。"""
-    if not venv_python.exists():
-        return False
-    try:
-        probe = subprocess.run(
-            [str(venv_python), "-c", "import sys"],
-            capture_output=True, timeout=30,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return probe.returncode == 0
-
-
-def _quarantineBrokenVenv(venv_python: Path) -> None:
-    """venv 目录非空但解释器不可用时，改名保留现场，让 install.py 重建。
-
-    空目录直接交给 python -m venv 覆写即可，不必改名；非空坏件若不挪开，
-    install.py 会因解释器路径已存在而跳过创建，修复永远不生效。
-    安全闸：只有被探测的解释器确实位于 VENV_DIR 内才改名——否则
-    （测试替换 get_venv_python、或自定义解释器路径）挪动 .venv 会误伤真环境。
-    """
-    try:
-        resolved_venv = VENV_DIR.resolve()
-        resolved_python = Path(venv_python).resolve()
-        if resolved_venv not in resolved_python.parents:
-            _appendLauncherLog(
-                f"[launcher] 解释器不在项目 .venv 下，跳过改名: {venv_python}"
-            )
-            return
-        if not VENV_DIR.exists() or not any(VENV_DIR.iterdir()):
-            return
-        backup = VENV_DIR.with_name(
-            f"{VENV_DIR.name}.broken-{time.strftime('%Y%m%d%H%M%S')}"
-        )
-        VENV_DIR.rename(backup)
-        _appendLauncherLog(f"[launcher] 损坏的 .venv 已改名保留: {backup.name}")
-    except OSError as exc:
-        _appendLauncherLog(f"[launcher] 损坏的 .venv 无法改名: {exc}")
 
 
 def _mirror_console_log():
@@ -858,16 +861,19 @@ def check_environment() -> bool:
     Returns:
         bool: 环境是否满足要求
     """
-    from scripts.config import MIN_PYTHON_VERSION, is_venv_available, get_venv_python
-    
+    from scripts.config import MIN_PYTHON_VERSION, is_venv_available
+
     print(f"\n  {c('▸', Colors.CYAN)} {c('检查运行环境', Colors.BOLD)}")
-    
+
     ok = True
-    
+
+    # 0. 当前进程解释器：必须是项目 .venv（早于模块导入完成交接，这里只是读数）
+    print(f"  {c('✓', Colors.GREEN)} 解释器: {sys.executable}")
+
     # 1. 检查 Python 版本
     current_version = sys.version_info[:2]
     required_version = MIN_PYTHON_VERSION
-    
+
     if current_version < required_version:
         print(f"  {c('✗', Colors.RED)} Python 版本不符合要求")
         print(f"    当前版本: {c(f'{current_version[0]}.{current_version[1]}', Colors.YELLOW)}")
@@ -945,17 +951,20 @@ def main():
         description="Neurova 启动脚本",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
+解释器口径：一律用项目 .venv（Windows .venv\\Scripts\\python.exe；Linux/Mac .venv/bin/python）。
+经 start.bat / ./start.sh 或宿主 Python 调用时，start.py 会先自动重执行到 .venv。
+
 示例:
-  python start.py              # 同时启动前后端
-  python start.py --backend    # 仅启动后端
-  python start.py --frontend   # 仅启动前端
-  python start.py --prod       # 生产模式
-  python start.py --cli        # 启动后端 + CLI 聊天
-  python start.py --chat       # 启动前后端 + 自动打开浏览器
-  python start.py --check      # 检查服务状态
-  python start.py --restart    # 交互式重启前后端
-  python start.py --force-restart  # 强制重启（跳过确认）
-  python start.py --restart --backend  # 仅重启后端
+  start.py                     # 同时启动前后端
+  start.py --backend           # 仅启动后端
+  start.py --frontend          # 仅启动前端
+  start.py --prod              # 生产模式
+  start.py --cli               # 启动后端 + CLI 聊天
+  start.py --chat              # 启动前后端 + 自动打开浏览器
+  start.py --check             # 检查服务状态
+  start.py --restart           # 交互式重启前后端
+  start.py --force-restart     # 强制重启（跳过确认）
+  start.py --restart --backend # 仅重启后端
         """,
     )
     parser.add_argument("--backend", action="store_true", help="仅启动后端")
@@ -1200,7 +1209,6 @@ def main():
 
 
 if __name__ == "__main__":
-    _ensureProjectInterpreter()
     _log_fh = _mirror_console_log()
     try:
         sys.exit(main())

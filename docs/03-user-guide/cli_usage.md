@@ -1,7 +1,7 @@
 # Neurova REPL CLI 使用文档
 
 > **版本**: 3.0.0（2026-08-31，基于后端实测契约重写）
-> **启动**: `python cli.py`（Git Bash / PowerShell / Windows Terminal）
+> **启动**: 项目 `.venv` 解释器运行 `cli.py`（Git Bash / PowerShell / Windows Terminal；宿主 Python 调用时会先自动重执行到 `.venv`）
 
 ---
 
@@ -21,16 +21,20 @@ Neurova REPL 是智星（Neurova）的命令行交互客户端，直连后端 `/
 ## 2. 启动
 
 ```bash
+# 解释器口径（AGENTS.md §0）：一律用项目 .venv；宿主 Python 调用时会先自动重执行到 .venv
+
 # 方式一：交互输入用户名/密码
-python cli.py
+.venv\Scripts\python.exe cli.py    # Windows
+.venv/bin/python cli.py            # Linux/macOS
 
 # 方式二：参数传入（密码不回显建议用环境变量）
-python cli.py --url http://localhost:9527 --username uitest
+.venv\Scripts\python.exe cli.py --url http://localhost:9527 --username uitest  # Windows
+.venv/bin/python cli.py --url http://localhost:9527 --username uitest          # Linux/macOS
 
 # 环境变量方式（推荐，避免命令行泄露）
 export NEUROVA_USERNAME=uitest
 export NEUROVA_PASSWORD=YourPassword
-python cli.py
+.venv/bin/python cli.py            # Linux/macOS（Windows 用 .venv\Scripts\python.exe cli.py）
 ```
 
 启动流程：健康检查（`/api/v1/health`）→ 登录（`/api/v1/auth/login`）→ 自动选中第一个 Agent → 主循环。
@@ -69,7 +73,7 @@ python cli.py
 ## 4. 聊天示例
 
 ```
-$ python cli.py
+$ .venv/bin/python cli.py        # Windows 用 .venv\Scripts\python.exe cli.py
 [✓] 后端连接成功
 [✓] 登录成功: uitest
 [✓] 已选择 Agent: Neurova (ID: default)

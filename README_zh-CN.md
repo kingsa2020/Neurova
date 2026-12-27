@@ -622,12 +622,15 @@ python -m neurova.computer_use set-value --index 5 --value "Hello, World!"
 /login /help /clear /stop /stream /exit
 ```
 
-服务编排与 Computer Use 走专用入口：
+服务编排与 Computer Use 走专用入口（解释器一律用项目 `.venv`；`start.py` 自身也会强制/自愈到 `.venv`）：
 
 ```bash
-python start.py --backend              # 启动后端（9527）
-python start.py --chat                 # 前后端一起启动
-python -m neurova.computer_use status  # Computer Use 能力探测（真入口）
+.venv\Scripts\python.exe start.py --backend   # Windows：启动后端（9527）
+.venv/bin/python start.py --backend           # Linux/Mac：启动后端（9527）
+.venv\Scripts\python.exe start.py --chat      # Windows：前后端一起启动
+.venv/bin/python start.py --chat              # Linux/Mac：前后端一起启动
+.venv\Scripts\python.exe -m neurova.computer_use status  # Windows：Computer Use 能力探测（真入口）
+.venv/bin/python -m neurova.computer_use status          # Linux/Mac：同上
 ```
 
 > 其余管理操作（MCP Server 连接、工具市场、技能池、外部代理目录、进化治理等）统一走 REST API（见下方 API 端点表），不设 `neurova <子命令>` 形态。
@@ -1926,19 +1929,21 @@ docker compose --profile development up -d   # 追加 NeurUI 开发服务器，�
 
 #### 环境要求
 
-- Python >= 3.10（建议使用项目自带 venv，Windows 下为 `.venv`）
+- Python >= 3.10
 - Node.js 22+
+- 项目虚拟环境 `.venv`（首次由 `install.py` 创建；所有入口只用它作为解释器）
 
 ### 后端启动
 
 ```bash
-# 安装依赖
-pip install -r requirements-full.lock
+# 首次：用宿主 Python 运行安装器，创建项目 .venv 并安装依赖
+python install.py
 
-# 启动后端服务（端口 9527）
-python start.py --backend
-# 或者直接使用 uvicorn
-python -m uvicorn neurova.api.app:create_app --factory --reload --host 0.0.0.0 --port 9527
+# 启动后端服务（端口 9527；AGENTS.md §0：解释器一律用项目 .venv）
+.venv\Scripts\python.exe start.py --backend   # Windows
+.venv/bin/python start.py --backend           # Linux/Mac
+# 或者直接用项目 .venv 解释器起 uvicorn（Windows 换成 .venv\Scripts\python.exe）
+.venv/bin/python -m uvicorn neurova.api.app:create_app --factory --reload --host 0.0.0.0 --port 9527
 ```
 
 ### 前端启动（NeurUI）
@@ -1954,10 +1959,16 @@ npm run dev
 
 ```bash
 # 前后端一起启动
-python start.py --chat
+.venv\Scripts\python.exe start.py --chat      # Windows
+.venv/bin/python start.py --chat              # Linux/Mac
 
 # 检查服务状态
-python start.py --check
+.venv\Scripts\python.exe start.py --check     # Windows
+.venv/bin/python start.py --check             # Linux/Mac
+
+# 一键入口（内部与 start.py 同口径，自动优先选项目 .venv）
+start.bat --chat                              # Windows
+./start.sh --chat                             # Linux/Mac
 ```
 
 > 启动前请将 `.env.example` 复制为 `.env` 并填入 LLM API Key。详细启动/运维说明见 [docs 文档总索引](docs/INDEX.md)。

@@ -352,9 +352,12 @@ python -m neurova.computer_use set-value --index 5 --value "Hello, World!"
 `cli.py` is a REPL chat client over the REST/SSE contract: `/agent switch|add|list`, `/llm switch|add`, `/session archive`, `/think 深度|off`, `/memory save|stats`, `/knowledge find|add`, `/search memory|knowledge`, `/health /stats /approval list` and more.
 
 ```bash
-python start.py --backend              # backend (9527)
-python start.py --chat                 # backend + frontend together
-python -m neurova.computer_use status  # capability probe
+.venv\Scripts\python.exe start.py --backend   # Windows: backend (9527)
+.venv/bin/python start.py --backend           # Linux/macOS: backend (9527)
+.venv\Scripts\python.exe start.py --chat      # Windows: backend + frontend together
+.venv/bin/python start.py --chat              # Linux/macOS: backend + frontend together
+.venv\Scripts\python.exe -m neurova.computer_use status  # Windows: capability probe
+.venv/bin/python -m neurova.computer_use status          # Linux/macOS: capability probe
 ```
 
 ### Skill ecosystem
@@ -542,23 +545,35 @@ docker compose --profile development up -d   # adds NeurUI dev server on :8100
 
 ### Option B — from source
 
-Requirements: Python ≥ 3.10, Node.js 22+.
+Requirements: Python ≥ 3.10, Node.js 22+, and the project `.venv` (created by `install.py`; every entry uses it as the sole interpreter).
 
 ```bash
-# backend (port 9527)
-pip install -r requirements-full.lock
-python start.py --backend
-# or: python -m uvicorn neurova.api.app:create_app --factory --reload --host 0.0.0.0 --port 9527
+# first run: create the project .venv and install dependencies with host Python
+python install.py
+
+# backend (port 9527) — AGENTS.md §0: always use the project .venv interpreter
+.venv\Scripts\python.exe start.py --backend   # Windows
+.venv/bin/python start.py --backend           # Linux/macOS
+# or run uvicorn directly with the project .venv interpreter
+# (Windows: .venv\Scripts\python.exe -m uvicorn ...)
+.venv/bin/python -m uvicorn neurova.api.app:create_app --factory --reload --host 0.0.0.0 --port 9527
 
 # frontend NeurUI (port 8100, /api and /ws proxy to 9527)
 cd NeurUI && npm install && npm run dev
 
 # both at once + health check
-python start.py --chat
-python start.py --check
+.venv\Scripts\python.exe start.py --chat      # Windows
+.venv/bin/python start.py --chat              # Linux/macOS
+.venv\Scripts\python.exe start.py --check     # Windows
+.venv/bin/python start.py --check             # Linux/macOS
 
 # single-process mode: build the UI, copy it into neurova/static, served by the backend
-python start.py --prod
+.venv\Scripts\python.exe start.py --prod      # Windows
+.venv/bin/python start.py --prod              # Linux/macOS
+
+# one-click wrappers (same interpreter rule: project .venv first)
+start.bat --chat                              # Windows
+./start.sh --chat                             # Linux/macOS
 ```
 
 Copy `.env.example` to `.env` and fill in your LLM API key. Docs (currently Chinese-first): [docs/INDEX.md](docs/INDEX.md).
