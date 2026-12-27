@@ -33,3 +33,31 @@ class TestAsrManagerStartupInit:
     def test_asr_voice_engine_assembled_after_startup(self, started_app):
         engines = get_app_state()["voice_engines"]
         assert "asr" in engines
+
+
+def test_scheduleAsrWarmupStartsBackgroundLoad(monkeypatch):
+    """启动预热接线：惰性待载的 ASRManager 由后台任务提前加载（不阻塞启动）。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from neurova.api.app_lifecycle import _scheduleAsrWarmup
+
+    loaded = []
+
+    class _Mgr:
+        _lazy_pending = True
+
+        async def ensureLoaded(self):
+            loaded.append(True)
+            return True
+
+    async def scenario():
+        state = SimpleNamespace(asr_manager=_Mgr(), asr_warmup_task=None)
+        _scheduleAsrWarmup(state)
+        assert state.asr_warmup_task is not None
+        await state.asr_warmup_task
+        return state
+
+    state = asyncio.run(scenario())
+    assert loaded == [True]
+    assert state.asr_warmup_task.done()

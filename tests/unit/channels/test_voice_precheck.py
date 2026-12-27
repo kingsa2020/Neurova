@@ -141,3 +141,81 @@ class TestManagerWiring:
             await mgr._on_channel_event(ChannelEventType.MESSAGE_RECEIVED, msg)
 
         assert received["content"] == "转写后的指令"
+
+
+class TestColdLoadLayering:
+    @pytest.mark.asyncio
+    async def test_coldLoadSucceedsBeforeTranscribe(self, monkeypatch):
+        """冷启动加载先完成，转写再套 20s 推理预算（首条语音不再因加载超时丢转写）。"""
+        from neurova.channels import voice_precheck
+
+        state = {}
+
+        class _Mgr:
+            _lazy_pending = True
+
+            async def ensureLoaded(self):
+                await asyncio.sleep(0)
+                state["loaded"] = True
+                self._lazy_pending = False
+                return True
+
+            async def transcribe(self, audio_bytes, **kw):
+                assert state.get("loaded") is True, "转写前必须完成冷加载"
+                return {"text": "预热完成后的转写"}
+
+        mgr = _Mgr()
+        monkeypatch.setattr(voice_precheck, "_get_asr_transcriber", lambda: mgr.transcribe)
+        msg = _voice_msg(audio_bytes=b"audio")
+        out = await transcribe_voice_message(msg)
+        assert out.content == "预热完成后的转写"
+        assert out.metadata.get("voice_transcribed") is True
+
+    @pytest.mark.asyncio
+    async def test_coldLoadTimeoutKeepsPlaceholderWithDedicatedReason(self, monkeypatch):
+        from neurova.channels import voice_ingress, voice_precheck
+
+        called = []
+
+        class _SlowMgr:
+            _lazy_pending = True
+
+            async def ensureLoaded(self):
+                await asyncio.sleep(1)
+                return True
+
+            async def transcribe(self, audio_bytes, **kw):
+                called.append(True)
+                return {"text": "不应到达"}
+
+        mgr = _SlowMgr()
+        monkeypatch.setattr(voice_precheck, "_get_asr_transcriber", lambda: mgr.transcribe)
+        monkeypatch.setattr(voice_ingress, "ASR_COLD_LOAD_TIMEOUT_SECONDS", 0.01)
+        msg = _voice_msg(audio_bytes=b"audio")
+        out = await transcribe_voice_message(msg)
+        assert out.content == "[语音]"
+        assert out.metadata.get("voice_transcribe_failed") == "asr_load_timeout"
+        assert called == []
+
+    @pytest.mark.asyncio
+    async def test_inferenceTimeoutStillKeepsPlaceholder(self, monkeypatch):
+        """推理阶段超时口径不变：20s 预算仍生效并保留占位。"""
+        from neurova.channels import voice_precheck
+
+        class _SlowInfer:
+            _lazy_pending = False
+
+            async def ensureLoaded(self):
+                return True
+
+            async def transcribe(self, audio_bytes, **kw):
+                await asyncio.sleep(1)
+                return {"text": "不应到达"}
+
+        mgr = _SlowInfer()
+        monkeypatch.setattr(voice_precheck, "_get_asr_transcriber", lambda: mgr.transcribe)
+        monkeypatch.setattr(voice_precheck, "TRANSCRIBE_TIMEOUT_SECONDS", 0.01)
+        msg = _voice_msg(audio_bytes=b"audio")
+        out = await transcribe_voice_message(msg)
+        assert out.content == "[语音]"
+        assert out.metadata.get("voice_transcribe_failed") == "timeout"

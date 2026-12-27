@@ -63,6 +63,8 @@ class ASRManager:
         self._lazy_pending = False
         self._fallback_index = 0
         self._available_engines: Dict[str, bool] = {}
+        # 惰性加载单飞锁：并发首呼（渠道语音 / 附件 / 预热任务同时到达）只加载一次
+        self._engine_load_lock: Optional[asyncio.Lock] = None
 
     @property
     def is_initialized(self) -> bool:
@@ -305,13 +307,24 @@ class ASRManager:
         self._lazy_pending = not loaded
         return loaded
 
+    async def ensureLoaded(self) -> bool:
+        """公开的惰性预热/加载入口（幂等 + 并发单飞）。
+
+        启动预热（app_lifecycle）、渠道语音预检、音频附件、转写端点都经这里把
+        引擎加载提前/串行完成——并发首呼只加载一次，避免两份大模型同时占用内存。
+        """
+        if self._engine_load_lock is None:
+            self._engine_load_lock = asyncio.Lock()
+        async with self._engine_load_lock:
+            return await self._ensure_engine_loaded()
+
     async def transcribe(self, audio_bytes: bytes, **kwargs) -> dict:
         """
         语音识别
 
         如果当前引擎失败且 fallback 启用，自动切换到下一个引擎。
         """
-        await self._ensure_engine_loaded()
+        await self.ensureLoaded()
         if self._engine is None or not self.is_initialized:
             logger.error("ASRManager 未初始化")
             return {"text": "", "error": "ASRManager 未初始化"}
@@ -342,7 +355,7 @@ class ASRManager:
 
     async def understand(self, audio_bytes: bytes, query: str = "这段音频说了什么？") -> dict:
         """音频理解"""
-        await self._ensure_engine_loaded()
+        await self.ensureLoaded()
         if self._engine is None or not self.is_initialized:
             return {"answer": "", "error": "ASRManager 未初始化"}
 
@@ -350,7 +363,7 @@ class ASRManager:
 
     async def caption(self, audio_bytes: bytes) -> dict:
         """音频描述"""
-        await self._ensure_engine_loaded()
+        await self.ensureLoaded()
         if self._engine is None or not self.is_initialized:
             return {"caption": "", "error": "ASRManager 未初始化"}
 

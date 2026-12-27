@@ -86,8 +86,11 @@ class WhisperEngine(ASRBase):
                 # 补课 4.2：download_root 传 model_dir——原实现忽略 model_dir，
                 # 模型散落 ~/.cache/whisper，与本仓 models/asr/whisper 约定脱节
                 Path(str(self._model_dir)).mkdir(parents=True, exist_ok=True)
-                self._model = self._whisper.load_model(
-                    self._model_name, device=self._device, download_root=str(self._model_dir)
+                self._model = await asyncio.to_thread(
+                    self._whisper.load_model,
+                    self._model_name,
+                    device=self._device,
+                    download_root=str(self._model_dir),
                 )
                 self._initialized = True
                 self._logger.info(

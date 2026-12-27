@@ -18,10 +18,12 @@ import asyncio
 from typing import Any, Callable, Dict, Optional
 
 from neurova.channels.voice_ingress import (
+    ASR_COLD_LOAD_TIMEOUT_SECONDS,
     AUDIO_BYTES_KEY,
     INBOUND_VOICE_TYPES,
     TRANSCRIBE_TIMEOUT_SECONDS,
     getAsrTranscriber,
+    prepareAsrTranscriber,
 )
 from neurova.core.logger import get_logger
 from neurova.voice_context_module import attachVoiceContext
@@ -56,6 +58,18 @@ async def transcribe_voice_message(message):
 
     try:
         transcriber = _get_asr_transcriber()
+        # 超时分层：惰性引擎冷加载走独立预算（ASR_COLD_LOAD_TIMEOUT_SECONDS），
+        # 就位后再把真正的推理套上 TRANSCRIBE_TIMEOUT_SECONDS——首条语音不再因
+        # ~24s 模型加载挤爆 20s 推理预算而丢转写。
+        try:
+            await prepareAsrTranscriber(transcriber)
+        except asyncio.TimeoutError:
+            metadata["voice_transcribe_failed"] = "asr_load_timeout"
+            logger.warning(
+                "渠道语音预转写冷启动超时（>%ss），保留占位", ASR_COLD_LOAD_TIMEOUT_SECONDS
+            )
+            message.metadata = metadata
+            return message
         result = await asyncio.wait_for(
             transcriber(audio_bytes), timeout=TRANSCRIBE_TIMEOUT_SECONDS
         )

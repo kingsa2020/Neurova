@@ -174,12 +174,19 @@ async def transcribeAttachmentAudio(
     if not data:
         return {}, "音频字节不在盘上"
 
-    from neurova.channels.voice_ingress import TRANSCRIBE_TIMEOUT_SECONDS
+    from neurova.channels.voice_ingress import (
+        ASR_COLD_LOAD_TIMEOUT_SECONDS,
+        TRANSCRIBE_TIMEOUT_SECONDS,
+        getAsrTranscriber,
+        prepareAsrTranscriber,
+    )
 
     try:
-        from neurova.channels.voice_ingress import getAsrTranscriber
-
         transcriber = getAsrTranscriber()
+        try:
+            await prepareAsrTranscriber(transcriber)
+        except asyncio.TimeoutError:
+            return {}, f"ASR 冷启动加载超时（>{ASR_COLD_LOAD_TIMEOUT_SECONDS} 秒）"
         result = await asyncio.wait_for(transcriber(data), timeout=TRANSCRIBE_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
         return {}, f"转写超时（>{TRANSCRIBE_TIMEOUT_SECONDS} 秒）"

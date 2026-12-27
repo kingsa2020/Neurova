@@ -18,6 +18,9 @@ HTTP 上传路（它按 `metadata["media_type"]=="voice"` 分支，而渠道入�
 
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+
 #: 入站语音字节挂在 `ChannelMessage.metadata` 上的键（写入方＝各渠道适配器，读取方＝预转写）。
 AUDIO_BYTES_KEY = "audio_bytes"
 
@@ -34,6 +37,25 @@ VOICE_DOWNLOAD_MAX_BYTES = 10 * 1024 * 1024
 #: 渠道预转写与网页音频附件转写共用这一个口径——两处各写一个 20 就是两个事实源，
 #: 改一处另一处静默不一致（超时表现会因入口不同而莫名差别二十秒）。
 TRANSCRIBE_TIMEOUT_SECONDS = 20.0
+
+#: 惰性 ASR 引擎冷启动加载的独立预算（秒）：funasr/torch 首次加载实测 ~24s（含
+#: modelscope 缓存检查与 CPU 权重加载）。这是**加载**而非推理，不得吃掉 20s 推理
+#: 预算——否则首条语音稳定超时退化为 `[语音]` 占位。
+ASR_COLD_LOAD_TIMEOUT_SECONDS = 60.0
+
+
+async def prepareAsrTranscriber(transcriber: Any) -> None:
+    """转写前把惰性 ASR 引擎预热到位（独立预算，不计入推理超时）。
+
+    只在转写器绑定在带 `ensureLoaded` 的 manager 且引擎仍惰性待载时生效；测试
+    替身/自定义转写器直接跳过。冷启动超时抛 ``asyncio.TimeoutError``，调用方
+    转成诚实失败原因并保留占位（不把加载超时伪装成空结果）。
+    """
+    manager = getattr(transcriber, "__self__", None)
+    ensureLoaded = getattr(manager, "ensureLoaded", None)
+    if not callable(ensureLoaded) or not bool(getattr(manager, "_lazy_pending", False)):
+        return
+    await asyncio.wait_for(ensureLoaded(), timeout=ASR_COLD_LOAD_TIMEOUT_SECONDS)
 
 
 def getAsrTranscriber():

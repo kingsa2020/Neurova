@@ -55,6 +55,38 @@ def startBackgroundBootstraps() -> None:
         logger.warning("模型预取启动失败（不影响服务）: %s", e)
 
 
+def _scheduleAsrWarmup(app_state: AppState) -> None:
+    """启动后后台预热惰性 ASR 引擎（不阻塞就绪；句柄落 AppState 供关停收敛）。
+
+    `initialize()` 在 lazy 模式下只标记待载；这里把真正的模型加载提前到后台
+    任务（引擎初始化已下沉工作线程），首条语音不再为冷启动付费。失败只告警，
+    不改变 ASR 就绪语义（首次实际转写仍可走同一 `ensureLoaded` 重试）。
+    """
+    manager = getattr(app_state, "asr_manager", None)
+    if manager is None or not bool(getattr(manager, "_lazy_pending", False)):
+        return
+    ensureLoaded = getattr(manager, "ensureLoaded", None)
+    if not callable(ensureLoaded):
+        return
+    try:
+        task = asyncio.create_task(ensureLoaded())
+
+        def _onWarmupDone(doneTask) -> None:
+            if doneTask.cancelled():
+                return
+            err = doneTask.exception()
+            if err is not None:
+                logger.warning("ASR 后台预热失败: %s", err)
+            else:
+                logger.info("ASR 后台预热完成")
+
+        task.add_done_callback(_onWarmupDone)
+        app_state.asr_warmup_task = task
+        logger.info("ASR 惰性引擎预热已启动（后台加载，不阻塞启动）")
+    except Exception as e:  # noqa: BLE001 - 预热接线失败不得阻断启动
+        logger.warning("ASR 预热任务启动失败: %s", e)
+
+
 async def _on_startup(app_state: AppState) -> None:
     """
     应用启动事件
@@ -447,6 +479,10 @@ async def _on_startup(app_state: AppState) -> None:
                 )
         except Exception as e:
             logger.warning("ASR Manager initialize failed: %s", e)
+
+    # ASR 惰性预热：不阻塞启动（initialize 仍只标记待载），后台把权重加载提前做好；
+    # 首条语音不再把 ~20s 冷加载挤进 20s 推理超时预算而退化为 [语音] 占位。
+    _scheduleAsrWarmup(app_state)
 
     # P2-5: 创建 VoiceEngine 统一接口实例，替代旧的 TTSManager/ASRManager 直接调用
     try:
@@ -976,6 +1012,10 @@ async def _on_shutdown(app_state: AppState) -> None:
         getattr(app_state, "channel_bootstrap_task", None), "渠道启动装配任务"
     )
     app_state.channel_bootstrap_task = None
+    await _cancelBackgroundTask(
+        getattr(app_state, "asr_warmup_task", None), "ASR 后台预热任务"
+    )
+    app_state.asr_warmup_task = None
 
     # 关停 MCP 会话（stdio 子进程 + AsyncExitStack）。此前生产侧**零调用方**：
     # 会话只能靠 anyio 在 portal 退出时取消，而 stdio reader 阻塞在子进程管道上、

@@ -142,3 +142,31 @@ def test_transcribeTimeoutIsDefinedOnceRepoWide():
             if stripped.startswith("_TRANSCRIBE_TIMEOUT_SECONDS") and "=" in stripped:
                 definitions.append(str(path))
     assert len(definitions) == 1, f"转写超时被定义了 {len(definitions)} 次: {definitions}"
+
+
+def test_audioAttachmentTranscribeWarmsLazyEngineBeforeInference(monkeypatch):
+    """音频附件转写同样先完成 ASR 冷加载（独立预算），再进入 20s 推理超时。"""
+    import neurova.channels.voice_ingress as voice_ingress
+    from neurova.agent.attachment_turn_injection import transcribeAttachmentAudio
+
+    order = []
+
+    class _Mgr:
+        _lazy_pending = True
+
+        async def ensureLoaded(self):
+            order.append("load")
+            self._lazy_pending = False
+            return True
+
+        async def transcribe(self, data, **kw):
+            order.append("transcribe")
+            return {"text": "语音内容"}
+
+    mgr = _Mgr()
+    pipeline = SimpleNamespace(_read_attachment_bytes=lambda fid: b"aud")
+    monkeypatch.setattr(voice_ingress, "getAsrTranscriber", lambda: mgr.transcribe)
+    result, reason = asyncio.run(transcribeAttachmentAudio(pipeline, {"file_id": "aud-1"}))
+    assert reason == ""
+    assert result.get("text") == "语音内容"
+    assert order == ["load", "transcribe"]

@@ -113,3 +113,80 @@ def test_shutdown_without_engine_safe(harness):
     asyncio.run(manager.initialize())
     asyncio.run(manager.shutdown())  # 无引擎实例时 shutdown 不得报错
     assert manager.is_initialized is False
+
+
+def test_ensureLoaded_single_flight_under_concurrency(monkeypatch):
+    """并发首呼只加载一次引擎（慢加载期间的第二个请求不得重复加载）。"""
+    import threading
+
+    monkeypatch.delenv("NEUROVA_ENV", raising=False)
+    calls = []
+
+    async def slow_init(self, engine_name):
+        calls.append(engine_name)
+        await asyncio.sleep(0.05)
+        self._engine = _StubEngine()
+        self._engine_name = engine_name
+        self._initialized = True
+        return True
+
+    monkeypatch.setattr(ASRManager, "_initialize_engine", slow_init)
+    manager = ASRManager()
+    asyncio.run(manager.initialize())
+
+    async def both():
+        return await asyncio.gather(manager.ensureLoaded(), manager.ensureLoaded())
+
+    assert asyncio.run(both()) == [True, True]
+    assert calls == ["mock"], f"并发首呼重复加载了引擎: {calls}"
+
+
+def test_funasr_initialize_offloads_model_load(monkeypatch, tmp_path):
+    """FunASR AutoModel 同步加载 ~20s：必须在工作线程执行，不得阻塞事件循环。"""
+    import sys
+    import threading
+    import types
+
+    from neurova.asr.funasr_engine import FunASREngine
+
+    loaderThread = {}
+
+    class _FakeModel:
+        pass
+
+    def _AutoModel(**kwargs):
+        loaderThread["id"] = threading.get_ident()
+        return _FakeModel()
+
+    fake = types.ModuleType("funasr")
+    fake.AutoModel = _AutoModel
+    monkeypatch.setitem(sys.modules, "funasr", fake)
+    engine = FunASREngine(model_dir=str(tmp_path / "m"), device="cpu")
+    mainThread = threading.get_ident()
+    assert asyncio.run(engine.initialize()) is True
+    assert loaderThread.get("id") not in (None, mainThread), (
+        "AutoModel 加载回归到事件循环线程 ⇒ 首条语音期间事件循环被冻住"
+    )
+
+
+def test_whisper_initialize_offloads_model_load(monkeypatch, tmp_path):
+    """Whisper load_model 同步加载同样必须在工作线程执行。"""
+    import sys
+    import threading
+    import types
+
+    from neurova.asr.whisper_engine import WhisperEngine
+
+    seen = {}
+    fake = types.ModuleType("whisper")
+
+    def _load_model(name, device=None, download_root=None):
+        seen["id"] = threading.get_ident()
+        return object()
+
+    fake.load_model = _load_model
+    monkeypatch.setitem(sys.modules, "whisper", fake)
+    engine = WhisperEngine(model_dir=str(tmp_path / "w"), device="cpu")
+    mainThread = threading.get_ident()
+    assert asyncio.run(engine.initialize()) is True
+    assert seen.get("id") not in (None, mainThread)

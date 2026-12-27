@@ -49,6 +49,8 @@ class AppState:
         self.tts_manager = None
         self.asr_manager = None
         self.audio_engine = None
+        # ASR 惰性引擎后台预热任务（与其它常驻任务同一启停纪律：句柄进 AppState，关停 cancel）
+        self.asr_warmup_task = None
         self.voice_engines: Dict[str, Any] = {}  # engine_type -> VoiceEngine instance
         self.sleep_manager = None
         self.shutdown_guard = None

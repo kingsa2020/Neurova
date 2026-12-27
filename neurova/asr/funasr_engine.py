@@ -141,7 +141,9 @@ class FunASREngine(ASRBase):
                     "device": self._device,
                 }
                 # hub 参数：ModelScope 下载缓存对齐本仓 models/asr/funasr 约定
-                self._model = AutoModel(**model_kwargs)
+                # 模型加载是同步阻塞（实测 ~20s，含首次 modelscope 检查），
+                # 必须在工作线程执行，避免冻住事件循环。
+                self._model = await asyncio.to_thread(AutoModel, **model_kwargs)
                 self._initialized = True
                 self._logger.info(
                     "FunASR 初始化完成 | 模型=%s | 设备=%s",
