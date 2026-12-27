@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """PostChat 工具进化与技能进化单路径。"""
 
+import asyncio
 import sys
 import time
 
@@ -295,7 +296,9 @@ class PostChatEvolutionMixin:
 
             pattern_miner.add_sequence(
                 sequence, success=resolve_ticket_evidence(self._agent, tool_messages).ticket)
-            patterns = pattern_miner.mine()
+            # 频繁模式挖掘是同步 CPU 重活（序列库大时秒级甚至几十秒），
+            # 本步跑在事件循环线程 → 必须离循环（同 rsi_iteration 处置）。
+            patterns = await asyncio.to_thread(pattern_miner.mine)
 
             if patterns:
                 logger.info("⛏️ PatternMiner 发现 %s 个频繁模式", len(patterns))
@@ -364,7 +367,8 @@ class PostChatEvolutionMixin:
                 )
                 return
 
-            top_patterns = pattern_miner.get_top_patterns()
+            # get_top_patterns 可能触发整库 mine()（同步 CPU 重活）→ 离事件循环。
+            top_patterns = await asyncio.to_thread(pattern_miner.get_top_patterns)
 
             # 从模式构建基因型种子
             from neurova.evolution.genetic_engine import ToolGenotype

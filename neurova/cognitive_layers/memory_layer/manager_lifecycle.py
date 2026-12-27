@@ -136,6 +136,7 @@ class MemoryLifecycleMixin:
         )
         now = datetime.now(timezone.utc)
         count = 0
+        changed: List[Any] = []
 
         # 加锁保护遍历与修改（Bug 5 关联）
         with self._lock:
@@ -213,9 +214,16 @@ class MemoryLifecycleMixin:
                     mem.lifecycle_stage = new_stage
 
                 # BUG-5 修复: 持久化温度/阶段变更到 SQLite（原实现不调用 _persist_memory）
-                self._persist_memory(mem)
+                # 性能：逐条 _persist_memory 每条一次 commit/fsync，500 条记忆实测
+                # 11-14s（还在 post-chat 响应路径上 await，直接拖后 done）；
+                # 收集后走唯一批量入口 persist_memory_batch（单事务）——原实现
+                # 把这一步做成了每条 commit，是尾延迟的主要来源。
+                changed.append(mem)
 
                 count += 1
+
+            if changed:
+                self.persist_memory_batch(changed)
 
         # 记录本次运行时间（节流窗口基准）
         self._last_decay_at = time.monotonic()

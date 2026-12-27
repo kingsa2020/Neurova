@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """PostChat 记忆保存、温度、冲突、快照与蒸馏保障。"""
 
+import asyncio
 import time
 from typing import Any, Dict, List, Optional
 
@@ -315,7 +316,11 @@ class PostChatMemoryMixin:
             return
 
         try:
-            recent_memories = memory_manager.recall(user_input, limit=5)
+            # recall 在语义模式下会对候选集做向量索引（数千条时 ONNX 编码可达
+            # 数十秒，同步阻塞）——本步跑在事件循环线程，必须离循环执行。
+            recent_memories = await asyncio.to_thread(
+                memory_manager.recall, user_input, limit=5
+            )
 
             # P2-9 修复: 真实 API 是
             # detect_conflict(new_memory: Memory, existing_memories: List[Memory]) -> List[Dict]。
@@ -450,7 +455,10 @@ class PostChatMemoryMixin:
             return
 
         try:
-            related_memories = memory_manager.recall(user_input, limit=3)
+            # 同 conflict_detection：语义 recall 的索引编码是同步重活，离事件循环。
+            related_memories = await asyncio.to_thread(
+                memory_manager.recall, user_input, limit=3
+            )
             snapshot_count = 0
 
             for mem in related_memories:

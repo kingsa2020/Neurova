@@ -12,7 +12,6 @@ Phase 2 P2-1: 从工具执行日志中发现高频工具序列模式。
 ...
 """
 
-from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -236,45 +235,23 @@ class PatternMiner(PersistedStateMixin):
         """
         使用 PrefixSpan 算法挖掘频繁模式
 
-        Returns:
-            FrequentPattern 列表
+        支持度与客观成功率都在**投影数据库**上这一趟算出（`_projected_stats`）——
+        原实现每个候选模式都回调 `_pattern_stats` 回扫全部原始序列，实测
+        （135 序列 / 442k 模式）耗时 38.7s；投影库统计把每层扩展收敛为
+        当前投影子集一趟扫描，语义不变（支持度＝含该模式的序列数）。
         """
-        patterns = []
-
-        # 1. 找到所有频繁 1-项集
-        item_counts = defaultdict(int)
-        for seq in self._sequences:
-            for item in set(seq):  # 使用 set 避免重复计数
-                item_counts[item] += 1
-
-        # 过滤低于支持度阈值的项
-        frequent_items = {item for item, count in item_counts.items() if count >= self.min_support}
-
-        if not frequent_items:
+        entries = list(zip(self._sequences, self._outcomes))
+        if not entries:
             return []
 
-        # 2. 对每个频繁项进行投影数据库挖掘
-        for item in frequent_items:
-            # 创建投影数据库
-            projected_db = []
-            for seq in self._sequences:
-                # 找到该项在序列中的位置
-                for i, seq_item in enumerate(seq):
-                    if seq_item == item:
-                        # 提取后缀
-                        suffix = seq[i + 1 :]
-                        if suffix:
-                            projected_db.append(suffix)
-                        break
+        patterns: List[FrequentPattern] = []
 
-            # 递归挖掘投影数据库
-            suffix_patterns = self._prefix_span(projected_db, [item], 1)
-            patterns.extend(suffix_patterns)
-
-        # 3. 添加单个频繁项作为模式（如果长度 >= min_length）
-        for item in frequent_items:
+        # 1. 频繁 1-项集（投影根库 = 全部序列）
+        for item, (support, success_rate) in self._projected_stats(entries).items():
+            # 2. 递归挖掘投影数据库
+            patterns.extend(self._prefix_span(self._project_entries(entries, item), [item], 1))
+            # 3. 单个频繁项作为模式（如果长度 >= min_length，即 min_length <= 1）
             if self.min_length <= 1:
-                support, success_rate = self._pattern_stats([item])
                 patterns.append(
                     FrequentPattern(
                         tools=[item],
@@ -286,12 +263,62 @@ class PatternMiner(PersistedStateMixin):
 
         return patterns
 
-    def _prefix_span(self, projected_db: List[List[str]], prefix: List[str], depth: int) -> List[FrequentPattern]:
+    def _projected_stats(
+        self, entries: List[Tuple[List[str], Optional[bool]]]
+    ) -> Dict[str, Tuple[int, Optional[float]]]:
+        """一趟扫投影库：每个项的（支持度, 客观成功率）。
+
+        支持度 = 投影库中含该项的序列数；成功率 = 这些序列结果位
+        `wins/(wins+losses)`，一条客观结果都没有时为 None（无证据）。
+        """
+        support: Dict[str, int] = {}
+        wins: Dict[str, int] = {}
+        losses: Dict[str, int] = {}
+        for seq, outcome in entries:
+            for item in set(seq):
+                support[item] = support.get(item, 0) + 1
+                if outcome is True:
+                    wins[item] = wins.get(item, 0) + 1
+                elif outcome is False:
+                    losses[item] = losses.get(item, 0) + 1
+        stats: Dict[str, Tuple[int, Optional[float]]] = {}
+        for item, count in support.items():
+            if count < self.min_support:
+                continue
+            evidenced = wins.get(item, 0) + losses.get(item, 0)
+            rate = (wins.get(item, 0) / evidenced) if evidenced else None
+            stats[item] = (count, rate)
+        return stats
+
+    @staticmethod
+    def _project_entries(
+        entries: List[Tuple[List[str], Optional[bool]]], item: str
+    ) -> List[Tuple[List[str], Optional[bool]]]:
+        """投影数据库：保留每条序列中 item 首次出现之后的后缀（携带原结果位）。
+
+        原序列每个最多产出一条后缀（1:1 对应原序列）——支持度计数随之成立。
+        """
+        projected: List[Tuple[List[str], Optional[bool]]] = []
+        for seq, outcome in entries:
+            for index, seq_item in enumerate(seq):
+                if seq_item == item:
+                    suffix = seq[index + 1 :]
+                    if suffix:
+                        projected.append((suffix, outcome))
+                    break
+        return projected
+
+    def _prefix_span(
+        self,
+        projected_db: List[Tuple[List[str], Optional[bool]]],
+        prefix: List[str],
+        depth: int,
+    ) -> List[FrequentPattern]:
         """
         PrefixSpan 递归挖掘
 
         Args:
-            projected_db: 投影数据库
+            projected_db: 投影数据库（后缀 + 原序列结果位）
             prefix: 当前前缀
             depth: 递归深度
 
@@ -304,28 +331,12 @@ class PatternMiner(PersistedStateMixin):
         if depth >= self.max_length:
             return patterns
 
-        # 统计投影数据库中每个项的出现次数
-        item_counts = defaultdict(int)
-        for seq in projected_db:
-            for item in set(seq):
-                item_counts[item] += 1
-
-        # 过滤低于支持度阈值的项
-        frequent_items = {item for item, count in item_counts.items() if count >= self.min_support}
-
-        if not frequent_items:
-            return patterns
-
-        # 对每个频繁项进行扩展
-        for item in frequent_items:
-            # 创建新的前缀
+        # 统计投影数据库中每个项出现次数 + 结果位（一趟）
+        for item, (support, success_rate) in self._projected_stats(projected_db).items():
             new_prefix = prefix + [item]
 
             # 如果模式长度符合要求，添加到结果
             if len(new_prefix) >= self.min_length:
-                # 支持度与客观成功率同一趟扫描算出（两者口径必须一致：
-                # 都是"含该模式的序列"，工单 013）
-                support, success_rate = self._pattern_stats(new_prefix)
                 patterns.append(
                     FrequentPattern(
                         tools=new_prefix,
@@ -335,19 +346,8 @@ class PatternMiner(PersistedStateMixin):
                     )
                 )
 
-            # 创建新的投影数据库
-            new_projected_db = []
-            for seq in projected_db:
-                # 找到该项在序列中的位置
-                for i, seq_item in enumerate(seq):
-                    if seq_item == item:
-                        # 提取后缀
-                        suffix = seq[i + 1 :]
-                        if suffix:
-                            new_projected_db.append(suffix)
-                        break
-
-            # 递归挖掘
+            # 递归挖掘新的投影数据库
+            new_projected_db = self._project_entries(projected_db, item)
             if new_projected_db:
                 sub_patterns = self._prefix_span(new_projected_db, new_prefix, depth + 1)
                 patterns.extend(sub_patterns)

@@ -630,7 +630,7 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
     def _coverageReadout(self) -> Dict[str, Any]:
         """H1 覆盖矩阵：近期评测实际触达的族（eval outcome 的 case family 列）。"""
         try:
-            from .coverage import coverageReadout
+            from .family_coverage import coverageReadout
 
             outcome = self._last_eval_outcome
             families = []

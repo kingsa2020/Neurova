@@ -313,3 +313,41 @@ class TestPatternMinerEdgeCases:
         assert miner.sequence_count == 0
         assert miner.unique_tools_count == 0
         assert miner.mine() == []
+
+
+# ============================================================
+# 投影库统计回归（模式挖掘复杂度）
+# ============================================================
+
+
+class TestMiningStatsFromProjection:
+    """支持度/成功率必须从投影库一趟算出，不得对每个模式回扫全部序列。
+
+    原实现对每个候选模式调用 `_pattern_stats` 扫全量 `_sequences`
+    （实测 135 序列 / 442k 模式 = 38.7s），挂在 post-chat 后台步骤的事件
+    循环上，直接把 SSE 的 done 拖后 ~56s。
+    """
+
+    def test_mine_does_not_fullRescanPerPattern(self, monkeypatch):
+        from neurova.evolution.pattern_miner import PatternMiner
+
+        def _forbidden(self, pattern):
+            raise AssertionError(f"逐模式全量回扫仍在生效: {pattern}")
+
+        monkeypatch.setattr(PatternMiner, "_pattern_stats", _forbidden)
+
+        miner = PatternMiner(min_support=2, min_length=2)
+        miner.add_sequence(make_sequence(["a", "b", "c"]), success=True)
+        miner.add_sequence(make_sequence(["a", "b", "d"]), success=False)
+        miner.add_sequence(make_sequence(["a", "c"]), success=None)
+
+        by_tools = {tuple(p.tools): p for p in miner.mine()}
+
+        assert ("a", "b") in by_tools
+        assert by_tools[("a", "b")].support == 2
+        assert by_tools[("a", "b")].success_rate == 0.5  # True + False
+
+        assert ("a", "c") in by_tools
+        assert by_tools[("a", "c")].support == 2
+        assert by_tools[("a", "c")].success_rate == 1.0  # True + None（None 不计入分母）
+

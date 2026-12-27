@@ -273,7 +273,10 @@ class VoiceMemoryBridge:
             # 6. 语音情感 → 进化系统（P2 修复）
             if emotion_state and self._evolution_orchestrator:
                 try:
-                    self._evolution_orchestrator.on_experience_recorded(
+                    # 同步重活（可能经 _maybe_trigger_rsi → run_iteration 子进程）：
+                    # 离事件循环执行，避免卡死并发请求（同 post_chat 经验步骤）。
+                    await asyncio.to_thread(
+                        self._evolution_orchestrator.on_experience_recorded,
                         text=f"[语音情感] {emotion_state}",
                         task="voice_emotion",
                         tools=["asr_transcribe"],

@@ -1308,7 +1308,10 @@ async def exec_evolution(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[st
 
             from neurova.evolution.evolution_facade import EvolutionFacade
             facade = EvolutionFacade(evolution)
-            facade.record_experience(text=text, task=task, tools=tools, success=success)
+            # 同步重活（可能触发 RSI 迭代子进程）：离事件循环执行。
+            await asyncio.to_thread(
+                facade.record_experience, text=text, task=task, tools=tools, success=success
+            )
             return {
                 "status": "success",
                 "output": {"status": "learned", "mode": mode},

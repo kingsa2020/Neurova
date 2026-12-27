@@ -11,6 +11,17 @@ from neurova.core.logger import get_logger
 logger = get_logger(__name__)
 
 
+def _traceSafeMetadata(metadata: Any) -> Any:
+    """轨迹 metadata 视图：剔除不可 JSON 序列化的可调用对象（event_emitter 回调等）。
+
+    轨迹 `save_trace` 走 `json.dumps`——callable 入 metadata 会使整条轨迹落盘失败
+    （"Object of type function is not JSON serializable"）。写入轨迹前统一走这里。
+    """
+    if not isinstance(metadata, dict):
+        return metadata
+    return {k: v for k, v in metadata.items() if not callable(v)}
+
+
 class ChatLifecycleMixin:
     """轮次生命周期与同步行为。"""
 
@@ -110,9 +121,7 @@ class ChatLifecycleMixin:
             }
             metadata = safe_payload.get("metadata")
             if isinstance(metadata, dict):
-                safe_payload["metadata"] = {
-                    k: v for k, v in metadata.items() if not callable(v)
-                }
+                safe_payload["metadata"] = _traceSafeMetadata(metadata)
 
             # 创建事件
             event = SessionEvent(
@@ -250,7 +259,7 @@ class ChatLifecycleMixin:
                 session_id=ctx.session_id or "default",
                 agent_id=self.config.agent_id,
                 user_id=(ctx.metadata or {}).get("user_id", "anonymous"),
-                metadata=ctx.metadata,
+                metadata=_traceSafeMetadata(ctx.metadata),
             )
             self._trajectory_recorder.record_event(
                 trace_id=ctx.trace_id,

@@ -7,7 +7,7 @@
 
 import pytest
 
-from neurova.evolution.rsi.coverage import coverageReadout, expectedFamilies
+from neurova.evolution.rsi.family_coverage import coverageReadout, expectedFamilies
 
 
 def test_missing_family_is_named():

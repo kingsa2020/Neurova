@@ -240,14 +240,19 @@ class MOSSNanTTS(TTSBase):
         }
 
     async def initialize(self) -> bool:
-        """
-        初始化推理引擎
+        """初始化推理引擎（整段同步重活在线程里执行，不冻事件循环）。
 
         流程：
         1. 自动下载模型（如果不存在）
         2. 加载 prefill/decode_step/local_fixed_sampled_frame/codec 四张 ONNX 图
         3. 预热 + 能力自检（一次最小真实推理）
+
+        以上全是同步阻塞重活（冷启实测 5-16s）；本方法在事件循环线程被调用
+        （含 TTSManager 后台预热协程）——直接执行会冻住整个事件循环。
         """
+        return await asyncio.to_thread(self._initializeSync)
+
+    def _initializeSync(self) -> bool:
         try:
             self._downloader = get_model_downloader()
 
@@ -334,7 +339,7 @@ class MOSSNanTTS(TTSBase):
                     "MOSSNanTTS 能力自检失败：推理无法产出音频，引擎标记为不可用"
                 )
                 self._initialized = False
-                await self.shutdown()
+                self._resetSessions()
                 return False
 
             logger.info(
@@ -936,16 +941,18 @@ class MOSSNanTTS(TTSBase):
             logger.warning("音频加载失败: %s，返回静音", e)
             return np.zeros(self._CODEC_SAMPLE_RATE, dtype=np.float32)  # 1秒静音
 
-    async def shutdown(self) -> None:
-        """关闭引擎，释放资源"""
+    def _resetSessions(self) -> None:
+        """释放引擎会话引用（`shutdown` 与初始化失败清理共用同一处）。"""
         self._prefill_session = None
         self._decode_session = None
         self._local_frame_session = None
         self._codec_decode_session = None
         self._codec_encode_session = None
-        # 按需释放语义（H2-C）：tokenizer/manifest 一并置空，
-        # initialize()/懒加载路径会重建（内存优化报告 2026-09-08 §二-3）
         self._sp = None
         self._manifest = None
         self._initialized = False
+
+    async def shutdown(self) -> None:
+        """关闭引擎，释放资源"""
+        self._resetSessions()
         logger.info("MOSSNanTTS 已关闭 | 统计: %s", self.stats)

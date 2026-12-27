@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """PostChat 经验、技能漏斗、工作流与对话规则沉淀。"""
 
+import asyncio
 import time
 
 from neurova.core.logger import get_logger
@@ -83,7 +84,13 @@ class PostChatExperienceMixin:
                 # agent 级隔离: 显式传本 agent 的结晶器。单例上的
                 # evolution.crystallizer 会被多 agent 初始化 last-writer-wins
                 # 覆盖,不传会把 A agent 的经验结晶进 B agent 的库
-                facade.record_experience(
+                # record_experience 是同步重活：内部 on_experience_recorded →
+                # _maybe_trigger_rsi → run_iteration（含 ShadowVerify 子进程，
+                # 实测 ~30s）。本步骤跑在事件循环线程，直接调用会冻住循环、
+                # 把 SSE 的 done 拖后数十秒——与 A-13 对 rsi_iteration 的处置
+                # 同款，移入工作线程。
+                await asyncio.to_thread(
+                    facade.record_experience,
                     text=f"用户: {user_input}\n助手: {reply}",
                     task=user_input,
                     tools=tools_used,

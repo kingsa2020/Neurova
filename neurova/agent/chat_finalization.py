@@ -197,12 +197,21 @@ class ChatFinalizationMixin:
             "rsi": post_result.get("rsi"),
         }
 
-        # 结束轨迹
+        # 结束轨迹。事件 data 必须可 JSON 序列化：`audio_data` 是 TTS 原始 bytes，
+        # 原样塞进 output_end 会让整条轨迹 json.dumps 失败（每轮必现
+        # "Object of type bytes is not JSON serializable"）。轨迹只留字节数，
+        # 不承载音频本体。
+        traceResult = {k: v for k, v in ctx.result.items() if k != "audio_data"}
+        audioData = ctx.result.get("audio_data")
+        if audioData is not None:
+            traceResult["audio_bytes"] = (
+                len(audioData) if isinstance(audioData, (bytes, bytearray)) else 0
+            )
         if self._trajectory_recorder and ctx.trace_id:
             self._trajectory_recorder.record_event(
                 trace_id=ctx.trace_id,
                 event_type="output_end",
-                data={"result": ctx.result},
+                data={"result": traceResult},
             )
             self._trajectory_recorder.end_trace(ctx.trace_id)
 
