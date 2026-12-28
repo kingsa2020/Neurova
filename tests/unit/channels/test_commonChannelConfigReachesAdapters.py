@@ -115,22 +115,27 @@ def test_qqbotReceivesCommonExtra(monkeypatch):
     _assertPolicies(adapter)
 
 
-def test_qclawFactoryFailsClosedUntilRealApiContract():
-    """E-13：QClaw 无真实 API 契约，工厂层显式拒绝（not_supported）。"""
-    from fastapi import HTTPException
+def test_qclawReceivesCommonExtra():
+    """QClaw 闭环：工厂创建适配器，公共策略与 extra 一并到达路由视图。"""
+    from neurova.channels.qclaw import QClawAdapter
 
-    with pytest.raises(HTTPException) as excinfo:
-        channel_config._create_adapter(
-            "qclaw",
-            ChannelConfig(
-                channel_type="qclaw",
-                app_id="app-1",
-                app_secret="sec-1",
-                extra=_extra(),
-            ),
-        )
-    assert excinfo.value.status_code == 400
-    assert "not_supported" in str(excinfo.value.detail)
+    adapter = channel_config._create_adapter(
+        "qclaw",
+        ChannelConfig(
+            channel_type="qclaw",
+            app_id="app-1",
+            app_secret="sec-1",
+            webhook_token="hook-token",
+            extra=_extra(),
+        ),
+    )
+    assert isinstance(adapter, QClawAdapter)
+    assert adapter.config.extra.get("bot_prefix") == "@nv"
+    assert adapter.private_chat_strategy == "closed"
+    assert adapter.group_chat_strategy == "whitelist"
+    assert adapter.require_mention is True
+    assert adapter.whitelist_users == ["u1", "u2"]
+    _assertPolicies(adapter)
 
 
 def test_xiaoyiMergesCommonExtra(monkeypatch):

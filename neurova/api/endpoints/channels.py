@@ -17,7 +17,7 @@ import re
 - POST /api/v1/channel-adapters/{channel_type}/connect           - 连接该实例（admin/属主）
 - POST /api/v1/channel-adapters/{channel_type}/disconnect        - 断开该实例（admin/属主）
 - POST /api/v1/channel-adapters/{channel_type}/send              - 经该实例发送消息（admin/属主）
-- POST /api/v1/channel-adapters/{channel_type}/webhook           - 平台回调入口（飞书/钉钉/企微/微信客服/Telegram）
+- POST /api/v1/channel-adapters/{channel_type}/webhook           - 平台回调入口（飞书/钉钉/企微/微信客服/Telegram/QClaw）
 - POST /api/v1/channel-adapters/{channel_type}/webhook/set       - 设置 Telegram Webhook（admin/属主）
 - DELETE /api/v1/channel-adapters/{channel_type}/webhook         - 删除 Telegram Webhook（admin/属主）
 - GET  /api/v1/channel-adapters/{channel_type}/webhook/info      - 查询 Telegram Webhook 状态（admin/属主）
@@ -236,6 +236,23 @@ def _wecomEncryptOf(xmlText: str) -> str:
     return match.group(1) if match else ""
 
 
+def _qclawCallbackToken(queryParams, headers) -> str:
+    """取 QClaw 回调令牌：优先 X-QClaw-Webhook-Token 头，其次查询参数。"""
+    if headers is not None:
+        value = headers.get("x-qclaw-webhook-token")
+        if value:
+            return str(value)
+        try:
+            for key, item in headers.items():
+                if str(key).lower() == "x-qclaw-webhook-token" and item:
+                    return str(item)
+        except AttributeError:
+            pass
+    if queryParams is not None:
+        return str(queryParams.get("webhook_token") or queryParams.get("token") or "")
+    return ""
+
+
 def inboundCredentialPredicate(channelType: str, body: bytes, queryParams, headers):
     """返回"这条回调在这只实例自己的凭据下验得通吗"的谓词；不知道就返回 None（不猜）。
 
@@ -326,6 +343,20 @@ def inboundCredentialPredicate(channelType: str, body: bytes, queryParams, heade
 
         return _telegramOk
 
+    if channelType == "qclaw":
+        # QClaw 回调令牌走 X-QClaw-Webhook-Token 头或 webhook_token/token 查询参数，
+        # 由适配器 verify_webhook_token 恒定时间比对（未配置即 fail-closed）。
+        token = _qclawCallbackToken(queryParams, headers)
+
+        def _qclawOk(adapter) -> bool:
+            try:
+                adapter.verify_webhook_token(token)
+            except (ValueError, AttributeError):
+                return False
+            return True
+
+        return _qclawOk
+
     return None
 
 
@@ -363,6 +394,9 @@ async def handle_webhook(channel_type: str, request: Request):
             return await _handle_wechat_webhook(adapter, body, request.query_params)
         elif channel_type == "telegram":
             return await _handle_telegram_webhook(adapter, body, request.headers)
+        elif channel_type == "qclaw":
+            return await _handle_qclaw_webhook(
+                adapter, body, request.query_params, request.headers)
         else:
             raise HTTPException(status_code=400, detail=f"Unsupported webhook for {channel_type}")
     except HTTPException:
@@ -375,6 +409,28 @@ async def handle_webhook(channel_type: str, request: Request):
     except Exception as e:
         logger.exception("Webhook error for %s: %s", channel_type, e)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+async def _handle_qclaw_webhook(adapter, body: bytes, query_params, headers) -> dict:
+    """处理 QClaw Webhook 回调。
+
+    投递前无条件核验回调令牌（resolveInboundAdapter 在唯一候选时不会问谓词，
+    这道门必须在这里再核一遍）；随后经适配器 buildInboundMessage 构造
+    ChannelMessage 并投递 MESSAGE_RECEIVED。
+    """
+    import json
+
+    token = _qclawCallbackToken(query_params, headers)
+    adapter.verify_webhook_token(token)
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f"QClaw webhook payload is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("QClaw webhook payload must be a JSON object")
+    channel_msg = adapter.buildInboundMessage(data)
+    await adapter._emit_event(ChannelEventType.MESSAGE_RECEIVED, channel_msg)
+    return {"code": 0}
 
 
 async def _handle_feishu_webhook(adapter, body: bytes, query_params) -> dict:

@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """CHAN-08：传输鉴权成功不等于渠道入站可用。
 
-QQBot/Discord/QClaw/小艺没有生产接收链，旧企业微信 Stream 也没有接收循环；
+QQBot/Discord/小艺没有生产接收链，旧企业微信 Stream 也没有接收循环；
 它们可以保留真实出站能力，但状态面必须返回 connected=False + not_supported。
+QClaw 已在入站 webhook 接线完成后具备接收链，鉴权成功即为 connected。
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ async def testQQBotTransportAuthDoesNotClaimInboundConnected(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def testQClawAuthenticationDoesNotClaimInboundConnected(monkeypatch):
+async def testQClawAuthenticationClaimsInboundConnected(monkeypatch):
     adapter = QClawAdapter(ChannelConfig(
         channel_type="qclaw", app_id="app", app_secret="secret"
     ))
@@ -67,9 +68,10 @@ async def testQClawAuthenticationDoesNotClaimInboundConnected(monkeypatch):
     assert await adapter.connect() is True
     status = adapter.connectionStatus()
     assert status["transport_connected"] is True
-    assert status["connected"] is False
-    assert status["status"] == "not_supported"
-    assert "qclaw" in status["inbound_reason"]
+    assert status["connected"] is True
+    assert status["status"] == "connected"
+    assert status["inbound_supported"] is True
+    assert status["inbound_reason"] == ""
 
 
 @pytest.mark.asyncio

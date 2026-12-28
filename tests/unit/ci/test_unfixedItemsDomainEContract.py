@@ -5,7 +5,7 @@
 - E-06 分诊门适配器/沙箱复用、协议分派（原生 anthropic/gemini）、sandbox_enabled 消费；
 - E-11/E-30 voice_pipeline 复用 app_state 管理器、装配失败不锁死且可重试；
 - E-12 语音上下文调用方传 context_pool、单一写口 attachVoiceContext；
-- E-13 QClaw 去假设端点、verify_signature 退役、工厂 fail-closed；
+- E-13 QClaw 去假设端点、verify_signature 退役、工厂/入站 webhook/出站闭环接线；
 - E-16/E-17 生产 suite 注册表含模型可见文本 eval case、CUA/观察台账接线；
 - E-18 Neurflow 7 个内置模板启动种子接线；
 - E-22 LLMClient 成本 provider 按 provider_id 解析、probe 走限流/预算/成本；
@@ -148,20 +148,26 @@ def test_voice_callers_pass_context_pool():
 # ── E-13 QClaw ──────────────────────────────────────────────────────
 
 
-def test_qclaw_no_assumed_endpoint_and_factory_fail_closed():
+def test_qclaw_no_assumed_endpoint_and_closed_loop_wired():
     service_src = _src("neurova/channels/qclaw_service.py")
     qclaw_src = _src("neurova/channels/qclaw.py")
     assert "jprx.m.qq.com" not in service_src and "jprx.m.qq.com" not in qclaw_src
     assert "/api/v1/4310" not in service_src
     assert "verify_signature" not in service_src
     from neurova.channels.base import ChannelConfig
+    from neurova.channels.qclaw import QClawAdapter
     from neurova.api.endpoints import channel_config
-    from fastapi import HTTPException
 
-    with pytest.raises(HTTPException) as excinfo:
-        channel_config._create_adapter("qclaw", ChannelConfig(channel_type="qclaw", app_id="a", app_secret="s"))
-    assert excinfo.value.status_code == 400
-    assert "not_supported" in str(excinfo.value.detail)
+    adapter = channel_config._create_adapter(
+        "qclaw", ChannelConfig(channel_type="qclaw", app_id="a", app_secret="s")
+    )
+    assert isinstance(adapter, QClawAdapter)
+    assert adapter.inboundSupported is True
+    assert callable(getattr(adapter, "verify_webhook_token", None))
+    assert callable(getattr(adapter, "buildInboundMessage", None))
+    channels_src = _src("neurova/api/endpoints/channels.py")
+    assert "_handle_qclaw_webhook" in channels_src
+    assert 'channel_type == "qclaw"' in channels_src
 
 
 # ── E-16/E-17 Benchmark ─────────────────────────────────────────────

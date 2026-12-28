@@ -62,6 +62,9 @@ class QClawService:
         self.token_endpoint = str(
             token_endpoint or os.environ.get("NEUROVA_QCLAW_TOKEN_ENDPOINT", "") or ""
         ).strip()
+        self.media_endpoint = str(
+            os.environ.get("NEUROVA_QCLAW_MEDIA_ENDPOINT", "/api/v1/message/send_media") or ""
+        ).strip()
         self.token_cache = {}  # 缓存 accessToken，按 appId 索引
         # NEW-E-3：token_cache 的读写与首取合并共用同一把锁；并发首取同一
         # app_id 时只发一次网关请求，后续等待者复用刚写入的缓存。
@@ -233,6 +236,63 @@ class QClawService:
             logger.error("发送消息到 QClaw 失败: %s", e)
             return {"success": False, "error": str(e)}
 
+    def send_media(
+        self,
+        app_id: str,
+        app_secret: str,
+        chat_id: str,
+        media_type: str,
+        file_url: str,
+        caption: str = "",
+    ) -> Dict[str, Any]:
+        """发送媒体消息到 QClaw（媒体端点由 NEUROVA_QCLAW_MEDIA_ENDPOINT 配置）。"""
+        access_token = self.get_access_token(app_id, app_secret)
+        if not access_token:
+            return {"success": False, "error": "获取 accessToken 失败"}
+
+        if not self.api_base:
+            logger.warning("%s", QCLAW_NOT_CONFIGURED_ERROR)
+            return {"success": False, "error": QCLAW_NOT_CONFIGURED_ERROR}
+        if not self.media_endpoint:
+            return {
+                "success": False,
+                "error": "QClaw 媒体端点未配置（需 NEUROVA_QCLAW_MEDIA_ENDPOINT）",
+            }
+        if not REQUESTS_AVAILABLE:
+            logger.warning("QClaw 媒体消息未发送: requests 未安装")
+            return {"success": False, "error": "requests 未安装，媒体消息未发送"}
+
+        try:
+            response = requests.post(
+                f"{self.api_base}{self.media_endpoint}",
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {access_token}",
+                },
+                json={
+                    "chat_id": chat_id,
+                    "media_type": media_type,
+                    "file_url": file_url,
+                    "caption": caption,
+                },
+                timeout=10,
+            )
+            if response.status_code == 200:
+                data = response.json()
+                if data.get("common", {}).get("code") == 0:
+                    return {
+                        "success": True,
+                        "message_id": data.get("data", {}).get("message_id"),
+                    }
+                return {
+                    "success": False,
+                    "error": data.get("common", {}).get("message", "发送失败"),
+                }
+            return {"success": False, "error": f"HTTP {response.status_code}"}
+        except Exception as e:  # noqa: BLE001 - 请求异常以结果字典如实返回
+            logger.error("发送媒体消息到 QClaw 失败: %s", e)
+            return {"success": False, "error": str(e)}
+
     def get_binding_by_user(self, neuser_id: str, user_id: str = None) -> Optional[Dict[str, Any]]:
         """
         获取用户的 QClaw 绑定信息
@@ -280,16 +340,21 @@ class QClawService:
 
     def delete_binding(self, binding_id: int):
         """
-        删除 QClaw 绑定
+        删除 QClaw 绑定，并清掉该 app_id 的 token 缓存。
 
         Args:
             binding_id: 绑定记录ID
         """
+        binding = None
+        try:
+            binding = self.binding_model.get_binding_by_id(binding_id)
+        except Exception as exc:  # noqa: BLE001 - 查询失败仍继续删除
+            logger.warning("删除 QClaw 绑定前查询记录失败: %s", exc)
+        app_id = str(getattr(binding, "app_id", "") or "")
         self.binding_model.delete_binding(binding_id)
-
-        # 清除 token 缓存
-        # 注意：这里需要从 binding 记录中获取 app_id，然后清除缓存
-        # 为简化，这里不实现，实际应该先查询 binding 再清除缓存
+        if app_id:
+            with self._tokenLock:
+                self.token_cache.pop(app_id, None)
 
     def update_last_used(self, binding_id: int):
         """

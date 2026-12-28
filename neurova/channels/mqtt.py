@@ -501,9 +501,9 @@ class MQTTAdapter(ChannelAdapter):
         参数:
         raw_data: 包含 topic 和 payload 的字典
 
-        注意这一族的不一致：discord/qq/qqbot/sip/qclaw 的同名方法交的是 `UnifiedMessage`，
-        mqtt/websocket 这两支自 §6-193 起交 `ChannelMessage`。整族收成一份属
-        `UnifiedMessage`/Gen2 那次裁（台账本格"登记不修"），不在这里顺手改其余五支。
+        注意这一族的不一致：discord/qq/qqbot/sip 的同名方法交的是 `UnifiedMessage`，
+        mqtt/websocket/qclaw 这三支交 `ChannelMessage`。整族收成一份属
+        `UnifiedMessage`/Gen2 那次裁（台账本格"登记不修"），不在这里顺手改其余四支。
         """
         if isinstance(raw_data, dict):
             topic = raw_data.get("topic", "")

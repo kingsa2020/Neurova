@@ -6,6 +6,7 @@ QClaw 消息渠道适配器
 """
 
 import asyncio
+import hmac
 import json
 from neurova.core.logger import get_logger
 import time
@@ -23,7 +24,8 @@ except ImportError:
     logger.warning("requests 库未安装，QClaw 适配器将使用模拟模式")
 
 from neurova.channels import ChannelAdapter, ContentType, MessageChannel, UnifiedMessage
-from neurova.channels.base import ChannelConfig
+from neurova.channels.access_policy import normalizeWhitelist, truthySetting
+from neurova.channels.base import ChannelConfig, ChannelMessage
 from neurova.channels.qclaw_service import get_qclaw_service
 
 class QClawAdapter(ChannelAdapter):
@@ -34,8 +36,8 @@ class QClawAdapter(ChannelAdapter):
     支持文本、图片、语音、视频等消息类型。
     """
 
-    inboundSupported = False
-    inboundReason = "not_supported:qclaw_inbound_not_wired"
+    inboundSupported = True
+    inboundReason = ""
 
     @property
     def channel(self) -> MessageChannel:
@@ -52,11 +54,19 @@ class QClawAdapter(ChannelAdapter):
         self.access_token = ""
         self.token_expire_time = 0
 
-        # 配置
-        self.bot_prefix = "Kai"
-        self.show_tool_messages = True
-        self.show_thinking = True
-        self.media_directory = ""
+        # Webhook 验签令牌（未配置即 fail-closed 拒绝入站回调）
+        self.webhook_token = str(getattr(config, "webhook_token", "") or "")
+
+        # 公共渠道配置（与 Gen2 适配器同一口径：策略字段落在实例属性上）
+        extra = dict(getattr(config, "extra", {}) or {})
+        self.bot_prefix = str(extra.get("bot_prefix", "Kai") or "Kai")
+        self.show_tool_messages = truthySetting(extra.get("show_tool_messages"), True)
+        self.show_thinking = truthySetting(extra.get("show_thinking"), True)
+        self.media_directory = str(extra.get("media_directory", "") or "")
+        self.private_chat_strategy = str(extra.get("private_chat_strategy", "open") or "open")
+        self.group_chat_strategy = str(extra.get("group_chat_strategy", "open") or "open")
+        self.require_mention = truthySetting(extra.get("require_mention"), False)
+        self.whitelist_users = sorted(normalizeWhitelist(extra.get("whitelist_users")))
 
         # 绑定ID（用于多用户隔离）
         self.binding_id = None
@@ -219,60 +229,64 @@ class QClawAdapter(ChannelAdapter):
             logger.error("消息发送失败: %s", result.get('error'))
             return False
 
-    def parse_raw_message(self, raw_data: Any) -> UnifiedMessage:
-        """
-        解析原始消息为统一消息
+    def verify_webhook_token(self, token: str) -> None:
+        """核验 QClaw Webhook 回调令牌（恒定时间比对，未配置即 fail-closed）。
 
-        参数:
-            raw_data: QClaw 原始消息数据（字典或JSON字符串）
-
-        返回:
-            统一消息对象
+        回调入口与多实例凭据谓词都走这一份判据；不通过统一抛 ValueError，
+        由 webhook 端点翻成 403，绝不在投递前放行。
         """
-        # 解析原始数据
+        configured = str(self.webhook_token or "")
+        provided = str(token or "")
+        if not configured:
+            raise ValueError(
+                "QClaw webhook rejected: webhook_token is not configured (fail-closed)"
+            )
+        if not hmac.compare_digest(provided, configured):
+            raise ValueError(
+                "QClaw webhook rejected: missing or bad X-QClaw-Webhook-Token"
+            )
+
+    def buildInboundMessage(self, data: Dict[str, Any]) -> ChannelMessage:
+        """QClaw 回调体 → 统一渠道消息（入站唯一内容面）。"""
+        if not isinstance(data, dict):
+            raise ValueError("QClaw webhook payload must be a JSON object")
+        chat_id = str(data.get("chat_id") or "").strip()
+        if not chat_id:
+            raise ValueError("QClaw webhook payload missing chat_id")
+        sender = data.get("from") or {}
+        if not isinstance(sender, dict):
+            sender = {}
+        sender_id = str(sender.get("id") or data.get("user_id") or "unknown")
+        sender_name = str(sender.get("name") or sender_id)
+        message_id = str(data.get("message_id") or f"qclaw_{int(time.time() * 1000)}")
+        content = data.get("content", "")
+        if not isinstance(content, str):
+            content = json.dumps(content, ensure_ascii=False)
+        msg_type = str(data.get("type") or "text")
+        chat_type = str(data.get("chat_type") or "p2p")
+        return self._make_message(
+            message_id=message_id,
+            sender_id=sender_id,
+            sender_name=sender_name,
+            content=content,
+            chat_id=chat_id,
+            chat_type=chat_type,
+            message_type=msg_type,
+            raw_event=data,
+            metadata={"chat_id": chat_id},
+        )
+
+    def parse_raw_message(self, raw_data: Any) -> ChannelMessage:
+        """解析 QClaw 原始消息（字典或 JSON 字符串）→ ChannelMessage。"""
         if isinstance(raw_data, str):
             try:
                 data = json.loads(raw_data)
-            except json.JSONDecodeError:
-                logger.error("解析 QClaw 消息失败: 无效的 JSON")
-                return self._create_error_message("无效的消息格式")
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"QClaw message is not valid JSON: {exc}") from exc
         else:
             data = raw_data
-
-        # 提取消息字段（根据实际 QClaw 消息格式调整）
-        message_id = data.get("message_id", f"qclaw_{int(time.time())}")
-        chat_id = data.get("chat_id", "")
-        user_id = data.get("from", {}).get("id", "unknown")
-        content = data.get("content", "")
-        msg_type = data.get("type", "text")
-
-        # 确定内容类型
-        content_type_map = {
-            "text": ContentType.TEXT,
-            "image": ContentType.IMAGE,
-            "voice": ContentType.VOICE,
-            "video": ContentType.VIDEO,
-            "file": ContentType.FILE,
-        }
-        content_type = content_type_map.get(msg_type, ContentType.TEXT)
-
-        # 构建统一消息
-        message = UnifiedMessage(
-            message_id=message_id,
-            channel=MessageChannel.QCLAW,
-            chat_id=chat_id,
-            user_id=user_id,
-            agent_id="default",  # 默认 agent，实际应从配置或绑定信息中获取
-            content=content,
-            content_type=content_type,
-            timestamp=datetime.now(),
-            metadata={
-                "raw_data": data,
-                "chat_id": chat_id,
-            },
-        )
-
-        logger.debug("解析 QClaw 消息: %s, 类型: %s", message_id, msg_type)
+        message = self.buildInboundMessage(data)
+        logger.debug("解析 QClaw 消息: %s, 类型: %s", message.message_id, message.message_type)
         return message
 
     def get_channel_config(self) -> Dict[str, Any]:
@@ -284,87 +298,28 @@ class QClawAdapter(ChannelAdapter):
         }
 
     def _send_media_message(self, chat_id: str, message: UnifiedMessage, media_type: str) -> Dict[str, Any]:
-        """
-        发送媒体消息
-
-        参数:
-            chat_id: 聊天ID
-            message: 统一消息对象
-            media_type: 媒体类型（image/voice/video/file）
-
-        返回:
-            发送结果字典
-        """
+        """发送媒体消息（HTTP 细节收口在 QClawService.send_media）。"""
         if not self.qclaw_service:
             return {"success": False, "error": "QClaw 服务未初始化"}
 
-        # 获取媒体文件 URL 或路径
         file_url = message.file_url
         if not file_url and message.content_type == ContentType.AI_IMAGE:
-            # AI 生成的图片
             file_url = message.metadata.get("image_url", "")
-
         if not file_url:
             return {"success": False, "error": "缺少媒体文件 URL"}
 
-        # 调用 QClaw 服务发送媒体消息
-        # 注意：这里需要根据 QClaw API 的实际实现调整
-        if not REQUESTS_AVAILABLE:
-            logger.warning("QClaw 媒体消息未发送: requests 未安装")
-            return {"success": False, "error": "requests 未安装，媒体消息未发送"}
-
         try:
-            # 获取 access_token
-            access_token = self.qclaw_service.get_access_token(self.app_id, self.app_secret)
-            if not access_token:
-                return {"success": False, "error": "无法获取 access_token"}
-
-            api_base = str(getattr(self.qclaw_service, "api_base", "") or "").rstrip("/")
-            if not api_base:
-                return {
-                    "success": False,
-                    "error": "QClaw API 契约未配置（需 NEUROVA_QCLAW_API_BASE；not_supported）",
-                }
-            response = requests.post(
-                f"{api_base}/api/v1/message/send_media",
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {access_token}"},
-                json={"chat_id": chat_id, "media_type": media_type, "file_url": file_url, "caption": message.content},
-                timeout=10,
+            return self.qclaw_service.send_media(
+                app_id=self.app_id,
+                app_secret=self.app_secret,
+                chat_id=chat_id,
+                media_type=media_type,
+                file_url=file_url,
+                caption=message.content,
             )
-
-            if response.status_code == 200:
-                data = response.json()
-                if data.get("common", {}).get("code") == 0:
-                    return {"success": True, "message_id": data.get("data", {}).get("message_id")}
-                else:
-                    return {"success": False, "error": data.get("common", {}).get("message", "发送失败")}
-            else:
-                return {"success": False, "error": f"HTTP {response.status_code}"}
-
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 发送失败以结果字典如实返回
             logger.error("发送媒体消息到 QClaw 失败: %s", e)
             return {"success": False, "error": str(e)}
-
-    def _create_error_message(self, error_msg: str) -> UnifiedMessage:
-        """
-        创建错误消息
-
-        参数:
-            error_msg: 错误信息
-
-        返回:
-            错误消息的统一消息对象
-        """
-        return UnifiedMessage(
-            message_id=f"error_{int(time.time())}",
-            channel=MessageChannel.QCLAW,
-            chat_id="unknown",
-            user_id="unknown",
-            agent_id="default",
-            content=error_msg,
-            content_type=ContentType.SYSTEM,
-            timestamp=datetime.now(),
-        )
 
 
 def create_qclaw_adapter(
