@@ -848,17 +848,6 @@ def _get_memory_manager():
         return None
 
 
-def _get_emotion_module():
-    """获取 EmotionModule 实例"""
-    try:
-        from neurova.cognitive_layers.memory_layer.modules.emotion_module import get_emotion_module
-
-        return get_emotion_module()
-    except ImportError:
-        logger.debug("EmotionModule 未可用")
-        return None
-
-
 def _get_context_pool(user_id=None, agent_id=None, session_id=None):
     """按身份取**已登记**的 ContextPool 实例（无则 None）。
 
@@ -1617,10 +1606,7 @@ async def exec_emotion(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str,
     - query: 查询情感记忆（调用 get_emotional_memories）
     - state: 获取当前情感状态（从 emotion_module 读取）
     """
-    emotion_module = ctx.get("emotion_module")
-    if emotion_module is None:
-        getter = globals().get("_get_emotion_module")
-        emotion_module = getter() if callable(getter) else None
+    emotion_module = (ctx or {}).get("emotion_module")
     if emotion_module is None:
         return {
             "status": "failed",
@@ -1674,11 +1660,19 @@ async def exec_emotion(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str,
             from neurova.cognitive_layers.memory_layer.modules.emotion_module import EmotionType
 
             emotion_type = None
-            if emotion_type_str:
+            # 仅缺省/空串表示不限类别；非法枚举必须显式报参数错误，不能静默放宽范围
+            if emotion_type_str is not None and emotion_type_str != "":
                 try:
                     emotion_type = EmotionType(emotion_type_str)
-                except ValueError:
-                    pass
+                except (ValueError, TypeError):
+                    return {
+                        "status": "failed",
+                        "error": (
+                            f"无效的 emotion_type: {emotion_type_str!r}；"
+                            f"合法值: {', '.join(t.value for t in EmotionType)}"
+                        ),
+                        "output": None,
+                    }
 
             memory_ids = emotion_module.get_emotional_memories(
                 emotion_type=emotion_type,

@@ -360,15 +360,15 @@ class TestEmotionNodeImplementation:
         # 模拟 Agent
         mock_agent = AsyncMock()
         
-        with patch('neurova.collaboration.neurflow.builtin._get_emotion_module', return_value=mock_emotion_module), \
-             patch('neurova.collaboration.neurflow.builtin._get_agent', return_value=mock_agent):
+        with patch('neurova.collaboration.neurflow.builtin._get_agent', return_value=mock_agent):
             
             executor = get_workflow_executor()
             
             # 执行
             result = await executor.execute(
                 workflow=workflow,
-                inputs={"text": "我今天非常开心！"}
+                inputs={"text": "我今天非常开心！"},
+                emotion_module=mock_emotion_module,
             )
             
             # 验证
@@ -398,15 +398,15 @@ class TestEmotionNodeImplementation:
         # 模拟 Agent
         mock_agent = AsyncMock()
         
-        with patch('neurova.collaboration.neurflow.builtin._get_emotion_module', return_value=mock_emotion_module), \
-             patch('neurova.collaboration.neurflow.builtin._get_agent', return_value=mock_agent):
+        with patch('neurova.collaboration.neurflow.builtin._get_agent', return_value=mock_agent):
             
             executor = get_workflow_executor()
             
             # 执行
             result = await executor.execute(
                 workflow=workflow,
-                inputs={"text": "我今天非常开心！"}
+                inputs={"text": "我今天非常开心！"},
+                emotion_module=mock_emotion_module,
             )
             
             # 验证
