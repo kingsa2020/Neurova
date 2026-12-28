@@ -16,6 +16,45 @@ from typing import Any, Callable, Dict, List, Optional
 
 logger = get_logger(__name__)
 
+#: 验证结果各维度权重（唯一事实源：RecursiveRatchetPruner 与
+#: EnhancedRatchetPruner 的细筛评分共用同一份加权公式）。
+_VALIDATION_WEIGHTS: Dict[str, float] = {
+    "functional_correctness": 0.3,
+    "performance_baseline": 0.25,
+    "security_audit": 0.2,
+    "semantic_alignment": 0.15,
+    "diversity_test": 0.1,
+}
+
+
+def computeValidationScore(validation_result: Dict[str, Any]) -> float:
+    """计算验证分数（两类剪枝器共用的唯一评分实现）。
+
+    Args:
+        validation_result: 验证结果字典，包含各个维度的分数
+
+    Returns:
+        综合验证分数（0.0-1.0）
+    """
+    if not validation_result:
+        return 0.0
+
+    total_score = 0.0
+    total_weight = 0.0
+    for dimension, weight in _VALIDATION_WEIGHTS.items():
+        if dimension in validation_result:
+            score = validation_result[dimension]
+            if isinstance(score, (int, float)):
+                total_score += score * weight
+                total_weight += weight
+
+    if total_weight == 0:
+        # 如果没有匹配的维度，返回平均分
+        scores = [v for v in validation_result.values() if isinstance(v, (int, float))]
+        return sum(scores) / len(scores) if scores else 0.0
+
+    return total_score / total_weight
+
 
 @dataclass
 class Candidate:
@@ -417,7 +456,7 @@ class RecursiveRatchetPruner:
             for c in candidates:
                 try:
                     validation_result = validation_fn(c)
-                    score = self._compute_validation_score(validation_result)
+                    score = computeValidationScore(validation_result)
                     c.validation_score = score
                     scored.append((c, score))
                 except Exception as e:
@@ -426,44 +465,6 @@ class RecursiveRatchetPruner:
 
         scored.sort(key=lambda x: x[1], reverse=True)
         return [c for c, _ in scored[:keep_count]]
-
-    def _compute_validation_score(self, validation_result: Dict[str, Any]) -> float:
-        """计算验证分数
-
-        Args:
-            validation_result: 验证结果字典，包含各个维度的分数
-
-        Returns:
-            综合验证分数（0.0-1.0）
-        """
-        if not validation_result:
-            return 0.0
-
-        # 计算加权平均分
-        weights = {
-            "functional_correctness": 0.3,
-            "performance_baseline": 0.25,
-            "security_audit": 0.2,
-            "semantic_alignment": 0.15,
-            "diversity_test": 0.1,
-        }
-
-        total_score = 0.0
-        total_weight = 0.0
-
-        for dimension, weight in weights.items():
-            if dimension in validation_result:
-                score = validation_result[dimension]
-                if isinstance(score, (int, float)):
-                    total_score += score * weight
-                    total_weight += weight
-
-        if total_weight == 0:
-            # 如果没有匹配的维度，返回平均分
-            scores = [v for v in validation_result.values() if isinstance(v, (int, float))]
-            return sum(scores) / len(scores) if scores else 0.0
-
-        return total_score / total_weight
 
     def _similar_to_failed(self, candidate: Candidate, similarity_threshold: float = 0.8) -> bool:
         """检查候选方案是否与历史失败方案相似
@@ -647,7 +648,7 @@ class EnhancedRatchetPruner:
             for c in candidates:
                 try:
                     result = validation_fn(c)
-                    c.validation_score = self._compute_validation_score(result)
+                    c.validation_score = computeValidationScore(result)
                 except Exception as e:
                     logger.warning("Validation failed for candidate %s: %s", c.id, e)
                     c.validation_score = 0.0
@@ -669,35 +670,6 @@ class EnhancedRatchetPruner:
         logger.info("Pruning completed for dimension '%s': ""%s candidates remaining", dimension, len(result))
 
         return result
-
-    def _compute_validation_score(self, validation_result: Dict[str, Any]) -> float:
-        """计算验证分数（与RecursiveRatchetPruner相同）"""
-        if not validation_result:
-            return 0.0
-
-        weights = {
-            "functional_correctness": 0.3,
-            "performance_baseline": 0.25,
-            "security_audit": 0.2,
-            "semantic_alignment": 0.15,
-            "diversity_test": 0.1,
-        }
-
-        total_score = 0.0
-        total_weight = 0.0
-
-        for dimension, weight in weights.items():
-            if dimension in validation_result:
-                score = validation_result[dimension]
-                if isinstance(score, (int, float)):
-                    total_score += score * weight
-                    total_weight += weight
-
-        if total_weight == 0:
-            scores = [v for v in validation_result.values() if isinstance(v, (int, float))]
-            return sum(scores) / len(scores) if scores else 0.0
-
-        return total_score / total_weight
 
     def get_dimension_winners(self, dimension: str) -> List[Candidate]:
         """获取指定维度的最优方案"""

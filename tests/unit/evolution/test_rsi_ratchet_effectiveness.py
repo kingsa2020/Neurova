@@ -21,7 +21,11 @@
 import pytest
 
 from neurova.evolution.rsi.orchestrator import RSIOrchestrator
-from neurova.evolution.rsi.recursive_ratchet_pruner import Candidate, RecursiveRatchetPruner
+from neurova.evolution.rsi.recursive_ratchet_pruner import (
+    Candidate,
+    RecursiveRatchetPruner,
+    computeValidationScore,
+)
 
 
 class MockSystem:
@@ -74,9 +78,30 @@ def test_invalid_candidate_validation_score_is_zero():
     修复前：_compute_validation_score 把 valid=True(→1.0) 当作数值计入，
     再与 score=0.0 平均，得到 ~0.5，使无效候选几乎不被惩罚。
     """
-    pruner = RecursiveRatchetPruner()
-    score = pruner._compute_validation_score({"valid": False, "score": 0.0, "details": "bad"})
+    score = computeValidationScore({"valid": False, "score": 0.0, "details": "bad"})
     assert score == 0.0, f"无效候选细筛得分应为 0，实际 {score}"
+
+
+def test_validation_score_singleSourceAcrossPrunerClasses():
+    """RSI 评分只有一份实现：两个剪枝类都不得再各自定义 _compute_validation_score。"""
+    from neurova.evolution.rsi.recursive_ratchet_pruner import (
+        EnhancedRatchetPruner,
+        RecursiveRatchetPruner,
+    )
+
+    assert not hasattr(RecursiveRatchetPruner, "_compute_validation_score"), (
+        "RecursiveRatchetPruner 仍带第二份评分实现"
+    )
+    assert not hasattr(EnhancedRatchetPruner, "_compute_validation_score"), (
+        "EnhancedRatchetPruner 仍带第二份评分实现"
+    )
+    weighted = computeValidationScore({
+        "functional_correctness": 1.0,
+        "performance_baseline": 0.5,
+        "security_audit": 0.8,
+    })
+    assert weighted == pytest.approx((1.0 * 0.3 + 0.5 * 0.25 + 0.8 * 0.2) / 0.75)
+    assert computeValidationScore({}) == 0.0
 
 
 def test_pruner_excludes_invalid_candidate():
