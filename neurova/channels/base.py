@@ -176,8 +176,12 @@ class ChannelAdapter(ABC):
     # tests/unit/channels/test_channelVoiceEgress.py 按 AST 反查"声明即已实现"。
     voiceOutMode: str = VOICE_OUT_NONE
 
-    # 出站流式能力。适配器可用 send_stream_chunk 覆盖原生更新协议，
-    # 默认实现按增量消息发送，保持协议失败时的诚实语义。
+    # 出站流式能力（两个能力位语义不同，勿混为一谈）：
+    # - streamOutSupported：支持出站流式，允许按增量消息逐段发送（走默认
+    #   send_stream_chunk → send_message；写入多条新消息，不是编辑同一条）；
+    # - streamEdits：平台有原生消息编辑能力，且适配器在 send_message 内真编辑
+    #   同一条消息（消费 stream_id/stream_final）。仅当真能原生编辑才置 True。
+    # 仅置 streamOutSupported 的适配器＝增量消息，不是原生编辑。
     streamOutSupported: bool = False
     streamEdits: bool = False
     streamEndMarker: bool = False

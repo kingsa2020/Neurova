@@ -59,6 +59,7 @@ class QQBotAdapter(ChannelAdapter):
     """
 
     # OneBot 仅提供发送侧时仍可按相同增量契约逐段下发，供手动/桥接出口使用。
+    # 仅增量消息流式（基类 send_stream_chunk 逐段发送），非原生编辑（streamEdits 保持 False）
     streamOutSupported = True
     inboundSupported = False
     inboundReason = "not_supported:qqbot_inbound_not_wired"

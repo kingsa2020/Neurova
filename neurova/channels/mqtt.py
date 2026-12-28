@@ -54,6 +54,7 @@ class MQTTAdapter(ChannelAdapter):
         "chat_id": "...", "operator_id": "...", "reason": "..."}`
       即 emit 对应渠道事件；这是 MQTT 传输层的显式事件，不从消息文本推断。
     """
+    # 仅增量消息流式（基类 send_stream_chunk 逐段发送），非原生编辑（streamEdits 保持 False）
     streamOutSupported = True
     streamEndMarker = True
 

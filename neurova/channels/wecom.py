@@ -133,6 +133,7 @@ class WeComAdapter(ChannelAdapter):
     - 需要公网可访问的回调 URL
     - 支持被动回复消息
     """
+    # 仅增量消息流式（基类 send_stream_chunk 逐段发送），非原生编辑（streamEdits 保持 False）
     streamOutSupported = True
     streamMinInterval = 1.0
 

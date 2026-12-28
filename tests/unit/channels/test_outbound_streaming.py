@@ -112,6 +112,27 @@ def testRequestedChannelsExposeStreamContract():
         assert hasattr(cls, "send_stream_chunk")
 
 
+def testStreamCapabilityBitsDistinguishIncrementalFromNativeEdit():
+    """两个能力位不可混用：streamEdits 才代表原生编辑同一条消息。"""
+    from neurova.channels.base import ChannelAdapter
+    from neurova.channels.dingtalk import DingTalkAdapter
+    from neurova.channels.feishu import FeishuAdapter
+    from neurova.channels.mqtt import MQTTAdapter
+    from neurova.channels.qq_ws import QQWebSocketAdapter
+    from neurova.channels.qqbot import QQBotAdapter
+    from neurova.channels.telegram_adapter import TelegramAdapter
+    from neurova.channels.wecom import WeComAdapter
+
+    for cls in (FeishuAdapter, TelegramAdapter):
+        assert cls.streamEdits is True, f"{cls.__name__} 应在 send_message 内原生编辑"
+    for cls in (DingTalkAdapter, WeComAdapter, QQWebSocketAdapter, QQBotAdapter, MQTTAdapter):
+        assert cls.streamOutSupported is True
+        assert cls.streamEdits is False, f"{cls.__name__} 无原生编辑不得声明 streamEdits"
+        assert cls.send_stream_chunk is ChannelAdapter.send_stream_chunk, (
+            f"{cls.__name__} 走基类增量消息发送，不得伪装原生编辑"
+        )
+
+
 def testMqttAndTelegramFactoriesKeepStreamConfiguration(monkeypatch):
     from neurova.api.endpoints import channel_config
 

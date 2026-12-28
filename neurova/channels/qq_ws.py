@@ -65,6 +65,7 @@ _RECONNECT_DELAYS = [1, 2, 5, 10, 30, 60]
 
 class QQWebSocketAdapter(ChannelAdapter):
     """QQ 官方 WebSocket 网关收发适配器。"""
+    # 仅增量消息流式（基类 send_stream_chunk 逐段发送），非原生编辑（streamEdits 保持 False）
     streamOutSupported = True
     streamMinInterval = 1.0
     streamPreviewLimit = 2  # 被动回复还要为定稿、工具和语音留出次数
