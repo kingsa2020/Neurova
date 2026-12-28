@@ -441,7 +441,7 @@ class ContextPool:
         # 取值只在两处更新：落常驻时下压、回收后按剩余条目重算。
         self._ttl_floor: Optional[datetime] = None
 
-        self._collector = ContextCollector(max_tokens)
+        self._collector = ContextCollector()
         self._converter = ContextConverter()
 
         # 活水上下文池新增组件

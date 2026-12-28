@@ -811,34 +811,6 @@ class MemoryCompressor:
             logger.warning("LLM summary generation failed: %s", e)
             return None
 
-    def _generate_rule_summary(self, memories: List[Dict[str, Any]]) -> str:
-        """
-        使用规则生成摘要
-
-        Args:
-            memories: 记忆列表
-
-        Returns:
-            摘要文本
-        """
-        # 提取关键词
-        all_tokens = []
-        for memory in memories:
-            content = memory.get("content", "")
-            tokens = self._tokenize(content)
-            all_tokens.extend(tokens)
-
-        # 统计词频
-        word_freq = Counter(all_tokens)
-
-        # 获取前10个关键词
-        keywords = [word for word, _ in word_freq.most_common(10)]
-
-        # 构建摘要
-        summary = f"包含 {len(memories)} 条相关记忆，主要涉及：{', '.join(keywords)}"
-
-        return summary
-
     def _generate_llm_merge_summary(self, memories: List[Dict[str, Any]]) -> Optional[str]:
         """
         使用LLM生成合并摘要

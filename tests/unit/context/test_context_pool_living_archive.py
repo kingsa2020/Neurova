@@ -77,7 +77,7 @@ class TestLosslessArchive:
         from neurova.context.collector import ContextCollector
         from neurova.context_pool import ContextInput, ContextSource
 
-        collector = ContextCollector(max_tokens=10)  # 极小预算
+        collector = ContextCollector()  # 收集器不持有预算参数；归档内容永不被截断
         long_content = "这是一段很长的记忆内容" * 50
         collector.add_context(ContextInput(source=ContextSource.MEMORY, content=long_content, priority=70))
         collected = collector.collect()

@@ -861,7 +861,7 @@ class ContextSource(Enum):
 ```
 
 **核心组件**：
-- **ContextCollector**：优先级排序 + Token预算分配
+- **ContextCollector**：优先级排序 + 无损归档（预算裁剪在视图层 Drawer）
 - **ContextConverter**：OpenAI ↔ Anthropic 格式自动转换
 - **ContextCompressor**：截断/摘要压缩
 - **ContextPool**：统一接口，build_context_for_model()

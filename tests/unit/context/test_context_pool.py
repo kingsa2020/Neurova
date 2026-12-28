@@ -102,8 +102,7 @@ class TestContextCollector:
     
     def test_creation(self):
         """测试创建 ContextCollector"""
-        collector = ContextCollector(max_tokens=16000)
-        assert collector.max_tokens == 16000
+        collector = ContextCollector()
         assert len(collector.collect()) == 0
     
     def test_add_context(self):
@@ -158,7 +157,7 @@ class TestContextCollector:
     
     def test_token_budget(self):
         """测试归档完整性：collect() 不做预算截断（预算裁剪是视图层 Drawer 的职责）"""
-        collector = ContextCollector(max_tokens=100)
+        collector = ContextCollector()
 
         # 添加超过预算的上下文
         collector.add_context(ContextInput(
