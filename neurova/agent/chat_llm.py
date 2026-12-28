@@ -364,7 +364,7 @@ class ChatLlmMixin:
         # 广播工具调用结果
         tool_messages = self._collect_tool_messages()
         self._recordExplicitToolOutcome(ctx, tool_messages)
-        if tool_messages and not getattr(self, "_syncToolEventsEmitted", False):
+        if tool_messages and not getattr(ctx, "sync_tool_events_emitted", False):
             try:
                 from neurova.sync.session_sync_manager import EventType
 

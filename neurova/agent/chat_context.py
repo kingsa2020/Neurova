@@ -18,6 +18,11 @@ class ChatContext:
     # 后处理是否已经跑过（失败落点据此决定要不要补写）：True 一置，本轮的会话
     # 落点已由 `_step_save_session` 负责，失败路径不得再写第二条 assistant。
     post_chat_ran: bool = False
+    #: 本轮流式工具结果是否已成功广播且无失败（聚合 AGENT_TOOL_RESULT 兜底据此
+    #: 决定是否抑制；回合级字段，避免同 agent 并发回合的实例属性串扰）。
+    sync_tool_events_emitted: bool = False
+    #: 本轮流式工具结果广播是否出现过失败；一次失败即不再抑制聚合兜底。
+    sync_tool_events_failed: bool = False
     session_id: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None
     # A09-02：调用方附加的系统提示（AIGC/neurflow 的领域角色指令）；

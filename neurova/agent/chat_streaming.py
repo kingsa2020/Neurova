@@ -46,8 +46,13 @@ class ChatStreamingMixin:
 
                 payload = buildToolResultPayload(data)
                 if payload:
-                    self._syncToolEventsEmitted = True
-                    await self._sync_event(ctx, EventType.AGENT_TOOL_RESULT, payload)
+                    synced = await self._sync_event(ctx, EventType.AGENT_TOOL_RESULT, payload)
+                    if synced:
+                        # 失败过的回合不再抑制聚合兜底（哪怕后续某条成功）。
+                        if not ctx.sync_tool_events_failed:
+                            ctx.sync_tool_events_emitted = True
+                    else:
+                        ctx.sync_tool_events_failed = True
         except Exception as exc:  # noqa: BLE001 - 观察面失败不影响对话主流程
             logger.debug("session sync 流式事件转发失败: %s", exc)
 

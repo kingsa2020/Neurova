@@ -448,14 +448,23 @@ def make_handler(
                     f"ChannelRouter: agent.chat 失败（channel={message.channel_type} agent={agent_id}）"
                 ) from exc
             ledger.settleResult(resp if isinstance(resp, dict) else {})
-            # 回合已走完 ChatPipeline：最终回复由其单点广播，回发分片不再重复记 AGENT_REPLY。
-            message.replyFinalSynced = True
+            # 回合已走完 ChatPipeline：定稿是否已写入会话历史由管线结果给出；
+            # 缺省键（替身/旧调用方）按已同步处理，显式 False 才在回发路径补发。
+            message.replyFinalSynced = bool(
+                resp.get("reply_final_synced", True) if isinstance(resp, dict) else True
+            )
             await _reportAdmission(admission)
             text = str((resp.get("text") if isinstance(resp, dict) else resp) or "")
             if stream_sink is not None:
                 await stream_sink.finish(text)
                 message.replyStreamed = stream_sink.sent_any
                 text = stream_sink.text or text
+            # 管线定稿广播未成功（空回复/同步异常/事件未入库）：在路由回发路径补一条
+            # 完整 AGENT_REPLY，成功即置位，后续回发分片不再逐片重复广播。
+            if not message.replyFinalSynced and text.strip():
+                message.replyFinalSynced = await manager._sync_reply_to_session(
+                    scopedSessionId, text.strip(), message.channel_type,
+                )
         finally:
             clear_request_user_id()
 

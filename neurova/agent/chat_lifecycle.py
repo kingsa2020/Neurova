@@ -72,17 +72,17 @@ class ChatLifecycleMixin:
             ctx.user_message_persisted = True
             ctx.session_id = persisted
 
-    async def _sync_final_reply(self, ctx: ChatContext):
-        """广播最终回复到 SessionSyncManager"""
+    async def _sync_final_reply(self, ctx: ChatContext) -> bool:
+        """广播最终回复到 SessionSyncManager；返回是否真正写入会话历史。"""
         if not ctx.reply:
-            return
+            return False
 
         from neurova.sync.session_sync_manager import EventType as _ET
 
         # E2 隐私门控：定稿事件同样携带工具摘录，出口一律过脱敏。
         from neurova.security.privacy_gate import redact_tool_messages_for_channel
 
-        await self._sync_event(
+        return await self._sync_event(
             ctx,
             _ET.AGENT_REPLY,
             {
@@ -93,11 +93,16 @@ class ChatLifecycleMixin:
             },
         )
 
-    async def _sync_event(self, ctx: ChatContext, event_type: Any, payload: Dict[str, Any]):
-        """通用事件广播方法"""
+    async def _sync_event(self, ctx: ChatContext, event_type: Any, payload: Dict[str, Any]) -> bool:
+        """通用事件广播方法；仅在事件被会话同步管理器接受并写入历史时返回 True。
+
+        `broadcast_event` 在会话缺失/序列化预检失败时返回 0 且不给事件盖章，发送侧
+        失败由 gather 吞掉；`event.seq` 由 `add_event` 在同锁内盖章，因此它是"事件
+        确实进入历史"的单点判据。异常在此告警并按失败返回，调用方据此决定兜底。
+        """
         sync_manager = self.session_sync_manager
         if not sync_manager:
-            return
+            return False
 
         try:
             from neurova.sync.session_sync_manager import SessionEvent
@@ -136,16 +141,20 @@ class ChatLifecycleMixin:
 
             # 广播事件
             await sync_manager.broadcast_event(session_id, event)
+            return event.seq is not None
 
         except Exception as e:
             # WARN #2 修复: 升级 debug → warning + exc_info=True.
             # 原 logger.debug 吞掉异常,丢失堆栈,运维无法定位广播失败根因.
             # 事件同步失败非致命 (不影响主对话流程),但应可观测.
             logger.warning("SessionSyncManager event sync failed: %s", e, exc_info=True)
+            return False
 
     def _init_agent_state(self, ctx: ChatContext):
         """初始化 Agent 的临时状态（经 Agent 轮次级显式 API，P3-c 收窄）"""
-        self._syncToolEventsEmitted = False
+        # 工具结果广播标志是回合级状态（落在 ctx，同 agent 并发回合互不串扰）。
+        ctx.sync_tool_events_emitted = False
+        ctx.sync_tool_events_failed = False
         self._agent.set_current_reasoning(None)
         self._agent.reset_tool_messages()
         # 能力缺口收件箱与工具消息账本同生命周期：同轮起点清空，

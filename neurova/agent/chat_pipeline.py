@@ -343,6 +343,9 @@ class ChatPipeline(ChatAttachmentMixin, ChatCompactionMixin, ChatPreflightMixin,
         await self._step_post_processing(ctx)
 
         # Step 5: 广播最终回复到 SessionSyncManager
-        await self._sync_final_reply(ctx)
+        replyFinalSynced = await self._sync_final_reply(ctx)
+        if isinstance(ctx.result, dict):
+            # 渠道回发据此决定是否补发 AGENT_REPLY（未广播成功不得谎报已同步）
+            ctx.result["reply_final_synced"] = bool(replyFinalSynced)
 
         return ctx.result

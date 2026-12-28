@@ -481,11 +481,14 @@ class ChannelManager:
             logger.error("渠道 %s 回复有 %d/%d 片发送失败（chat=%s）", channel_type, failed, len(parts), str(chat_id)[:20])
         return first_id
 
-    async def _sync_reply_to_session(self, chat_id: str, content: str, channel_type: str):
-        """同步回复消息到 SessionSyncManager（chat_id 处传入统一 scope 键）"""
+    async def _sync_reply_to_session(self, chat_id: str, content: str, channel_type: str) -> bool:
+        """同步回复消息到 SessionSyncManager（chat_id 处传入统一 scope 键）。
+
+        返回事件是否真正写入会话历史（供定稿广播失败时的回发补发判据使用）。
+        """
         sync_manager = _get_session_sync_manager()
         if not sync_manager:
-            return
+            return False
 
         try:
             from neurova.sync.session_sync_manager import EventType, SessionEvent
@@ -493,7 +496,7 @@ class ChannelManager:
             # 查找会话
             session = sync_manager.get_session_by_external_id(chat_id)
             if not session:
-                return
+                return False
 
             # 创建回复事件
             event = SessionEvent(
@@ -508,9 +511,11 @@ class ChannelManager:
 
             # 广播到其他渠道
             await sync_manager.broadcast_event(session.session_id, event, exclude_channel=channel_type)
+            return event.seq is not None
 
         except Exception as e:
-            logger.debug("SessionSyncManager reply sync failed: %s", e)
+            logger.warning("SessionSyncManager reply sync failed: %s", e, exc_info=True)
+            return False
 
     async def broadcast_message(
         self,
