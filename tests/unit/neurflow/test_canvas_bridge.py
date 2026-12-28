@@ -188,3 +188,38 @@ class TestDefinitionToCanvas:
         canvas = definition_to_canvas(make_definition())
         assert canvas["metadata"]["source"] == "workflow"
         assert canvas["metadata"]["workflow_id"] == "wf_test_1"
+
+
+def test_bridgeImportsOnlyExistingNeurflowModules():
+    """D01：不得再尝试不存在的同级 models/node_registry（每次先 ImportError 再回退）。"""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    probe = r'''
+import sys
+attempted = []
+class _Probe:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname in ("neurova.collaboration.models", "neurova.collaboration.node_registry"):
+            attempted.append(fullname)
+        return None
+sys.meta_path.insert(0, _Probe())
+import neurova.collaboration.canvas_bridge as bridge
+print("ATTEMPTED=" + ",".join(attempted))
+print("WORKFLOW_MODULE=" + bridge.WorkflowDefinition.__module__)
+print("REGISTRY_MODULE=" + bridge.get_node_registry.__module__)
+'''
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert proc.returncode == 0, proc.stderr
+    attempted = [line for line in proc.stdout.splitlines() if line.startswith("ATTEMPTED=")]
+    assert attempted == ["ATTEMPTED="], f"仍尝试导入不存在的同级模块：{attempted}"
+    assert "WORKFLOW_MODULE=neurova.collaboration.neurflow.models" in proc.stdout
+    assert "REGISTRY_MODULE=neurova.collaboration.neurflow.node_registry" in proc.stdout

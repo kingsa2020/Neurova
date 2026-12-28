@@ -24,17 +24,13 @@ from typing import Any, Dict, List, Tuple
 
 from neurova.core.logger import get_logger
 
-try:
-    from .models import WorkflowDefinition, WorkflowEdge, WorkflowNode, WorkflowStatus
-    from .node_registry import get_node_registry
-except ImportError:  # pragma: no cover
-    from neurova.collaboration.neurflow.models import (
-        WorkflowDefinition,
-        WorkflowEdge,
-        WorkflowNode,
-        WorkflowStatus,
-    )
-    from neurova.collaboration.neurflow.node_registry import get_node_registry
+from neurova.collaboration.neurflow.models import (
+    WorkflowDefinition,
+    WorkflowEdge,
+    WorkflowNode,
+    WorkflowStatus,
+)
+from neurova.collaboration.neurflow.node_registry import get_node_registry
 
 logger = get_logger(__name__)
 
