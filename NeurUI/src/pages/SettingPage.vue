@@ -590,7 +590,8 @@ import { useRouter } from 'vue-router'
 import { getSettings, updateSettings, clearCache as clearCacheApi, getGovernanceSettings, updateGovernanceSettings, getAgentLimits, updateAgentLimits, getToolOffloadSettings, updateToolOffloadSettings, getLlmRetrySettings, updateLlmRetrySettings, getTaskProfileSettings, updateTaskProfileSettings, getAgentExecProfiles, updateAgentExecProfile, getEvalCoresetSettings, updateEvalCoresetSettings, getEvalExperimentSettings, updateEvalExperimentSettings, getRetrievalRecipe, updateRetrievalRecipe } from '@/api/modules/settings'
 import type { AgentExecProfile } from '@/api/modules/settings'
 import { listAgents } from '@/api/modules/agents'
-import type { AgentLimits, AgentLimitDomains, AgentLimitDomain } from '@/api/modules/settings'
+import type { AgentLimits, AgentLimitDomains, AgentLimitDomain, AppSettings, GovernanceSettings, LlmRetrySettings, ToolOffloadSettings, TaskProfileSettings, EvalCoresetSettings, EvalExperimentSettings, RetrievalRecipeSettings } from '@/api/modules/settings'
+import { unwrapApiEnvelope } from '@/api/envelope'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { supportedLocales, uiCodeForLanguageTag } from '@/i18n'
@@ -655,8 +656,8 @@ const compressionCooldownLabel = computed(() => {
 
 async function fetchCompressionSettings(): Promise<void> {
   try {
-    const res: any = await getContextStats()
-    const data = res?.data ?? res
+    const res = await getContextStats()
+    const data = unwrapApiEnvelope<{ compression?: ContextCompressionSettings | null } | null>(res)
     compressionStats.value = data?.compression ?? null
   } catch {
     // 只读展示面：拉不到按"—"显示，不弹错打断设置页加载
@@ -789,7 +790,7 @@ const llmRetryLoaded = ref(false)
 const fetchLlmRetry = async () => {
   try {
     const res = await getLlmRetrySettings()
-    const data = (res as any)?.data?.data ?? (res as any)?.data
+    const data = unwrapApiEnvelope<Partial<LlmRetrySettings> | null>(res)
     if (data) {
       llmRetry.value = { ...llmRetry.value, ...data }
       llmRetryLoaded.value = true
@@ -824,9 +825,15 @@ const governanceLoaded = ref(false)
 const fetchAgentLimits = async () => {
   try {
     const res = await getAgentLimits()
-    const data = (res as any)?.data?.data ?? (res as any)?.data
+    // 兼容历史夹具：仍带 axios data 层的回包是 { data: { data: 生效值, domains } }，
+    // helper 剥掉最外层后还剩 { data, domains } 兄弟形状（payload.data 才是生效值）
+    const payload = unwrapApiEnvelope<
+      | (Partial<AgentLimits> & { data?: Partial<AgentLimits>; domains?: AgentLimitDomains })
+      | null
+    >(res)
+    const data = payload?.data ?? payload
     // 合法域是回包的兄弟键（老后端没有它 ⇒ 空对象，控件不带区间，比编一份数字诚实）
-    const domains = (res as any)?.domains ?? (res as any)?.data?.domains ?? {}
+    const domains = res?.domains ?? payload?.domains ?? {}
     if (data && Object.keys(data).length) {
       agentLimits.value = { ...agentLimits.value, ...data }
       agentLimitDomains.value = domains
@@ -859,7 +866,7 @@ const saveAgentLimits = async () => {
 const fetchToolOffload = async () => {
   try {
     const res = await getToolOffloadSettings()
-    const data = (res as any)?.data?.data ?? (res as any)?.data
+    const data = unwrapApiEnvelope<Partial<ToolOffloadSettings> | null>(res)
     if (data) {
       toolOffload.value = { ...toolOffload.value, ...data }
       toolOffloadLoaded.value = true
@@ -895,7 +902,7 @@ const taskProfileLoaded = ref(false)
 const fetchTaskProfile = async () => {
   try {
     const res = await getTaskProfileSettings()
-    const data = (res as any)?.data?.data ?? (res as any)?.data
+    const data = unwrapApiEnvelope<Partial<TaskProfileSettings> | null>(res)
     if (data) {
       taskProfile.value = { ...taskProfile.value, ...data }
       taskProfileLoaded.value = true
@@ -930,7 +937,7 @@ const evalCoresetLoaded = ref(false)
 const fetchEvalCoreset = async () => {
   try {
     const res = await getEvalCoresetSettings()
-    const data = (res as any)?.data?.data ?? (res as any)?.data
+    const data = unwrapApiEnvelope<Partial<EvalCoresetSettings> | null>(res)
     if (data) {
       evalCoreset.value = { ...evalCoreset.value, ...data }
       evalCoresetLoaded.value = true
@@ -970,7 +977,7 @@ const evalExperimentsLoaded = ref(false)
 const fetchEvalExperiments = async () => {
   try {
     const res = await getEvalExperimentSettings()
-    const data = (res as any)?.data?.data ?? (res as any)?.data
+    const data = unwrapApiEnvelope<Partial<EvalExperimentSettings> | null>(res)
     if (data) {
       evalExperiments.value = { ...evalExperiments.value, ...data }
       evalExperimentsLoaded.value = true
@@ -1005,7 +1012,7 @@ const retrievalRecipeLoaded = ref(false)
 const fetchRetrievalRecipe = async () => {
   try {
     const res = await getRetrievalRecipe()
-    const data = (res as any)?.data?.data ?? (res as any)?.data
+    const data = unwrapApiEnvelope<Partial<RetrievalRecipeSettings> | null>(res)
     if (data?.active_recipe) {
       retrievalRecipe.value = { active_recipe: String(data.active_recipe) }
       retrievalRecipeLoaded.value = true
@@ -1039,6 +1046,13 @@ interface AgentProfileRow {
   profile: AgentExecProfile | ''
 }
 
+/** listAgents 列表项的最小形状（兼容 items/agents 包裹与直出数组） */
+interface AgentListRow {
+  agent_id?: string
+  id?: string
+  name?: string
+}
+
 const agentProfileRows = ref<AgentProfileRow[]>([])
 const agentProfilesLoaded = ref(false)
 
@@ -1048,13 +1062,15 @@ const fetchAgentProfiles = async () => {
       getAgentExecProfiles(),
       listAgents(),
     ])
-    const profiles = (profilesRes as any)?.data?.data ?? {}
-    const agentsPayload = (agentsRes as any)?.data ?? (agentsRes as any)
+    const profiles = unwrapApiEnvelope<Record<string, AgentExecProfile> | null>(profilesRes) ?? {}
+    const agentsPayload = unwrapApiEnvelope<
+      AgentListRow[] | { items?: AgentListRow[]; agents?: AgentListRow[] } | null
+    >(agentsRes)
     const agents = Array.isArray(agentsPayload)
       ? agentsPayload
       : agentsPayload?.items ?? agentsPayload?.agents ?? []
     agentProfileRows.value = agents
-      .map((a: any) => {
+      .map((a): AgentProfileRow => {
         const agentId = String(a?.agent_id ?? a?.id ?? '').trim()
         const name = String(a?.name ?? '').trim()
         const profile = profiles[agentId]
@@ -1087,7 +1103,7 @@ const setAgentProfile = async (row: AgentProfileRow, profile: AgentExecProfile) 
 const fetchGovernance = async () => {
   try {
     const res = await getGovernanceSettings()
-    const data = (res as any)?.data?.data ?? (res as any)?.data
+    const data = unwrapApiEnvelope<Partial<GovernanceSettings> | null>(res)
     if (data) {
       governance.value = { ...governance.value, ...data }
       // G2 覆写编辑态：对象 → 逐行 `agent_id=phase`（确定性排序，防编辑抖动）
@@ -1183,8 +1199,12 @@ const fetchSettings = async () => {
     const res = await getSettings()
     // 后端 GET /settings 返回 {settings: {...}} 包裹壳（拦截器已剥 axios 层）；
     // 兼容历史 ApiResponse.data 形状，两者皆缺视为空对象
-    const body: any = res as any
-    const data = body?.settings ?? body?.data
+    type SettingsPayload = Partial<AppSettings> & {
+      settings?: SettingsPayload
+      quota?: { max_llm_calls_per_day: number; max_llm_tokens_per_day: number }
+    }
+    const body = unwrapApiEnvelope<SettingsPayload | null>(res)
+    const data: SettingsPayload = body?.settings ?? body ?? {}
     if (data?.general) general.value = { ...general.value, ...data.general }
     if (data?.security) security.value = { ...security.value, ...data.security }
     if (data?.storage) storage.value = { ...storage.value, ...data.storage }

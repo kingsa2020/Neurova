@@ -693,7 +693,8 @@ import { message } from 'ant-design-vue'
 import * as skillPoolApi from '@/api/modules/skill-pool'
 import * as evolutionApi from '@/api/modules/text-evolution'
 import * as governanceApi from '@/api/modules/governance'
-import type { EvolutionSettings, ProposalSummary, EvolutionProposal, AbReportData, ArmExecutorKind } from '@/api/modules/text-evolution'
+import type { EvolutionSettings, ProposalSummary, EvolutionProposal, AbReportData, ArmExecutorKind, LifecycleUsageSummary, SweepCounts, RecursiveReport, EvolutionRunData, EvolutionArtifact, DeploymentCostDelta } from '@/api/modules/text-evolution'
+import { unwrapApiEnvelope } from '@/api/envelope'
 import { useAuthStore } from '@/stores/auth'
 import GlassPanel from '@/components/GlassPanel.vue'
 import GlassCard from '@/components/GlassCard.vue'
@@ -764,7 +765,7 @@ async function loadDomainHarnesses() {
       query: harnessQuery.value,
       limit: 5,
     })
-    const data: any = (res as any)?.data ?? res
+    const data = unwrapApiEnvelope<skillPoolApi.DomainHarness[] | { items?: skillPoolApi.DomainHarness[] } | null>(res)
     domainHarnesses.value = Array.isArray(data) ? data : data?.items ?? []
   } catch {
     domainHarnesses.value = []
@@ -832,7 +833,7 @@ async function refreshSkills() {
 async function fetchLifecycleUsage(): Promise<Record<string, SkillUsage>> {
   try {
     const res = await evolutionApi.getLifecycleUsage(props.agentId)
-    const summary = (res as any)?.data ?? res
+    const summary = unwrapApiEnvelope<Partial<LifecycleUsageSummary> | null>(res)
     const map: Record<string, SkillUsage> = {}
     for (const item of summary?.skills ?? []) {
       map[item.skill_id] = item
@@ -1024,7 +1025,7 @@ async function openSettings() {
   settingsLoading.value = true
   try {
     const res = await evolutionApi.getEvolutionSettings()
-    settings.value = ((res as any)?.data ?? res) as EvolutionSettings
+    settings.value = unwrapApiEnvelope<EvolutionSettings | null>(res)
   } catch (err: any) {
     const msg = err?.response?.data?.error || err?.message || t('skillEvo.loadError')
     message.error(msg)
@@ -1038,7 +1039,7 @@ async function saveSettings() {
   settingsSaving.value = true
   try {
     const res = await evolutionApi.updateEvolutionSettings(settings.value)
-    settings.value = ((res as any)?.data ?? res) as EvolutionSettings
+    settings.value = unwrapApiEnvelope<EvolutionSettings | null>(res)
     message.success(t('skillEvo.saveSuccess'))
   } catch (err: any) {
     const msg = err?.response?.data?.error || err?.message || t('skillEvo.saveError')
@@ -1052,7 +1053,7 @@ async function runSweep() {
   sweepRunning.value = true
   try {
     const res = await evolutionApi.runLifecycleSweep(props.agentId)
-    const c = ((res as any)?.data ?? res) as Record<string, number>
+    const c = unwrapApiEnvelope<Partial<SweepCounts> | null>(res) ?? {}
     message.success(
       t('skillEvo.sweepDone', {
         stale: c.marked_stale ?? 0,
@@ -1092,10 +1093,12 @@ async function runEvolve() {
         iterations: evolveIterations.value || 5,
         dataset_source: evolveSource.value,
       })
-      recursiveReport.value = ((res as any)?.data ?? res) as import('@/api/modules/text-evolution').RecursiveReport
+      const report = unwrapApiEnvelope<RecursiveReport | null>(res)
+      if (!report) throw new Error('递归演化回包缺少报告')
+      recursiveReport.value = report
       evolveResult.value = t('skillEvo.recursiveDone', {
-        epochs: recursiveReport.value.epochs_run,
-        improvement: recursiveReport.value.total_improvement,
+        epochs: report.epochs_run,
+        improvement: report.total_improvement,
       })
       await refreshProposals()
       return
@@ -1106,7 +1109,8 @@ async function runEvolve() {
       iterations: evolveIterations.value || 5,
       dataset_source: evolveSource.value,
     })
-    const data = ((res as any)?.data ?? res) as import('@/api/modules/text-evolution').EvolutionRunData
+    const data = unwrapApiEnvelope<EvolutionRunData | null>(res)
+    if (!data) throw new Error('演化回包为空')
     if (data.rejected) {
       const reason = data.reject_reason || 'rejected'
       evolveResult.value = rejectReasonText(reason)
@@ -1139,7 +1143,7 @@ async function refreshProposals() {
   proposalsLoading.value = true
   try {
     const res = await evolutionApi.listProposals(props.agentId, 'pending')
-    proposals.value = ((res as any)?.data ?? res) as ProposalSummary[]
+    proposals.value = unwrapApiEnvelope<ProposalSummary[]>(res)
   } catch (err: any) {
     const msg = err?.response?.data?.error || err?.message || t('skillEvo.loadError')
     message.error(msg)
@@ -1156,7 +1160,7 @@ async function openProposals() {
 async function viewProposal(p: ProposalSummary) {
   try {
     const res = await evolutionApi.getProposal(props.agentId, p.proposal_id)
-    proposalDetail.value = ((res as any)?.data ?? res) as EvolutionProposal
+    proposalDetail.value = unwrapApiEnvelope<EvolutionProposal | null>(res)
     // 每开一条提案都清空上一臂的读数：留在屏上就等于把 A 提案的核验结果挂到 B 提案上
     resetAbReports()
     detailVisible.value = true
@@ -1190,7 +1194,7 @@ async function runAbArm(kind: ArmExecutorKind) {
       candidate_text: candidate,
       real_trajectory: kind === 'real_agent',
     })
-    const report = ((res as any)?.data ?? res) as AbReportData
+    const report = unwrapApiEnvelope<AbReportData>(res)
     // 来源以**报告**为准，不按请求参数回填：服务端回落成模拟面时，标签必须跟着事实走
     if (report.executor_kind === 'real_agent') abReports.value.real_agent = report
     else abReports.value.simulated = report
@@ -1310,7 +1314,7 @@ const repairRows = computed(() => {
   }))
 })
 
-function artifactCostText(dc: import('@/api/modules/text-evolution').DeploymentCostDelta): string {
+function artifactCostText(dc: DeploymentCostDelta): string {
   if (dc.state !== 'measured') {
     return t('skillEvo.costUnmeasured', { reason: dc.reason || dc.state })
   }
@@ -1329,8 +1333,8 @@ function artifactCostText(dc: import('@/api/modules/text-evolution').DeploymentC
 
 const artifactsVisible = ref(false)
 const artifactsLoading = ref(false)
-const artifacts = ref<import('@/api/modules/text-evolution').EvolutionArtifact[]>([])
-const artifactDetail = ref<import('@/api/modules/text-evolution').EvolutionArtifact | null>(null)
+const artifacts = ref<EvolutionArtifact[]>([])
+const artifactDetail = ref<EvolutionArtifact | null>(null)
 const artifactBusy = ref('')
 const rollbackConfirmId = ref('')
 
@@ -1347,7 +1351,7 @@ async function refreshArtifacts() {
   artifactsLoading.value = true
   try {
     const res = await evolutionApi.listArtifacts(props.agentId)
-    artifacts.value = ((res as any)?.data ?? res) as import('@/api/modules/text-evolution').EvolutionArtifact[]
+    artifacts.value = unwrapApiEnvelope<EvolutionArtifact[]>(res)
   } catch (err: any) {
     const msg = err?.response?.data?.error || err?.message || t('skillEvo.loadError')
     message.error(msg)
@@ -1356,10 +1360,10 @@ async function refreshArtifacts() {
   }
 }
 
-async function viewArtifact(a: import('@/api/modules/text-evolution').EvolutionArtifact) {
+async function viewArtifact(a: EvolutionArtifact) {
   try {
     const res = await evolutionApi.getArtifact(props.agentId, a.artifact_id)
-    artifactDetail.value = ((res as any)?.data ?? res) as import('@/api/modules/text-evolution').EvolutionArtifact
+    artifactDetail.value = unwrapApiEnvelope<EvolutionArtifact | null>(res)
     rollbackConfirmId.value = ''
   } catch (err: any) {
     const msg = err?.response?.data?.detail || err?.response?.data?.error || err?.message || t('skillEvo.loadError')
@@ -1367,7 +1371,7 @@ async function viewArtifact(a: import('@/api/modules/text-evolution').EvolutionA
   }
 }
 
-async function doRollbackArtifact(a: import('@/api/modules/text-evolution').EvolutionArtifact) {
+async function doRollbackArtifact(a: EvolutionArtifact) {
   artifactBusy.value = a.artifact_id
   try {
     await evolutionApi.rollbackArtifact(props.agentId, a.artifact_id)
@@ -1389,7 +1393,7 @@ const evolveRecursiveMode = ref(false)
 const evolveEpochs = ref<number>(2)
 const evolvePoolSize = ref<number>(1)
 const evolveBranchRetries = ref<number>(0)
-const recursiveReport = ref<import('@/api/modules/text-evolution').RecursiveReport | null>(null)
+const recursiveReport = ref<RecursiveReport | null>(null)
 
 // ── 技能合并审批面（P1-2：RSI 产计划、本处批准/拒绝执行）──
 
@@ -1420,10 +1424,10 @@ async function refreshConsolidation() {
   consolidationLoading.value = true
   try {
     const res = await skillPoolApi.listConsolidationPlans(props.agentId)
-    const data: any = (res as any)?.data ?? res
+    const data = unwrapApiEnvelope<skillPoolApi.ConsolidationPlan[] | null>(res)
     // 只展示待审件（后端落盘仓含已批/已拒的历史条目）
     consolidationPlans.value = (Array.isArray(data) ? data : []).filter(
-      (p: any) => !p?.status || p.status === 'pending',
+      (p) => !p?.status || p.status === 'pending',
     )
   } catch (err: any) {
     const msg = err?.response?.data?.detail || err?.response?.data?.error || err?.message
@@ -1478,8 +1482,8 @@ async function refreshArchives() {
   archiveLoading.value = true
   try {
     const res = await governanceApi.getSkillArchives(archiveSkillId.value, props.agentId)
-    const payload: any = (res as any)?.data ?? res
-    const entries = payload?.archives ?? payload?.data?.archives ?? []
+    const payload = unwrapApiEnvelope<Partial<governanceApi.SkillArchives> | null>(res)
+    const entries = payload?.archives ?? []
     archiveEntries.value = Array.isArray(entries) ? entries : []
   } catch (err: any) {
     archiveEntries.value = []
@@ -1497,7 +1501,7 @@ async function confirmRollback() {
     const res = await governanceApi.rollbackSkill(
       archiveSkillId.value, currentOperator(), props.agentId,
     )
-    const payload: any = (res as any)?.data ?? res
+    const payload = unwrapApiEnvelope<Partial<governanceApi.SkillRollbackResult> | null>(res)
     const left = payload?.archives_left ?? 0
     archiveResult.value = t('skillEvo.rollbackDone', { left })
     message.success(archiveResult.value)
