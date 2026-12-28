@@ -12,6 +12,12 @@
 - 语音文本按不可信数据处理：只交白名单本地命令或普通 chat 文本，不进 shell；
 - 不落盘原始音频：转写结果与返回体均不含 audio bytes；TTS 仅可选复用既有
   `UnifiedVoicePipeline.process_tts`；`NEUROVA_CU_VOICE=off` 自动禁用/回退。
+
+接线现状（骨架，未接线）：本模块是未来语音 turn 的装配骨架，生产端点/语音入口
+尚未调用 `processVoiceTurn`（当前生产语音走既有 voice_pipeline/chat 路径）；
+仅在 `tests/unit/computer_use/test_stream_lane.py` 单测覆盖。真实接线时须把
+`processVoiceTurn` 接到统一语音入口并补 live-verify，见 `docs/CUA能力台账.md`
+B5 条目的「生产接线现状」登记。
 """
 from __future__ import annotations
 
