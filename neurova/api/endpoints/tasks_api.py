@@ -8,6 +8,7 @@
 - GET    /v1/tasks/boards/{board_id}/tasks   列出看板任务（2026-09-12 P5 补，FE 在调后端缺）
 - POST   /v1/tasks/boards/{board_id}/tasks   创建任务
 - PUT    /v1/tasks/tasks/{task_id}           更新任务
+- DELETE /v1/tasks/tasks/{task_id}           删除任务
 - PUT    /v1/tasks/tasks/{task_id}/move      移动任务
 - GET    /v1/tasks/boards/{board_id}/stats   获取看板统计
 
@@ -395,6 +396,22 @@ async def update_task(
     task["updated_at"] = time.time()
     _save_store()
     return TaskInfo(**task)
+
+
+@router.delete("/tasks/{task_id}")
+@json_store_mutation(lambda: _storeFile())
+async def delete_task(
+    task_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """删除任务（H-08 补齐：原无 DELETE 路由，任务创建后无法移除）"""
+    task = _tasks_store.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+    _requireTaskAccess(task, current_user, action="删除")
+    del _tasks_store[task_id]
+    _save_store()
+    return {"code": 0, "message": f"Task '{task_id}' deleted"}
 
 
 @router.put("/tasks/{task_id}/move", response_model=TaskInfo)

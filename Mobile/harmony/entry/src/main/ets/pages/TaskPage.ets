@@ -14,8 +14,8 @@
  *     新建走 CustomDialog（title 输入 + projectId 选择 + description 文本域 +
  *     priority 选择 + assignee 输入 + dueDate 日期 + tags 多行）；
  *     弹窗内嵌 Stack 条件渲染；
- *   - 能力边界（H-19）：后端 tasks_api 无 DELETE 路由、编辑表单未实现，列表不提供
- *     编辑/删除按钮；
+ *   - 能力边界（H-19）：后端 tasks_api 已有 DELETE 路由，但移动端 API 门面未接入
+ *     删除、编辑表单未实现，列表仍不提供编辑/删除按钮；
  *   - 颜色统一走 StyleManager（返回 token 名），路由走 Router，
  *     API 走 ApiFacade.collaboration，消息走 MessageManager
  *

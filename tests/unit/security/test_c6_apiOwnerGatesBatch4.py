@@ -177,6 +177,41 @@ class TestTasksOwnerIsolation:
         assert [b["id"] for b in boards] == [bid]
         assert client.get(f"/api/v1/tasks/boards/{bid}/tasks").json()[0]["title"] == "renamed"
 
+    def testDeleteTaskScopedToOwnerAndPersists(self, tasksEnv):
+        client, identity, tasksApi = tasksEnv
+        bid = client.post("/api/v1/tasks/boards", json={"name": "u1-board"}).json()["id"]
+        tid = client.post(
+            f"/api/v1/tasks/boards/{bid}/tasks", json={"title": "to-delete"}
+        ).json()["id"]
+
+        # 非属主删除被拒且不落地
+        identity["current"] = _user("u2")
+        assert client.delete(f"/api/v1/tasks/tasks/{tid}").status_code == 403
+        assert tid in tasksApi._tasks_store, "非属主删除不得落地"
+
+        # 属主删除成功并从 store/列表/统计消失，重启后仍不在
+        identity["current"] = _user("u1")
+        resp = client.delete(f"/api/v1/tasks/tasks/{tid}")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["code"] == 0
+        assert tid not in tasksApi._tasks_store
+        assert client.get(f"/api/v1/tasks/boards/{bid}/tasks").json() == []
+        assert client.get(f"/api/v1/tasks/boards/{bid}/stats").json()["total_tasks"] == 0
+        tasksApi._reboot_load()
+        assert tid not in tasksApi._tasks_store
+        assert client.get(f"/api/v1/tasks/boards/{bid}/tasks").json() == []
+
+        # 不存在的任务返回 404（原先无路由为 405）
+        assert client.delete("/api/v1/tasks/tasks/no-such-task").status_code == 404
+
+        # admin 可删除非本人任务
+        tid2 = client.post(
+            f"/api/v1/tasks/boards/{bid}/tasks", json={"title": "admin-delete"}
+        ).json()["id"]
+        identity["current"] = _user("admin", "admin")
+        assert client.delete(f"/api/v1/tasks/tasks/{tid2}").status_code == 200
+        assert tid2 not in tasksApi._tasks_store
+
     def testLegacyUnownedBoardOnlyAdmin(self, tasksEnv):
         client, identity, tasksApi = tasksEnv
         tasksApi._boards_store["legacy"] = {
