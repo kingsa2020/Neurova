@@ -61,14 +61,12 @@ from neurova.cognitive_layers.memory_layer.models import LifecycleStage, MemoryC
 
 from neurova.cognitive_layers.memory_layer.emotion import MemoryEmotionAnalyzer
 
-try:
-    from neurova.cognitive_layers.emotion_context_layer.emotion import (
-        EMOTION_KEYWORDS,
-        EMOTION_WEIGHTS,
-    )
-except ImportError:
-    EMOTION_KEYWORDS = {}
-    EMOTION_WEIGHTS = {}
+# 兼容性再导出：关键词表由 emotion_taxonomy 单一事实源按既有标签全集投影，
+# 不再尝试导入不存在的 emotion_context_layer.emotion 并以空字典兜底。
+# EMOTION_WEIGHTS 无权威权重来源，已明确退役：不再导出空字典误导消费者。
+from neurova.cognitive_layers.emotion_taxonomy import ALL_EMOTION_LABELS, emotionKeywordsFor
+
+EMOTION_KEYWORDS = emotionKeywordsFor(ALL_EMOTION_LABELS)
 
 # 兼容性别名（`ProactiveQuestionManager = ProactiveQuestion` 这一条随上面坏指路一起摘除：
 # 右边那个名字在仓内没有实装，旧形态下它是 None，于是这个别名也是 None，没人发现）
@@ -109,5 +107,4 @@ __all__ = [
     "LifecycleStage",
     "MemoryEmotionAnalyzer",
     "EMOTION_KEYWORDS",
-    "EMOTION_WEIGHTS",
 ]
