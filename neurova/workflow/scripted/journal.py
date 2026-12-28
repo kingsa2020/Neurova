@@ -16,7 +16,11 @@ class WorkflowJournal:
     def __init__(self, runId: str):
         from neurova.core.data_root import resolveDataPath
 
-        safe = "".join(c for c in str(runId) if c.isalnum() or c in "-_")[:80] or "run"
+        safe = "".join(c for c in str(runId) if c.isalnum() or c in "-_") or "run"
+        if len(safe) > 80:
+            # 超长 runId 截掉中段名称，保留末尾 44 字符（_<秒>_<32位uuid>）——
+            # 尾部唯一后缀不能因路径上限被切掉（W01）。
+            safe = safe[: 80 - 44] + safe[-44:]
         self.runId = safe
         self.path = resolveDataPath("workflow_journals") / f"{safe}.jsonl"
         self._lock = threading.RLock()

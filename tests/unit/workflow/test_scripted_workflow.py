@@ -4,6 +4,7 @@
 
 import asyncio
 import json
+import uuid
 from unittest.mock import MagicMock
 
 import pytest
@@ -13,6 +14,7 @@ from neurova.workflow.scripted import (
     runScriptedWorkflowSubprocess,
     validateScript,
 )
+from neurova.tool_layers.workflow_tools import WorkflowToolsMixin
 
 VALID = """
 async def main(ctx):
@@ -140,6 +142,134 @@ class TestEngine:
         )
         assert result["success"] is False
         assert result["errors"]
+
+    def testReplayRejectsUnconsumedHistoryRows(self):
+        runId = f"w02-extra-{uuid.uuid4().hex}"
+        journal = WorkflowJournal(runId)
+        script = (
+            "async def main(ctx):\n"
+            "    await ctx.callTool('t1', {})\n"
+        )
+
+        async def callTool(name, params):
+            return {"success": True, "name": name}
+
+        asyncio.run(runScriptedWorkflowSubprocess(script, callTool, journal))
+        rows = journal.readRows()
+        callRow = next(row for row in rows if row.get("kind") == "callTool")
+        extraRow = dict(callRow)
+        extraRow.update({"seq": 2, "name": "t2", "params": {"extra": True}})
+
+        result = asyncio.run(
+            runScriptedWorkflowSubprocess(
+                script, callTool, journal, resumeRows=rows + [extraRow]
+            )
+        )
+
+        assert result["success"] is False
+        assert result["status"] == "replay_mismatch"
+        assert "未消费" in result["error"]
+        assert result["replayed_calls"] == 1
+
+    def testReplayWithFewerHistoryRowsConsumesOnlyMatchedPrefix(self):
+        runId = f"w02-fewer-{uuid.uuid4().hex}"
+        journal = WorkflowJournal(runId)
+        script = (
+            "async def main(ctx):\n"
+            "    await ctx.callTool('t1', {})\n"
+            "    await ctx.callTool('t2', {})\n"
+        )
+        liveCalls = []
+
+        async def callTool(name, params):
+            liveCalls.append(name)
+            return {"success": True, "name": name, "live": True}
+
+        asyncio.run(runScriptedWorkflowSubprocess(script, callTool, journal))
+        firstCall = next(
+            row for row in journal.readRows() if row.get("kind") == "callTool"
+        )
+        liveCalls.clear()
+
+        # 历史只留 1 条：只重放 1 次，第 2 次调用真实执行，指标按实际消费数计。
+        result = asyncio.run(
+            runScriptedWorkflowSubprocess(
+                script, callTool, journal, resumeRows=[firstCall]
+            )
+        )
+        assert result["success"] is True
+        assert result["replayed_calls"] == 1
+        assert liveCalls == ["t2"]
+
+    def testReplayWithZeroHistoryRowsStartsFresh(self):
+        runId = f"w02-zero-{uuid.uuid4().hex}"
+        journal = WorkflowJournal(runId)
+        script = "async def main(ctx):\n    await ctx.callTool('t1', {})\n"
+        liveCalls = []
+
+        async def callTool(name, params):
+            liveCalls.append(name)
+            return {"success": True}
+
+        result = asyncio.run(
+            runScriptedWorkflowSubprocess(script, callTool, journal, resumeRows=[])
+        )
+        assert result["success"] is True
+        assert result["replayed_calls"] == 0
+        assert liveCalls == ["t1"]
+
+
+class TestWorkflowToolRunIsolation:
+    def testLongNameRetainsFullUniqueSuffix(self):
+        async def run():
+            return await WorkflowToolsMixin()._execute_scripted_workflow({
+                "name": "a" * 60, "script": "async def main(ctx):\n    ctx.log('one')\n",
+            })
+
+        result = asyncio.run(run())
+        assert result["success"]
+        runId = result["run_id"]
+        assert len(runId) <= 80
+        assert uuid.UUID(hex=runId.rsplit("_", 1)[-1]).version == 4
+        assert WorkflowJournal(runId).readRows()[0]["message"] == "one"
+
+    def testConcurrentNewRunsHaveUniqueJournalIds(self):
+        class ScriptedHarness(WorkflowToolsMixin):
+            async def execute(self, toolName, toolParams):
+                return {"success": True, "tool": toolName}
+
+        harness = ScriptedHarness()
+        scripts = [
+            "async def main(ctx):\n    ctx.log('第一份脚本')\n",
+            "async def main(ctx):\n    ctx.log('第二份脚本')\n",
+        ]
+
+        async def runConcurrently():
+            return await asyncio.gather(
+                harness._execute_scripted_workflow(
+                    {"name": "demo", "script": scripts[0]}
+                ),
+                harness._execute_scripted_workflow(
+                    {"name": "demo", "script": scripts[1]}
+                ),
+            )
+
+        results = asyncio.run(runConcurrently())
+
+        assert all(result["success"] is True for result in results)
+        runIds = [result["run_id"] for result in results]
+        assert len(set(runIds)) == 2
+        for result, expectedLog in zip(results, ("第一份脚本", "第二份脚本")):
+            rows = WorkflowJournal(result["run_id"]).readRows()
+            assert [row["message"] for row in rows if row.get("kind") == "log"] == [
+                expectedLog
+            ]
+        for script, runId in zip(scripts, runIds):
+            resumed = asyncio.run(harness._execute_scripted_workflow(
+                {"script": script, "resume_run_id": runId}
+            ))
+            assert resumed["success"] and resumed["run_id"] == runId
+            assert resumed["replayed_calls"] == 0
 
 
 class TestExecutorWiring:

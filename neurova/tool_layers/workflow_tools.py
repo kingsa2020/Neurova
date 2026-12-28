@@ -52,6 +52,7 @@ class WorkflowToolsMixin:
         """
         import json as _json
         import time as _time
+        import uuid as _uuid
 
         from neurova.workflow.scripted import WorkflowJournal, runScriptedWorkflowSubprocess
 
@@ -65,8 +66,12 @@ class WorkflowToolsMixin:
         except (TypeError, ValueError):
             timeout = 120.0
 
-        runId = resumeRunId or f"{name}_{int(_time.time())}"
+        # 新运行用秒级时间 + 完整 32 位 uuid4 区分同秒同名任务；名称前缀截到
+        # 24 字符，连同 44 字符的 "_<秒>_<uuid>" 后缀一起不超过 journal 的
+        # 80 字符路径上限，避免尾部唯一后缀被截掉后再次共用日志（W01）。
+        runId = resumeRunId or f"{name[:24]}_{int(_time.time())}_{_uuid.uuid4().hex}"
         journal = WorkflowJournal(runId)
+        runId = journal.runId
         resumeRows = journal.readRows() if resumeRunId else None
 
         async def _callTool(toolName: str, toolParams: Dict) -> Dict:

@@ -156,6 +156,7 @@ async def runScriptedWorkflowSubprocess(
                         )
                     result = expected.get("result")
                     replayIdx += 1
+                    state["replayed"] += 1
                     _journalCall(seq, name, params, result, replayed=True)
                 else:
                     if journal is not None:
@@ -186,6 +187,11 @@ async def runScriptedWorkflowSubprocess(
             elif mtype == "done":
                 if not isinstance(msg.get("success"), bool):
                     raise _ScriptProtocolError("脚本 done 帧缺少布尔 success")
+                if msg.get("success") and replayIdx != len(replayCalls):
+                    raise _ReplayMismatch(
+                        "续跑历史有未消费调用：期望 %d 次，实际消费 %d 次"
+                        % (len(replayCalls), replayIdx)
+                    )
                 done = dict(msg)
                 return
 
@@ -197,6 +203,7 @@ async def runScriptedWorkflowSubprocess(
         return {
             "success": False, "status": "replay_mismatch", "error": str(e),
             "logs": state["logs"], "vars": state["vars"], "calls": state["calls"][-50:],
+            "replayed_calls": state["replayed"],
         }
     except _ScriptProtocolError as e:
         proc.kill()
@@ -257,6 +264,6 @@ async def runScriptedWorkflowSubprocess(
     return {
         "success": True,
         "logs": state["logs"], "vars": state["vars"], "calls": state["calls"][-50:],
-        "replayed_calls": len(replayCalls) if resumeRows else 0,
+        "replayed_calls": state["replayed"],
         "stderr": stderrTail,
     }
