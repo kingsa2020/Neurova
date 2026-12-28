@@ -132,6 +132,46 @@ class TestSyncHistory:
         row = _historyRows(kb)[0]
         assert row["status"] == "skipped" and "already_running" in row["reason"]
 
+    def test_snowflakeShortFinalBatchPersistsWatermark(
+        self, kb, monkeypatch
+    ):
+        from neurova.knowledge.enterprise import connectors_lakehouse as lakehouse
+        from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+
+        sourceId = "src_snowflake_tail"
+        OntologyTermRegistry(kb).register("row", "relation")
+        descriptor = {
+            "sourceType": "snowflake", "sourceId": sourceId,
+            "base_url": "https://sf.example", "query": "orders",
+            "watermark_column": "id", "columns": ["id"],
+            "logicalTable": "orders", "subject": {"column": "id"},
+            "predicate": {"termId": "row"},
+            "object": {"column": "id", "kind": "column"},
+            "credential_env": "P4_TEST_TOKEN",
+        }
+        ingestor = EnterpriseIngestor(kb)
+        ingestor.saveConfig("default", sourceId, descriptor, enabled=True)
+        monkeypatch.setenv("P4_TEST_TOKEN", "tok")
+
+        class FakeResponse:
+            status_code = 200
+
+            def json(self):
+                return {"rows": [{"id": 7}]}
+
+            def raise_for_status(self):
+                return None
+
+        monkeypatch.setattr(lakehouse.httpx, "get", lambda *args, **kwargs: FakeResponse())
+        getSourceRegistry().unregister(sourceId)
+
+        asyncio.new_event_loop().run_until_complete(
+            ingestor.runOnceAsync("default", sourceId)
+        )
+
+        config = ingestor.loadConfig("default", sourceId)
+        assert json.loads(config["cursor"])["watermark"] == 7
+
 
 class TestSyncHistoryEndpoint:
     @pytest.fixture

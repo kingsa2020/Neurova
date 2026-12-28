@@ -67,6 +67,75 @@ class TestLakehouseAdapters:
         assert json.loads(batch.nextCursor.token)["watermark"] == 2, \
             "水位增量复用 connectors_sql 水位形状"
 
+    @pytest.mark.parametrize("watermark", [0, -1, 3])
+    def test_snowflakeWatermarkParamsKeepNumericValues(self, monkeypatch, watermark):
+        import neurova.knowledge.enterprise.connectors_lakehouse as mod
+        from neurova.knowledge.enterprise.protocols import SourceCursor
+
+        requests = []
+
+        def fakeGet(url, headers=None, params=None, timeout=None):
+            requests.append(dict(params or {}))
+            return FakeHttpxResponse({"rows": [{"id": watermark + 1}]})
+
+        monkeypatch.setattr(mod.httpx, "get", fakeGet)
+        adapter = SnowflakeAdapter(
+            {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN",
+             "base_url": "https://sf.example", "query": "SELECT id FROM orders",
+             "watermark_column": "id"}, "sf-zero", "default")
+
+        cursor = SourceCursor(json.dumps({"watermark": watermark}))
+        asyncio.run(adapter.fetchBatch(cursor, 10))
+
+        assert requests[0]["watermark"] == watermark
+
+    def test_snowflakeShortFinalBatchReturnsCheckpoint(self, monkeypatch):
+        import neurova.knowledge.enterprise.connectors_lakehouse as mod
+
+        monkeypatch.setattr(
+            mod.httpx, "get",
+            lambda *args, **kwargs: FakeHttpxResponse({"rows": [{"id": 5}]}),
+        )
+        adapter = SnowflakeAdapter(
+            {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN",
+             "base_url": "https://sf.example", "query": "SELECT id FROM orders",
+             "watermark_column": "id"}, "sf-tail", "default")
+
+        batch = asyncio.run(adapter.fetchBatch(None, 10))
+
+        assert batch.hasMore is False
+        assert json.loads(batch.nextCursor.token)["watermark"] == 5
+
+    def test_snowflakeRepeatedWatermarkRaisesDiagnostic(self, monkeypatch):
+        import neurova.knowledge.enterprise.connectors_lakehouse as mod
+
+        monkeypatch.setattr(
+            mod.httpx, "get",
+            lambda *args, **kwargs: FakeHttpxResponse({"rows": [{"id": 0}]}),
+        )
+        adapter = SnowflakeAdapter(
+            {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN",
+             "base_url": "https://sf.example", "query": "SELECT id FROM orders",
+             "watermark_column": "id"}, "sf-loop", "default")
+        first = asyncio.run(adapter.fetchBatch(None, 1))
+
+        with pytest.raises(ValueError, match="水位未前进"):
+            asyncio.run(adapter.fetchBatch(first.nextCursor, 1))
+
+    @pytest.mark.parametrize("lastRow", [{}, {"id": None}, {"id": ""}, {"id": -2}])
+    def testInvalidWatermarkCannotEraseOrRewindCheckpoint(self, monkeypatch, lastRow):
+        import neurova.knowledge.enterprise.connectors_lakehouse as mod
+        from neurova.knowledge.enterprise.protocols import SourceCursor
+
+        monkeypatch.setattr(mod.httpx, "get",
+                            lambda *args, **kwargs: FakeHttpxResponse({"rows": [lastRow]}))
+        adapter = SnowflakeAdapter(
+            {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN",
+             "base_url": "https://sf.example", "query": "orders",
+             "watermark_column": "id"}, "sf-invalid", "default")
+        with pytest.raises(ValueError, match="水位"):
+            asyncio.run(adapter.fetchBatch(SourceCursor(json.dumps({"watermark": 0})), 1))
+
     def test_sapOdataSkiptoken(self, monkeypatch, tmp_path):
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
 

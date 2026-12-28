@@ -159,11 +159,14 @@ class SnowflakeAdapter(LakehouseRestAdapter):
         if not watermarkColumn:
             raise ValueError("snowflake 缺少 watermark_column（描述符）")
         params: Dict[str, Any] = {"q": sql, "limit": max(1, int(limit))}
+        previousWatermark: Any = None
         if cursor and getattr(cursor, "token", ""):
             try:
                 wm = json.loads(cursor.token).get("watermark")
-                if wm:
+                # 缺失/空值才视为无水位；数值 0 是合法水位，不能被真假值判断吞掉（E01）。
+                if wm is not None and wm != "":
                     params["watermark"] = wm
+                    previousWatermark = wm
             except (ValueError, TypeError):
                 pass
         try:
@@ -176,9 +179,32 @@ class SnowflakeAdapter(LakehouseRestAdapter):
             raise
         nextToken = ""
         if rows and watermarkColumn:
-            nextToken = json.dumps({"watermark": rows[-1].get(watermarkColumn, "")})
+            currentWatermark = rows[-1].get(watermarkColumn)
+            if currentWatermark is None or currentWatermark == "" or isinstance(currentWatermark, bool):
+                raise ValueError(
+                    "snowflake 水位缺失：末行缺少 watermark_column=%s，拒绝覆盖既有检查点"
+                    % watermarkColumn
+                )
+            if previousWatermark is not None:
+                try:
+                    previousNumber = float(previousWatermark)
+                    currentNumber = float(currentWatermark)
+                except (TypeError, ValueError):
+                    previousNumber = currentNumber = None
+                if previousNumber is not None:
+                    if currentNumber < previousNumber:
+                        raise ValueError(
+                            "snowflake 水位回退：%r < %r，拒绝倒回检查点"
+                            % (currentWatermark, previousWatermark)
+                        )
+                    if currentNumber == previousNumber:
+                        raise ValueError("snowflake 水位未前进（连续批次游标相同）")
+                elif str(previousWatermark) == str(currentWatermark):
+                    raise ValueError("snowflake 水位未前进（连续批次游标相同）")
+            nextToken = json.dumps({"watermark": currentWatermark})
         hasMore = len(rows) >= max(1, int(limit))
-        nextCursor = SourceCursor(token=nextToken) if hasMore and nextToken else None
+        # 末页也要返回最后一条水位，供注册表持久化本轮检查点（E02）。
+        nextCursor = SourceCursor(token=nextToken) if nextToken else None
         return ChangeBatch(rows=rows, nextCursor=nextCursor, hasMore=hasMore)
 
 
