@@ -83,8 +83,12 @@ class TestContextPoolConcurrencyFix:
 
         assert errors == [], f"并发 add_context 抛异常: {errors}"
 
-    def test_concurrent_clear_and_add(self):
-        """RED: 一个线程 clear()，另一个线程 add_context()，不应数据损坏"""
+    def test_concurrent_clear_and_add_keeps_state_consistent(self):
+        """RED: 一个线程 clear()，另一个线程 add_context()，不应数据损坏
+
+        与 repeated_clear_pressure 分开命名：本用例压 20 次 clear + 200 次 add，
+        并核对最终快照仍是自洽列表。
+        """
         pool = ContextPool(user_id="u1", agent_id="a1", max_size=10000)
         # 预填充
         for i in range(100):
@@ -194,11 +198,13 @@ class TestContextPoolConcurrencyFix:
 
         assert errors == [], f"build+add 并发抛异常: {errors}"
 
-    def test_concurrent_clear_and_add(self):
+    def test_concurrent_clear_and_add_repeated_clear_pressure(self):
         """RED: 并发整体重排（clear）与 add_context 不应数据损坏
 
         B6-10 批次 C：原用例让 `pool.dedup()` 承担"整体重排"的并发压力，而
         该出口零消费、已删净。仍未闭环的重排路径是 `clear`，并发压力改打在它身上。
+        与 keeps_state_consistent 分开命名：本用例压 10 次高频 clear（2ms 间隔）
+        + 100 次 add，保留独立的调度节奏。
         """
         pool = ContextPool(user_id="u1", agent_id="a1", max_size=10000)
         for i in range(30):
@@ -206,7 +212,7 @@ class TestContextPoolConcurrencyFix:
 
         errors = []
 
-        def dedup_worker():
+        def clear_worker():
             try:
                 for _ in range(10):
                     pool.clear()
@@ -222,7 +228,7 @@ class TestContextPoolConcurrencyFix:
             except Exception as e:
                 errors.append(e)
 
-        t1 = threading.Thread(target=dedup_worker)
+        t1 = threading.Thread(target=clear_worker)
         t2 = threading.Thread(target=add_worker)
         t1.start()
         t2.start()

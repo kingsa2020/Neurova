@@ -198,21 +198,6 @@ class TestGateDetectionScaleIsSingleSourced:
             assert redact_secrets(text) == sanitizeSensitive(
                 text, SUMMARY_RULES, "[REDACTED]"), text
 
-    def testSharedEngineIsTheOnlyThingBehindBothDoors(self):
-        """同表同引擎：护栏出口逐字等于「单源 ＋ 同一份投影 ＋ 同一个 token」。
-
-        只看"结果里没了原值"不够——那样调用方留一份自己的小抄也能蒙过。这一格比的是
-        **整串逐字相等**：护栏一旦还走自己那张表，两串必然在键表／值类／分隔符任一处分开。
-        """
-        corpus = tuple(t for _, t, _ in _SUMMARY_DOOR_LEAKS + _EVOLUTION_DOOR_LEAKS) + (
-            "use api_key=sk-abcd1234efgh5678ijkl to call",
-            "Authorization: Bearer xyz.abc.def123456",
-            "把报告转成 PDF 并放到 docs/ 目录",
-        )
-        for text in corpus:
-            assert redact_secrets(text) == sanitizeSensitive(
-                text, SUMMARY_RULES, "[REDACTED]"), text
-
     def testEvolutionGuardCarriesNoOwnRuleTable(self):
         """退役判据：护栏模块不得再有自编译规则（留第二份表＝未闭环）。
 
