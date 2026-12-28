@@ -81,7 +81,9 @@ def test_deprecated_market_shells_are_gone():
 
 
 #: 双前缀落点的**已知存量**（2026-10-22 现算，两条都来自 tasks_api 自述的
-#: `/v1/tasks` 表内前缀 × 模块 router 自带 `/tasks`；改它们是对外地址变更，另票）。
+#: `/v1/tasks` 表内前缀 × 模块 router 自带 `/tasks`）。
+#: H-08 已新增单段 `/api/v1/tasks/{task_id}`（含 `/move`、DELETE）并在旧路由标 deprecated；
+#: 旧双前缀处于兼容期仍注册在表内，故名单暂不缩小；待兼容期结束删除旧路由时一并改小/清空。
 _KNOWN_DOUBLE_SEGMENT_PATHS = {
     "/api/v1/tasks/tasks/{task_id}",
     "/api/v1/tasks/tasks/{task_id}/move",

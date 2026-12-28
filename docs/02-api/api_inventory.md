@@ -2,9 +2,9 @@
 
 <!-- API-INVENTORY:BEGIN -->
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
-> **快照日期**：2026-12-24
+> **快照日期**：2026-12-28
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1217 条；HTTP 操作 1421 个（DELETE 86 / GET 652 / PATCH 2 / POST 578 / PUT 103）。
+> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1220 条；HTTP 操作 1427 个（DELETE 88 / GET 653 / PATCH 2 / POST 579 / PUT 105）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
@@ -26,7 +26,7 @@
 | `NeurUI/src/api/modules/collaboration.ts` | `/collaboration`, `/neurflow`, `/projects` | **否** | 20 |
 | `NeurUI/src/api/modules/collaborationRoom.ts` | `/collaboration` | **否** | 2 |
 | `NeurUI/src/api/modules/computer.ts` | `/computer` | **否** | 4 |
-| `NeurUI/src/api/modules/console.ts` | `/audio`, `/console` | **否** | 13 |
+| `NeurUI/src/api/modules/console.ts` | `/audio`, `/console` | **否** | 14 |
 | `NeurUI/src/api/modules/context.ts` | `/context` | **否** | 5 |
 | `NeurUI/src/api/modules/cost.ts` | `/budgets`, `/cost-rollup` | **否** | 2 |
 | `NeurUI/src/api/modules/enhanced-users.ts` | `/enhanced-users` | 是 | 1 |
@@ -242,7 +242,7 @@
 | `/synonyms` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1217 条路径）
+## 六、OpenAPI 端点清单（1220 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -468,6 +468,7 @@
 | `/api/v1/computer/browser/type` | POST |
 | `/api/v1/computer/click` | POST |
 | `/api/v1/computer/command` | POST |
+| `/api/v1/computer/desktop/control-mode` | GET, POST |
 | `/api/v1/computer/desktop/emergency-resume` | POST |
 | `/api/v1/computer/desktop/emergency-stop` | POST |
 | `/api/v1/computer/desktop/foreground-grant` | POST |
@@ -1424,8 +1425,10 @@
 | `/api/v1/tasks/boards/{board_id}` | GET |
 | `/api/v1/tasks/boards/{board_id}/stats` | GET |
 | `/api/v1/tasks/boards/{board_id}/tasks` | GET, POST |
-| `/api/v1/tasks/tasks/{task_id}` | PUT |
+| `/api/v1/tasks/tasks/{task_id}` | DELETE, PUT |
 | `/api/v1/tasks/tasks/{task_id}/move` | PUT |
+| `/api/v1/tasks/{task_id}` | DELETE, PUT |
+| `/api/v1/tasks/{task_id}/move` | PUT |
 | `/api/v1/teams` | GET, POST |
 | `/api/v1/teams/{team_id}` | DELETE, GET, PUT |
 | `/api/v1/teams/{team_id}/members` | POST |

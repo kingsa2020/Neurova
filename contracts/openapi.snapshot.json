@@ -5305,6 +5305,50 @@
           "title": "DependencyExtractRequest",
           "type": "object"
         },
+        "DesktopControlModeRequest": {
+          "properties": {
+            "fallback_mode": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选租约到期回落档 view|background（禁 operate）",
+              "title": "Fallback Mode"
+            },
+            "mode": {
+              "description": "会话控制模式：view（只读观察）|background（终端/远程/设备）|operate（全量 GUI）",
+              "title": "Mode",
+              "type": "string"
+            },
+            "session_id": {
+              "description": "目标会话 id",
+              "title": "Session Id",
+              "type": "string"
+            },
+            "ttl_seconds": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选滑动租约秒数（缺省/0=不过期；到期自动回落 fallback）",
+              "title": "Ttl Seconds"
+            }
+          },
+          "required": [
+            "session_id",
+            "mode"
+          ],
+          "title": "DesktopControlModeRequest",
+          "type": "object"
+        },
         "DesktopControlRequest": {
           "properties": {
             "session_id": {
@@ -32786,6 +32830,95 @@
             }
           ],
           "summary": "Command",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/control-mode": {
+        "get": {
+          "description": "读取会话当前控制模式（RA-3；属主/admin）。",
+          "operationId": "desktop_control_mode_get_desktop_control_mode_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "session_id",
+              "required": true,
+              "schema": {
+                "title": "Session Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Control Mode Get",
+          "tags": [
+            "Computer API"
+          ]
+        },
+        "post": {
+          "description": "设置会话控制模式（RA-3；属主/admin）：view/background/operate + 可选滑动租约。",
+          "operationId": "desktop_control_mode_set_desktop_control_mode_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopControlModeRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Control Mode Set",
           "tags": [
             "Computer API"
           ]
@@ -90630,7 +90763,53 @@
         }
       },
       "/api/v1/tasks/tasks/{task_id}": {
+        "delete": {
+          "deprecated": true,
+          "description": "删除任务（H-08 补齐：原无 DELETE 路由，任务创建后无法移除）",
+          "operationId": "delete_task_tasks__task_id__delete",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "task_id",
+              "required": true,
+              "schema": {
+                "title": "Task Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Delete Task",
+          "tags": [
+            "Tasks API"
+          ]
+        },
         "put": {
+          "deprecated": true,
           "description": "更新任务",
           "operationId": "update_task_tasks__task_id__put",
           "parameters": [
@@ -90689,8 +90868,169 @@
       },
       "/api/v1/tasks/tasks/{task_id}/move": {
         "put": {
+          "deprecated": true,
           "description": "移动任务",
           "operationId": "move_task_tasks__task_id__move_put",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "task_id",
+              "required": true,
+              "schema": {
+                "title": "Task Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskMove"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/TaskInfo"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Move Task",
+          "tags": [
+            "Tasks API"
+          ]
+        }
+      },
+      "/api/v1/tasks/{task_id}": {
+        "delete": {
+          "description": "删除任务（H-08 补齐：原无 DELETE 路由，任务创建后无法移除）",
+          "operationId": "delete_task__task_id__delete",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "task_id",
+              "required": true,
+              "schema": {
+                "title": "Task Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Delete Task",
+          "tags": [
+            "Tasks API"
+          ]
+        },
+        "put": {
+          "description": "更新任务",
+          "operationId": "update_task__task_id__put",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "task_id",
+              "required": true,
+              "schema": {
+                "title": "Task Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/neurova__api__endpoints__tasks_api__TaskUpdate"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/TaskInfo"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Update Task",
+          "tags": [
+            "Tasks API"
+          ]
+        }
+      },
+      "/api/v1/tasks/{task_id}/move": {
+        "put": {
+          "description": "移动任务",
+          "operationId": "move_task__task_id__move_put",
           "parameters": [
             {
               "in": "path",

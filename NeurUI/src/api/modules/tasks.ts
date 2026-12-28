@@ -55,5 +55,5 @@ export function createTask(boardId: string, data: CreateTaskPayload) {
 
 /** Move a task to a new status. */
 export function moveTask(taskId: string, data: MoveTaskPayload) {
-  return api.put<Task>(`${BASE}/tasks/${taskId}/move`, data)
+  return api.put<Task>(`${BASE}/${taskId}/move`, data)
 }

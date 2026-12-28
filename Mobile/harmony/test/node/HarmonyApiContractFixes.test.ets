@@ -3,8 +3,8 @@
  *
  * - H-01：ScreenCaptureExecutor 必须从 @kit.ArkUI 导入 screenshot（@kit.ArkUIKit 不存在）；
  * - H-07：KnowledgeEnterpriseApi.health 必须 GET 后端 /health 端点（原为 POST → 405）；
- * - H-08：CollaborationApi 更新/移动任务路径必须匹配后端 /v1/tasks + /tasks/{id}
- *   的实际地址 /tasks/tasks/{id}（原 /tasks/{id} → /api/v1/tasks/{id} 404）。
+ * - H-08：后端已收口单段 /api/v1/tasks/{id}（旧双前缀 /tasks/tasks/{id} 留兼容期），
+ *   CollaborationApi 更新/移动任务路径必须走单段 /tasks/{id} 与 /tasks/{id}/move。
  */
 
 import { readFileSync } from 'node:fs';
@@ -31,10 +31,9 @@ check('H-07 企业源 health 使用 GET', healthBlock.indexOf('this.client.get<O
 check('H-07 企业源 health 不再 POST', healthBlock.indexOf('this.client.post<') < 0);
 
 const collabSrc = readSource('../../entry/src/main/ets/libs/api/modules/CollaborationApi.ets');
-check('H-08 更新任务路径为 /tasks/tasks/{id}',
-  collabSrc.indexOf('`/tasks/tasks/${taskId}`') >= 0 &&
-  collabSrc.indexOf('`/tasks/${taskId}`') < 0);
-check('H-08 移动任务路径为 /tasks/tasks/{id}/move',
-  collabSrc.indexOf('`/tasks/tasks/${taskId}/move`') >= 0);
-check('H-08 不再调用旧的 /tasks/{id}/move',
-  collabSrc.indexOf('`/tasks/${taskId}/move`') < 0);
+check('H-08 更新任务路径为单段 /tasks/{id}',
+  collabSrc.indexOf('`/tasks/${taskId}`') >= 0 &&
+  collabSrc.indexOf('`/tasks/tasks/${taskId}`') < 0);
+check('H-08 移动任务路径为单段 /tasks/{id}/move',
+  collabSrc.indexOf('`/tasks/${taskId}/move`') >= 0 &&
+  collabSrc.indexOf('`/tasks/tasks/${taskId}/move`') < 0);

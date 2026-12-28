@@ -77,6 +77,39 @@ class TestTasksContract:
         r = api.put(f"/api/v1/tasks/tasks/{tid}/move", json={"status": "done"})
         assert r.status_code == 200 and r.json()["status"] == "done"
 
+    def _createBoardTask(self, api):
+        bid = api.post("/api/v1/tasks/boards", json={"name": "b"}).json()["id"]
+        tid = api.post(f"/api/v1/tasks/boards/{bid}/tasks", json={"title": "t"}).json()["id"]
+        return bid, tid
+
+    def test_update_task_single_segment_route(self, api):
+        """H-08：单段 PUT /api/v1/tasks/{task_id} 必须可用。"""
+        _, tid = self._createBoardTask(api)
+        r = api.put(f"/api/v1/tasks/{tid}", json={"title": "renamed"})
+        assert r.status_code == 200, r.text
+        assert r.json()["title"] == "renamed"
+
+    def test_move_task_single_segment_route(self, api):
+        """H-08：单段 PUT /api/v1/tasks/{task_id}/move 必须可用。"""
+        _, tid = self._createBoardTask(api)
+        r = api.put(f"/api/v1/tasks/{tid}/move", json={"status": "done"})
+        assert r.status_code == 200, r.text
+        assert r.json()["status"] == "done"
+
+    def test_delete_task_single_segment_route(self, api):
+        """H-08：单段 DELETE /api/v1/tasks/{task_id} 必须可用。"""
+        bid, tid = self._createBoardTask(api)
+        r = api.delete(f"/api/v1/tasks/{tid}")
+        assert r.status_code == 200, r.text
+        assert api.get(f"/api/v1/tasks/boards/{bid}/tasks").json() == []
+
+    def test_legacy_double_prefix_routes_stay_compatible(self, api):
+        """H-08 兼容期：旧双前缀 /api/v1/tasks/tasks/... 三条路由仍可消费。"""
+        _, tid = self._createBoardTask(api)
+        assert api.put(f"/api/v1/tasks/tasks/{tid}", json={"title": "legacy"}).status_code == 200
+        assert api.put(f"/api/v1/tasks/tasks/{tid}/move", json={"status": "done"}).status_code == 200
+        assert api.delete(f"/api/v1/tasks/tasks/{tid}").status_code == 200
+
     def test_persistence_across_restart(self, api):
         bid = api.post("/api/v1/tasks/boards", json={"name": "持久板"}).json()["id"]
         api.post(f"/api/v1/tasks/boards/{bid}/tasks", json={"title": "t"})

@@ -7,9 +7,10 @@
 - GET    /v1/tasks/boards/{board_id}         获取看板详情
 - GET    /v1/tasks/boards/{board_id}/tasks   列出看板任务（2026-09-12 P5 补，FE 在调后端缺）
 - POST   /v1/tasks/boards/{board_id}/tasks   创建任务
-- PUT    /v1/tasks/tasks/{task_id}           更新任务
-- DELETE /v1/tasks/tasks/{task_id}           删除任务
-- PUT    /v1/tasks/tasks/{task_id}/move      移动任务
+- PUT    /v1/tasks/{task_id}                 更新任务（H-08 单段收口）
+- DELETE /v1/tasks/{task_id}                 删除任务（H-08 单段收口）
+- PUT    /v1/tasks/{task_id}/move            移动任务（H-08 单段收口）
+- 兼容期保留旧双前缀 /v1/tasks/tasks/{task_id}（含 /move），客户端迁移完成后移除
 - GET    /v1/tasks/boards/{board_id}/stats   获取看板统计
 
 2026-09-12 台账清剿 P5a：
@@ -378,7 +379,8 @@ async def create_task(
     return TaskInfo(**task)
 
 
-@router.put("/tasks/{task_id}", response_model=TaskInfo)
+@router.put("/{task_id}", response_model=TaskInfo)
+@router.put("/tasks/{task_id}", response_model=TaskInfo, deprecated=True)
 @json_store_mutation(lambda: _storeFile())
 async def update_task(
     task_id: str,
@@ -398,7 +400,8 @@ async def update_task(
     return TaskInfo(**task)
 
 
-@router.delete("/tasks/{task_id}")
+@router.delete("/{task_id}")
+@router.delete("/tasks/{task_id}", deprecated=True)
 @json_store_mutation(lambda: _storeFile())
 async def delete_task(
     task_id: str,
@@ -414,7 +417,8 @@ async def delete_task(
     return {"code": 0, "message": f"Task '{task_id}' deleted"}
 
 
-@router.put("/tasks/{task_id}/move", response_model=TaskInfo)
+@router.put("/{task_id}/move", response_model=TaskInfo)
+@router.put("/tasks/{task_id}/move", response_model=TaskInfo, deprecated=True)
 @json_store_mutation(lambda: _storeFile())
 async def move_task(
     task_id: str,
