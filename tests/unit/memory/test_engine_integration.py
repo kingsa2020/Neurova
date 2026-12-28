@@ -205,6 +205,69 @@ class TestManagerCompression:
             mgr._memories[mid].lifecycle_stage.value != "forgotten" for mid in low
         )
 
+    def testPlanAndExecutionRespectConfiguredGroupLimit(self, settings, tmp_path, request):
+        from neurova.cognitive_layers.memory_layer.compression import (
+            reset_memory_compressor,
+        )
+
+        settings.update(
+            {
+                "compression.importance_threshold": 0.05,
+                "compression.similarity_threshold": 0.3,
+                "compression.max_memories_per_group": 2,
+            }
+        )
+
+        def seedManager(agentId):
+            manager = _make_manager(tmp_path, agent_id=agentId)
+            memoryIds = [
+                manager.remember(
+                    f"团队周报 项目进度 完成登录模块 版本 v{i}",
+                    temperature=30.0,
+                    importance=1.0,
+                )
+                for i in range(6)
+            ]
+            return manager, memoryIds
+
+        reset_memory_compressor()
+        request.addfinalizer(reset_memory_compressor)
+        manager, memoryIds = seedManager("compression_limit")
+        request.addfinalizer(manager.close)
+        dryReport = manager.compress_low_value_memories(dry_run=True)
+        dryGroups = dryReport["groups"]
+        dryMemberIds = [
+            memberId for group in dryGroups for memberId in group["member_ids"]
+        ]
+
+        assert dryReport["candidates"] == 6
+        assert all(len(group["member_ids"]) <= 2 for group in dryGroups)
+        assert sorted(dryMemberIds) == sorted(memoryIds)
+        assert len(dryMemberIds) == len(set(dryMemberIds))
+
+        original = {mid: manager.get_memory(mid)["content"] for mid in memoryIds}
+        assert len(original) == 6
+        assert manager.get_deleted_memories() == []
+        executeReport = manager.compress_low_value_memories(dry_run=False)
+        assert executeReport["groups"] == dryGroups
+        assert executeReport["merged_count"] == 3
+        retained = {group["keep_id"] for group in dryGroups}
+        assert {m["id"] for m in manager.get_deleted_memories()} == set(memoryIds) - retained
+        for group in dryGroups:
+            expected = " | ".join(original[mid] for mid in group["member_ids"])
+            assert manager.get_memory(group["keep_id"])["content"] == expected
+        executeMemberIds = [
+            memberId
+            for group in executeReport["groups"]
+            for memberId in group["member_ids"]
+        ]
+
+        assert sorted(executeMemberIds) == sorted(memoryIds)
+        assert all(len(group["member_ids"]) <= 2 for group in executeReport["groups"])
+        assert {
+            frozenset(group["member_ids"]) for group in executeReport["groups"]
+        } == {frozenset(group["member_ids"]) for group in dryGroups}
+
 
 # ============================================================
 # 3. MoE L0 缓存上限（vector_search.cache_max_size）

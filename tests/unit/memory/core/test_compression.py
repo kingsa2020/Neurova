@@ -7,6 +7,9 @@ MemoryCompressor（记忆压缩）单元测试 — 按当前真实 API 重写
   CompressionResult: original_count/compressed_count/removed_count/merged_count/strategy/duration_ms/details
 """
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from neurova.cognitive_layers.memory_layer.compression import (
@@ -67,6 +70,72 @@ class TestSemanticCompression:
         result = compressor.compress([], strategy=CompressionStrategy.SEMANTIC)
         assert result.original_count == 0
         assert result.compressed_count == 0
+
+    @pytest.mark.parametrize("maxGroupSize, expectedMergedCount", [(1, 0), (2, 3), (10, 5)])
+    def testSemanticCompressionHonorsConfiguredGroupLimit(
+        self, maxGroupSize, expectedMergedCount
+    ):
+        compressor = MemoryCompressor(
+            config={"similarity_threshold": 0.7, "max_memories_per_group": 10}
+        )
+        memories = [_mem(i, "用户喜欢喝咖啡和茶") for i in range(6)]
+
+        result = compressor.compress(
+            memories,
+            strategy=CompressionStrategy.SEMANTIC,
+            max_group_size=maxGroupSize,
+        )
+
+        groups = result.details["groups"]
+        memberIds = [
+            memberId for group in groups for memberId in group["member_ids"]
+        ]
+        assert all(len(group["member_ids"]) <= maxGroupSize for group in groups)
+        if maxGroupSize == 1:
+            assert not groups
+        else:
+            assert groups
+            assert sorted(memberIds) == sorted(memory["id"] for memory in memories)
+            assert len(memberIds) == len(set(memberIds))
+        assert result.merged_count == expectedMergedCount
+
+    def testSemanticCompressionConcurrentBatchesMatchSerialResults(self):
+        from neurova.cognitive_layers.memory_layer.compression import get_memory_compressor
+
+        compressor = get_memory_compressor()
+        batchA = [_mem(f"a{i}", "用户喜欢喝咖啡和茶") for i in range(6)]
+        batchB = [_mem(f"b{i}", "山间清晨云雾弥漫") for i in range(4)]
+        expectedA = compressor.compress(batchA)
+        expectedB = compressor.compress(batchB)
+        assert (expectedA.merged_count, expectedB.merged_count) == (5, 3)
+        ready = threading.Event()
+        resume = threading.Event()
+
+        class PausingBatch(list):
+            """A 第一次遍历完正文后暂停，让 B 完成同一单例上的压缩。"""
+
+            def __iter__(self):
+                yield from super().__iter__()
+                ready.set()
+                assert resume.wait(10)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(compressor.compress, PausingBatch(batchA))
+            try:
+                assert ready.wait(5)
+                second = pool.submit(get_memory_compressor().compress, batchB)
+                resultB = second.result(timeout=5)
+            finally:
+                resume.set()
+            resultA = first.result(timeout=5)
+        assert resultA.details == expectedA.details
+        assert resultB.details == expectedB.details
+        assert (resultA.merged_count, resultB.merged_count) == (5, 3)
+
+    def testBatchWithoutIdsDoesNotShareVectors(self, compressor):
+        result = compressor.compress([{"content": "apple"}, {"content": "river"}])
+        assert result.details["groups"] == []
+        assert result.compressed_count == 2
 
 
 class TestAggregationCompression:

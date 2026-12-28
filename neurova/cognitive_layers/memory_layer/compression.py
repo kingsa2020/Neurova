@@ -90,11 +90,6 @@ class MemoryCompressor:
         self._importance_threshold = self._config.get("importance_threshold", 0.3)
         self._enable_llm_compression = self._config.get("enable_llm_compression", True)
 
-        # 缓存
-        self._tfidf_cache: Dict[str, Dict[str, float]] = {}
-        self._idf_cache: Dict[str, float] = {}
-        self._cache_lock = threading.RLock()
-
         logger.info("MemoryCompressor initialized")
 
     def compress(
@@ -267,11 +262,29 @@ class MemoryCompressor:
         original_count = len(memories)
         threshold = kwargs.get("threshold", self._similarity_threshold)
 
-        # 计算所有记忆的TF-IDF
-        self._compute_tfidf(memories)
+        # 按本批次构造 TF-IDF 向量（按位置索引，不共享状态）：并发批次互不覆盖，
+        # 缺 id 的记忆也不会挤到同一个键上冒充相同向量。
+        tfidfVectors, idf = self._build_batch_tfidf(memories)
 
         # 找到相似记忆组
-        similarity_groups = self._find_similarity_groups(memories, threshold)
+        similarity_groups = self._find_similarity_groups(
+            memories, threshold, tfidfVectors, idf
+        )
+        maxGroupSize = kwargs.get("max_group_size", self._max_memories_per_group)
+        try:
+            maxGroupSize = int(maxGroupSize)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("max_group_size must be a positive integer") from exc
+        if maxGroupSize < 1:
+            raise ValueError("max_group_size must be a positive integer")
+
+        # 相似关系先按完整连通组计算，再在生成写回计划前切成配置上限内的
+        # 子组。这样候选不会丢失，每个写回操作也不会超过单组容量。
+        similarity_groups = [
+            group[start : start + maxGroupSize]
+            for group in similarity_groups
+            for start in range(0, len(group), maxGroupSize)
+        ]
 
         # 合并相似记忆
         compressed_memories = []
@@ -310,27 +323,10 @@ class MemoryCompressor:
             details={
                 "similarity_threshold": threshold,
                 "groups_found": len(similarity_groups),
+                "max_group_size": maxGroupSize,
                 "groups": groups_detail,
             },
         )
-
-    def _semantic_compression_locked(
-        self,
-        memories: List[Dict[str, Any]],
-        **kwargs,
-    ) -> CompressionResult:
-        """
-        语义压缩（带锁版本）
-
-        Args:
-            memories: 记忆列表
-            **kwargs: 额外参数
-
-        Returns:
-            压缩结果
-        """
-        with self._cache_lock:
-            return self._semantic_compression(memories, **kwargs)
 
     def _memory_aggregation(
         self,
@@ -589,52 +585,29 @@ class MemoryCompressor:
 
         return result
 
-    def _compute_tfidf(self, memories: List[Dict[str, Any]]) -> None:
-        """
-        计算TF-IDF
-
-        Args:
-            memories: 记忆列表
-        """
-        with self._cache_lock:
-            # 清空缓存
-            self._tfidf_cache.clear()
-            self._idf_cache.clear()
-
-            # 计算TF
-            all_tokens = []
-            for memory in memories:
-                content = memory.get("content", "")
-                tokens = self._tokenize(content)
-                all_tokens.extend(tokens)
-
-                # 计算TF
-                tf = Counter(tokens)
-                total = len(tokens)
-                if total > 0:
-                    tf_normalized = {token: count / total for token, count in tf.items()}
-                else:
-                    tf_normalized = {}
-
-                memory_id = memory.get("id", "")
-                self._tfidf_cache[memory_id] = tf_normalized
-
-            # 计算IDF
-            doc_count = len(memories)
-            if doc_count == 0:
-                return
-
-            # 统计每个词出现在多少文档中
-            doc_freq = Counter()
-            for memory in memories:
-                memory_id = memory.get("id", "")
-                tokens = set(self._tfidf_cache.get(memory_id, {}).keys())
-                for token in tokens:
-                    doc_freq[token] += 1
-
-            # 计算IDF
-            for token, freq in doc_freq.items():
-                self._idf_cache[token] = math.log(doc_count / (freq + 1)) + 1
+    def _build_batch_tfidf(
+        self,
+        memories: List[Dict[str, Any]],
+    ) -> tuple[List[Dict[str, float]], Dict[str, float]]:
+        """按批次内位置构建 TF 与 IDF（纯局部状态，不落共享缓存）。"""
+        tfVectors: List[Dict[str, float]] = []
+        docFreq: Counter = Counter()
+        for memory in memories:
+            tokens = self._tokenize(str(memory.get("content", "") or ""))
+            total = len(tokens)
+            tf = (
+                {token: count / total for token, count in Counter(tokens).items()}
+                if total
+                else {}
+            )
+            tfVectors.append(tf)
+            docFreq.update(tf.keys())
+        docCount = len(memories)
+        idf = {
+            token: math.log(docCount / (freq + 1)) + 1
+            for token, freq in docFreq.items()
+        } if docCount else {}
+        return tfVectors, idf
 
     def _tokenize(self, text: str) -> List[str]:
         """
@@ -651,59 +624,30 @@ class MemoryCompressor:
         tokens = re.findall(r"\b\w+\b", text)
         return tokens
 
-    def _calculate_tfidf_similarity(
+    def _vectorSimilarity(
         self,
-        memory1: Dict[str, Any],
-        memory2: Dict[str, Any],
+        tf1: Dict[str, float],
+        tf2: Dict[str, float],
+        idf: Dict[str, float],
     ) -> float:
-        """
-        计算TF-IDF相似度
-
-        Args:
-            memory1: 记忆1
-            memory2: 记忆2
-
-        Returns:
-            相似度分数 (0-1)
-        """
-        memory1_id = memory1.get("id", "")
-        memory2_id = memory2.get("id", "")
-
-        tf1 = self._tfidf_cache.get(memory1_id, {})
-        tf2 = self._tfidf_cache.get(memory2_id, {})
-
+        """计算同一批次内两条 TF-IDF 向量的余弦相似度。"""
         if not tf1 or not tf2:
             return 0.0
-
-        # 计算TF-IDF向量
-        all_tokens = set(tf1.keys()) | set(tf2.keys())
-
-        vector1 = []
-        vector2 = []
-
-        for token in all_tokens:
-            idf = self._idf_cache.get(token, 1.0)
-            vector1.append(tf1.get(token, 0.0) * idf)
-            vector2.append(tf2.get(token, 0.0) * idf)
-
-        # 计算余弦相似度
+        allTokens = set(tf1) | set(tf2)
+        vector1 = [tf1.get(token, 0.0) * idf.get(token, 1.0) for token in allTokens]
+        vector2 = [tf2.get(token, 0.0) * idf.get(token, 1.0) for token in allTokens]
         return vector_math.cosineSimilarity(vector1, vector2)
 
     def _find_similarity_groups(
         self,
         memories: List[Dict[str, Any]],
         threshold: float,
+        tfidfVectors: Optional[List[Dict[str, float]]] = None,
+        idf: Optional[Dict[str, float]] = None,
     ) -> List[List[Dict[str, Any]]]:
-        """
-        找到相似记忆组
-
-        Args:
-            memories: 记忆列表
-            threshold: 相似度阈值
-
-        Returns:
-            相似记忆组列表
-        """
+        """找到相似记忆组（相似度基于本批次按位置索引的 TF-IDF 向量）。"""
+        if tfidfVectors is None or idf is None:
+            tfidfVectors, idf = self._build_batch_tfidf(memories)
         n = len(memories)
         visited = [False] * n
         groups = []
@@ -726,9 +670,10 @@ class MemoryCompressor:
                     if visited[j]:
                         continue
 
-                    similarity = self._calculate_tfidf_similarity(
-                        memories[idx],
-                        memories[j],
+                    similarity = self._vectorSimilarity(
+                        tfidfVectors[idx],
+                        tfidfVectors[j],
+                        idf,
                     )
 
                     if similarity >= threshold:
@@ -944,16 +889,13 @@ class MemoryCompressor:
         Returns:
             统计信息字典
         """
-        with self._cache_lock:
-            return {
-                "tfidf_cache_size": len(self._tfidf_cache),
-                "idf_cache_size": len(self._idf_cache),
-                "similarity_threshold": self._similarity_threshold,
-                "max_memories_per_group": self._max_memories_per_group,
-                "time_window_hours": self._time_window_hours,
-                "importance_threshold": self._importance_threshold,
-                "enable_llm_compression": self._enable_llm_compression,
-            }
+        return {
+            "similarity_threshold": self._similarity_threshold,
+            "max_memories_per_group": self._max_memories_per_group,
+            "time_window_hours": self._time_window_hours,
+            "importance_threshold": self._importance_threshold,
+            "enable_llm_compression": self._enable_llm_compression,
+        }
 
 
 # 全局单例
