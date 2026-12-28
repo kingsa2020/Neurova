@@ -13,6 +13,15 @@ from datetime import datetime, timezone
 from typing import Any
 
 
+def formatSrtTimestamp(seconds: float) -> str:
+    """秒数 → SRT 时间戳（`00:00:00,000`，毫秒四舍五入）。SRT 导出唯一实现。"""
+    millis = int(round(float(seconds) * 1000))
+    h, rem = divmod(millis, 3600000)
+    m, rem = divmod(rem, 60000)
+    s, ms = divmod(rem, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
 def nowIso(moment: Any = None, *, timespec: str = "auto") -> str:
     """UTC ISO-8601 时间戳唯一实现（与历史 ``_now``/``_now_iso`` 同语义）。
 

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 from neurova.core.logger import get_logger
+from neurova.core.time_utils import formatSrtTimestamp
 from neurova.llm.generators.runtime import GENERATION_OUTPUT_DIR as _GEN_OUTPUT_DIR
 from .models import NodeDefinition
 from .external_api import ImageGenClient, VideoGenClient, PublishPlatformClient
@@ -421,15 +422,6 @@ def _get_tts_manager():
     except (ImportError, AttributeError):
         logger.debug("TTS 管理器未可用")
         return None
-
-
-def _fmt_srt_ts(seconds: float) -> str:
-    """将秒数格式化为 SRT 时间戳（00:00:00,000）"""
-    millis = int(round(seconds * 1000))
-    h, rem = divmod(millis, 3600000)
-    m, rem = divmod(rem, 60000)
-    s, ms = divmod(rem, 1000)
-    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
 # ==================== 节点执行器 ====================
@@ -857,7 +849,7 @@ async def exec_subtitle_gen(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict
     srt_lines = []
     for e in entries:
         srt_lines.append(str(e["index"]))
-        srt_lines.append(f"{_fmt_srt_ts(e['start'])} --> {_fmt_srt_ts(e['end'])}")
+        srt_lines.append(f"{formatSrtTimestamp(e['start'])} --> {formatSrtTimestamp(e['end'])}")
         srt_lines.append(e["text"])
         srt_lines.append("")
     subtitle = "\n".join(srt_lines)

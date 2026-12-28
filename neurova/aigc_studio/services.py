@@ -23,6 +23,7 @@ from neurova.aigc_studio.llm import (
 )
 from neurova.aigc_studio.store import RUN_DONE, RUN_DONE_WITH_FALLBACK
 from neurova.core.logger import get_logger
+from neurova.core.time_utils import formatSrtTimestamp
 
 logger = get_logger(__name__)
 
@@ -781,14 +782,6 @@ async def _synthesize_to_file(text: str, voice: str) -> str:
 # ── Phase 04：合并导出 ────────────────────────────────────────────────────
 
 
-def _fmt_srt_ts(seconds: float) -> str:
-    millis = int(round(seconds * 1000))
-    h, rem = divmod(millis, 3600000)
-    m, rem = divmod(rem, 60000)
-    s, ms = divmod(rem, 1000)
-    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
-
-
 def build_srt(shots: List[Dict[str, Any]]) -> str:
     lines = []
     start = 0.0
@@ -797,7 +790,7 @@ def build_srt(shots: List[Dict[str, Any]]) -> str:
         if not text:
             continue
         end = start + max(2.0, float(sb.get("duration") or 3))
-        lines += [str(i), f"{_fmt_srt_ts(start)} --> {_fmt_srt_ts(end)}", text, ""]
+        lines += [str(i), f"{formatSrtTimestamp(start)} --> {formatSrtTimestamp(end)}", text, ""]
         start = end
     return "\n".join(lines)
 
