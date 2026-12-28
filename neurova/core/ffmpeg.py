@@ -17,6 +17,7 @@ manifest 诚实降级（见 collaboration/neurflow/drama_nodes.py）。
 """
 from __future__ import annotations
 
+import array
 import asyncio
 import hashlib
 import os
@@ -26,6 +27,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import List, Optional
 
@@ -439,40 +441,92 @@ def encodeVoiceAmr(input_path, output_path, timeout: int = 60) -> "tuple[bool, s
     return True, "", _parseDurationMs(stderr)
 
 
+_WAVEFORM_SAMPLE_RATE = 8000
+_WAVEFORM_BUCKET_SAMPLES = 800  # 100ms @8k 单声道 s16le
+_WAVEFORM_CHUNK_BYTES = 64 * 1024
+
+
 def audioWaveform(input_path, maxPoints: int = 256, timeout: int = 60) -> bytes:
     """生成 Discord 语音消息的 waveform（每 100ms 至多 1 字节，最多 256 点）。
 
     解码为 8k 单声道 s16le 后按桶取峰值幅度映射为 0-255 字节；ffmpeg 不可得
     或解码失败返回 b""（调用方诚实失败，不伪造波形）。
+
+    解码流按固定块增量读取（Popen stdout 流式，不把整段 PCM 一次性
+    capture_output 进内存——1h 音频约 57MB）；按 100ms（800 采样）聚峰值桶，
+    桶数超过 maxPoints 时再等分合并到 maxPoints 个。超时由看门狗计时器 kill
+    子进程，字节跨块未对齐时用残余缓冲拼接。
     """
     ffmpeg = resolve_ffmpeg_path()
     if not ffmpeg:
         return b""
     cmd = [ffmpeg, "-v", "error", "-i", str(input_path),
-           "-ac", "1", "-ar", "8000", "-f", "s16le", "-"]
+           "-ac", "1", "-ar", str(_WAVEFORM_SAMPLE_RATE), "-f", "s16le", "-"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except Exception:  # noqa: BLE001
         return b""
-    raw = proc.stdout or b""
-    if proc.returncode != 0 or len(raw) < 2:
-        return b""
-    import array
 
-    samples = array.array("h")
-    samples.frombytes(raw[: len(raw) // 2 * 2])
-    total = len(samples)
-    if total <= 0:
+    timedOut = False
+
+    def _killOnTimeout() -> None:
+        nonlocal timedOut
+        timedOut = True
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001 - 进程可能已退出
+            pass
+
+    watchdog = threading.Timer(timeout, _killOnTimeout) if timeout and timeout > 0 else None
+    if watchdog is not None:
+        watchdog.daemon = True
+        watchdog.start()
+
+    peaks: List[int] = []
+    pending = b""
+    bucketPeak = 0
+    bucketSamples = 0
+    try:
+        stdout = proc.stdout
+        while True:
+            chunk = stdout.read(_WAVEFORM_CHUNK_BYTES) if stdout is not None else b""
+            if not chunk:
+                break
+            buf = pending + chunk
+            usable = len(buf) // 2 * 2
+            pending = buf[usable:]
+            if not usable:
+                continue
+            samples = array.array("h")
+            samples.frombytes(buf[:usable])
+            for value in samples:
+                mag = -value if value < 0 else value
+                if mag > bucketPeak:
+                    bucketPeak = mag
+                bucketSamples += 1
+                if bucketSamples >= _WAVEFORM_BUCKET_SAMPLES:
+                    peaks.append(bucketPeak)
+                    bucketPeak = 0
+                    bucketSamples = 0
+    finally:
+        if watchdog is not None:
+            watchdog.cancel()
+        try:
+            if proc.stdout is not None:
+                proc.stdout.close()
+        except Exception:  # noqa: BLE001 - 关闭管道失败不影响结果判定
+            pass
+    returncode = proc.wait()
+    if bucketSamples > 0:
+        peaks.append(bucketPeak)
+    if timedOut or returncode != 0 or not peaks:
         return b""
-    buckets = min(maxPoints, max(1, (total + 799) // 800))
-    out = bytearray()
-    for i in range(buckets):
-        start = i * total // buckets
-        end = max(start + 1, (i + 1) * total // buckets)
-        peak = 0
-        for value in samples[start:end]:
-            mag = -value if value < 0 else value
-            if mag > peak:
-                peak = mag
-        out.append(min(255, int(peak * 255 / 32768)))
-    return bytes(out)
+    if maxPoints > 0 and len(peaks) > maxPoints:
+        total = len(peaks)
+        peaks = [
+            max(peaks[i * total // maxPoints:(i + 1) * total // maxPoints] or [0])
+            for i in range(maxPoints)
+        ]
+    elif maxPoints <= 0:
+        return b""
+    return bytes(min(255, int(peak * 255 / 32768)) for peak in peaks)

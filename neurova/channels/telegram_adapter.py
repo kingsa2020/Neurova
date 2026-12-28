@@ -401,22 +401,23 @@ class TelegramAdapter(
             if not ok:
                 logger.warning("Telegram 语音转码失败（%s）: %s", os.path.basename(file_path), err)
                 return None
-            with open(opusPath, "rb") as f:
-                audioBytes = f.read()
             form = {"chat_id": str(chat_id)}
             if durationMs > 0:
                 form["duration"] = str(max(1, int(round(durationMs / 1000))))
             url = f"{self.API_BASE}/bot{self.bot_token}/sendVoice"
 
             def _post():
-                callKwargs = {
-                    "data": form,
-                    "files": {"voice": ("voice.ogg", audioBytes, "audio/ogg")},
-                    "timeout": 60,
-                }
-                if self._proxies:
-                    callKwargs["proxies"] = self._proxies
-                return requests.post(url, **callKwargs)
+                # 传打开的文件对象由 requests 流式读上传，不把整段 OGG 读成 bytes
+                # 进内存（长语音整文件 read 与波形整段 PCM 同属全量内存问题）。
+                with open(opusPath, "rb") as voiceFile:
+                    callKwargs = {
+                        "data": form,
+                        "files": {"voice": ("voice.ogg", voiceFile, "audio/ogg")},
+                        "timeout": 60,
+                    }
+                    if self._proxies:
+                        callKwargs["proxies"] = self._proxies
+                    return requests.post(url, **callKwargs)
 
             resp = await asyncio.to_thread(_post)
             if resp.status_code != 200:

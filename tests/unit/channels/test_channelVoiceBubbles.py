@@ -74,7 +74,12 @@ class TestTelegramVoiceBubble:
 
         def fakePost(url, **kwargs):
             captured["url"] = url
-            captured.update(kwargs)
+            fileName, voiceFile, mime = kwargs["files"]["voice"]
+            captured["voiceFileObj"] = voiceFile
+            captured["voiceFileName"] = fileName
+            captured["voiceMime"] = mime
+            captured["voiceBytes"] = voiceFile.read() if hasattr(voiceFile, "read") else voiceFile
+            captured.update({k: v for k, v in kwargs.items() if k != "files"})
             return _Resp(200, {"ok": True, "result": {"message_id": 778}})
 
         monkeypatch.setattr("neurova.core.ffmpeg.encodeVoiceOpus", fakeEncode, raising=False)
@@ -88,8 +93,12 @@ class TestTelegramVoiceBubble:
         assert captured["url"] == "https://api.telegram.org/bottok/sendVoice"
         assert captured["data"]["chat_id"] == "123"
         assert captured["data"]["duration"] == "1"
-        fileName, fileBytes, mime = captured["files"]["voice"]
-        assert fileName.endswith(".ogg") and fileBytes == b"OggS-tg-voice" and mime.startswith("audio/")
+        assert captured["voiceFileName"].endswith(".ogg") and captured["voiceMime"].startswith("audio/")
+        assert captured["voiceBytes"] == b"OggS-tg-voice"
+        assert not isinstance(captured["voiceFileObj"], (bytes, bytearray)), (
+            "语音上传不得整文件读成 bytes 进内存，应传文件对象由 requests 流式读取"
+        )
+        assert hasattr(captured["voiceFileObj"], "read")
         assert not pathlib.Path(captured["out"]).exists(), "临时 opus 文件未清理"
 
     @pytest.mark.asyncio

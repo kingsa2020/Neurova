@@ -152,15 +152,52 @@ class TestAudioWaveform:
         pcm = array.array("h", [0, 32767, -32768, 0] * 1000)  # 4000 samples @8k = 0.5s
         raw = pcm.tobytes()
 
-        def fake_run(cmd, **kw):
-            return type("P", (), {"returncode": 0, "stdout": raw})()
+        class ChunkedStdout:
+            def __init__(self, data, maxChunk):
+                self._data = bytes(data)
+                self._pos = 0
+                self._maxChunk = maxChunk
+                self.readSizes = []
+
+            def read(self, n=-1):
+                self.readSizes.append(n)
+                if self._pos >= len(self._data):
+                    return b""
+                limit = n if n and n > 0 else len(self._data)
+                take = min(len(self._data) - self._pos, limit, self._maxChunk)
+                out = self._data[self._pos:self._pos + take]
+                self._pos += take
+                return out
+
+            def close(self):
+                pass
+
+        streams = []
+
+        class FakePopen:
+            def __init__(self, cmd, **kw):
+                self.kw = kw
+                # 奇数块宽（7 字节）检验跨块采样的字节对齐
+                self.stdout = ChunkedStdout(raw, 7)
+                streams.append(self.stdout)
+                self.returncode = 0
+
+            def wait(self):
+                return self.returncode
+
+            def kill(self):
+                self.returncode = -9
 
         monkeypatch.setattr(ff, "resolve_ffmpeg_path", lambda preferred="": "/x/ffmpeg")
-        monkeypatch.setattr(ff.subprocess, "run", fake_run)
+        monkeypatch.setattr(ff.subprocess, "Popen", FakePopen)
         wave_bytes = ff.audioWaveform(str(tmp_path / "a.wav"), maxPoints=256)
         assert 1 <= len(wave_bytes) <= 256
         assert all(0 <= b <= 255 for b in wave_bytes)
         assert max(wave_bytes) > 200, "峰值未反映 PCM 幅度"
+        reads = streams[0].readSizes
+        assert reads and all(0 < n <= 65536 for n in reads), (
+            f"未按块读取 PCM（capture_output 全量载入）: {reads[:5]}"
+        )
 
     def test_missingFfmpegReturnsEmpty(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ff, "resolve_ffmpeg_path", lambda preferred="": "")
