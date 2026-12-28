@@ -31,6 +31,9 @@ from neurova.computer_use import effect_check
 from neurova.computer_use import fast_batch as _fast_batch
 from neurova.computer_use import frame_cache
 from neurova.computer_use.fast_batch import FAST_ACTIONS, FastPlan, FastStep
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
 
 __all__ = [
     "StepRefusal",
@@ -137,15 +140,17 @@ def _preStepStop(tenantId: str, sessionKey: str, targetWindowTitle: Optional[str
         token = _ct.getTurnCancelToken()
         if token is not None and token.cancelled():
             return "cancelled"
-    except Exception:  # noqa: BLE001 - 取消令牌不可读不臆造停止
-        pass
+    except Exception as exc:  # noqa: BLE001 - 安全护栏不可判定时 fail-closed
+        logger.warning("取消令牌读取失败，按拒绝执行处理: %s", exc, exc_info=True)
+        return "cancel_guard_error"
     try:
         from neurova.computer_use import desktop_pause
 
         if desktop_pause.checkPaused(tenantId, sessionKey):
             return "paused"
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001 - 安全护栏不可判定时 fail-closed
+        logger.warning("暂停位读取失败，按拒绝执行处理: %s", exc, exc_info=True)
+        return "pause_guard_error"
     try:
         from neurova.computer_use import delivery_policy
 
@@ -154,8 +159,9 @@ def _preStepStop(tenantId: str, sessionKey: str, targetWindowTitle: Optional[str
         )
         if not decision.get("allowed") and str(decision.get("code") or "") == "user_control":
             return "user_control"
-    except Exception:  # noqa: BLE001 - 在场探测故障不阻断（Stop/cancel 仍生效）
-        pass
+    except Exception as exc:  # noqa: BLE001 - 安全护栏不可判定时 fail-closed
+        logger.warning("在场/接管探测失败，按拒绝执行处理: %s", exc, exc_info=True)
+        return "user_control_guard_error"
     return ""
 
 
@@ -192,6 +198,8 @@ def _authorizationRefusal(decision: Any) -> Dict[str, Any]:
 
 
 def _nextHint(stopReason: str, needsObservation: bool) -> str:
+    if stopReason in ("cancel_guard_error", "pause_guard_error", "user_control_guard_error"):
+        return "安全护栏不可用，已拒绝执行剩余步骤；待护栏恢复后重新授权再继续，不要重放已执行步骤"
     if stopReason in ("cancelled", "paused", "user_control", "authorization_missing"):
         return "已停止剩余步骤；待恢复/重新授权后再继续，不要重放已执行步骤"
     if stopReason == "suspected_noop":
@@ -262,8 +270,8 @@ def _recordStepLedger(
             actionId=f"{plan.digest[:12]}-{step.index}",
             target=target,
         )
-    except Exception:  # noqa: BLE001 - 账本写入失败不改变执行结果
-        pass
+    except Exception as exc:  # noqa: BLE001 - 账本写入失败不改变执行结果
+        logger.warning("步骤审计账本写入失败（tool=%s）: %s", step.tool, exc, exc_info=True)
 
 
 def _fastFramesEnabled() -> bool:
@@ -477,8 +485,8 @@ async def runFastPlan(
             if useFrames:
                 try:
                     await asyncio.sleep(frame_cache.settleSeconds())
-                except Exception:  # noqa: BLE001 - settle 等待失败不阻断核验
-                    pass
+                except Exception as exc:  # noqa: BLE001 - settle 等待失败不阻断核验
+                    logger.debug("步骤后 settle 等待失败，继续核验: %s", exc, exc_info=True)
                 afterFrame = await _captureStepFrame(
                     frameScope, frameManager, "fast_step_after"
                 )
@@ -564,10 +572,11 @@ async def runFastPlan(
             sessionKey=sessionKey,
             ledgerSessionKey=ledgerSessionKey,
         )
-    except Exception:  # noqa: BLE001 - 状态护栏失败不阻断执行结果
-        pass
+    except Exception as exc:  # noqa: BLE001 - 状态护栏失败不阻断执行结果
+        logger.warning("任务状态护栏更新失败: %s", exc, exc_info=True)
 
     # 自动断路器：按 (tenant, model) 滚动统计 fast 失败/未核实率（A1 单源）
+    modelName = ""
     try:
         modelName = str((getattr(decision, "profile", None) or {}).get("model") or "")
         if modelName:
@@ -578,6 +587,9 @@ async def runFastPlan(
                 unverified=batchEffect in ("unverifiable", "suspected_noop", "outcome_unknown"),
                 latencyMs=(time.perf_counter() - startedAt) * 1000.0,
             )
-    except Exception:  # noqa: BLE001 - 断路器记账失败不影响结果
-        pass
+    except Exception as exc:  # noqa: BLE001 - 断路器记账失败不影响结果
+        logger.warning(
+            "fast 自动断路器记账失败（tenant=%s, model=%s）: %s",
+            tenantId, modelName, exc, exc_info=True,
+        )
     return envelope
