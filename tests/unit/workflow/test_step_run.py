@@ -89,8 +89,8 @@ class TestStepRunEndpoint:
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
 
-        from neurova.api import auth as _auth  # noqa: F401
         from neurova.api.endpoints import neurflow_api
+        from tests.auth_headers import bearerHeaders
         from neurova.collaboration.neurflow.models import (
             WorkflowDefinition, WorkflowNode, WorkflowEdge, WorkflowStatus,
         )
@@ -113,8 +113,18 @@ class TestStepRunEndpoint:
 
         app = FastAPI()
         app.include_router(neurflow_api.router, prefix="/api/v1/neurflow")
-        app.dependency_overrides[neurflow_api.get_current_user_or_default] = lambda: {"user_id": "u1"}
-        return TestClient(app)
+        return TestClient(app, headers=bearerHeaders("u1"))
+
+    def testUnauthenticatedStepRun(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from neurova.api.endpoints import neurflow_api
+
+        app = FastAPI()
+        app.include_router(neurflow_api.router, prefix="/api/v1/neurflow")
+        response = TestClient(app).post("/api/v1/neurflow/workflows/wf_ep/step-run",
+                               json={"node_id": "s"})
+        assert response.status_code == 401
 
     def test_endpoint_roundtrip(self, client):
         resp = client.post("/api/v1/neurflow/workflows/wf_ep/step-run",
