@@ -123,7 +123,6 @@ async def runScriptedWorkflowSubprocess(
         lastSeq = 0
         proc.stdin.write(
             (json.dumps({"type": "start", "script": script,
-                         "replayCalls": replayCalls,
                          "safeBuiltins": list(SAFE_BUILTINS.keys())},
                         ensure_ascii=False) + "\n").encode("utf-8")
         )

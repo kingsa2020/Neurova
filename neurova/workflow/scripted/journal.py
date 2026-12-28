@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 from pathlib import Path
 from typing import Any, Dict, List
 
-from neurova.core.atomic_io import atomic_write_text, path_lock
+from neurova.core.atomic_io import path_lock
 
 
 class WorkflowJournal:
@@ -26,18 +27,25 @@ class WorkflowJournal:
         self._lock = threading.RLock()
 
     def append(self, row: Dict[str, Any]) -> None:
-        """在路径锁内读改写整份 JSONL；崩溃不留半行，写失败向上抛。"""
+        """在路径锁内追加单行 JSONL；写失败向上抛，崩溃留下的半行由后续追加补齐。"""
+        payload = (json.dumps(row, ensure_ascii=False, default=str) + "\n").encode("utf-8")
         with self._lock, path_lock(self.path):
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            needsSeparator = False
             try:
-                existing = self.path.read_text(encoding="utf-8", errors="replace")
+                with self.path.open("rb") as probe:
+                    probe.seek(0, os.SEEK_END)
+                    if probe.tell() > 0:
+                        probe.seek(-1, os.SEEK_END)
+                        needsSeparator = probe.read(1) != b"\n"
             except FileNotFoundError:
-                existing = ""
-            separator = "\n" if existing and not existing.endswith("\n") else ""
-            atomic_write_text(
-                self.path,
-                existing + separator + json.dumps(row, ensure_ascii=False, default=str) + "\n",
-            )
+                needsSeparator = False
+            with self.path.open("ab") as handle:
+                if needsSeparator:
+                    handle.write(b"\n")
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
 
     def readRows(self) -> List[Dict[str, Any]]:
         rows: List[Dict[str, Any]] = []

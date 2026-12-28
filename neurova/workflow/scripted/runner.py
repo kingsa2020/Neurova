@@ -1,8 +1,7 @@
 """子进程侧 runner（P3-14）：受限脚本在独立进程执行，ctx 经 NDJSON 桥接。
 
 协议（stdin/stdout 每行一个 JSON，UTF-8）：
-- 父 → 子首行：``{"type":"start","script":...,"replayCalls":[...],
-  "safeBuiltins":[...]}``；
+- 父 → 子首行：``{"type":"start","script":...,"safeBuiltins":[...]}``；
 - 子 → 父：``{"type":"callTool","seq":n,"name":...,"params":{...}}``（等待父回
   ``{"type":"callResult","seq":n,"result":...}``）；``{"type":"log",...}``/
   ``{"type":"setVar",...}``（fire-and-forget，父侧 journal）；
@@ -119,7 +118,6 @@ async def _amain() -> None:
     bridge.start()
 
     script: Optional[str] = None
-    replayCalls: List[Dict[str, Any]] = []
     safeNames: List[str] = []
     while script is None:
         raw = await bridge.nextLine()
@@ -131,7 +129,6 @@ async def _amain() -> None:
             continue
         if msg.get("type") == "start":
             script = str(msg.get("script") or "")
-            replayCalls = list(msg.get("replayCalls") or [])
             safeNames = list(msg.get("safeBuiltins") or [])
 
     import builtins as _builtinModule

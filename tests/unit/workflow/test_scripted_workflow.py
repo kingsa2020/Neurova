@@ -3,6 +3,7 @@
 """
 
 import asyncio
+import hashlib
 import json
 import uuid
 from unittest.mock import MagicMock
@@ -217,6 +218,87 @@ class TestEngine:
         assert result["success"] is True
         assert result["replayed_calls"] == 0
         assert liveCalls == ["t1"]
+
+
+class TestW06StartFrameAndJournal:
+    def testStartFrameDropsReplayCalls(self, monkeypatch):
+        import neurova.workflow.scripted.engine as engineMod
+
+        written = []
+        lines = [
+            (json.dumps({"type": "callTool", "seq": 1, "name": "t1", "params": {}}) + "\n").encode(),
+            (json.dumps({"type": "done", "success": True, "logs": [], "vars": {}}) + "\n").encode(),
+        ]
+
+        class FakeStdin:
+            def write(self, data):
+                written.append(data)
+
+            async def drain(self):
+                return None
+
+        class FakeStdout:
+            def __init__(self):
+                self._lines = list(lines)
+
+            async def readline(self):
+                return self._lines.pop(0) if self._lines else b""
+
+        class FakeProc:
+            def __init__(self):
+                self.stdin = FakeStdin()
+                self.stdout = FakeStdout()
+                self.stderr = None
+                self.returncode = None
+
+            async def wait(self):
+                self.returncode = 0
+                return 0
+
+            def kill(self):
+                self.returncode = -9
+
+        async def fakeCreate(*args, **kwargs):
+            return FakeProc()
+
+        monkeypatch.setattr(engineMod.asyncio, "create_subprocess_exec", fakeCreate)
+        script = "async def main(ctx):\n    await ctx.callTool('t1', {})\n"
+        resumeRows = [{
+            "seq": 1, "kind": "callTool", "name": "t1", "params": {},
+            "result": {"ok": True},
+            "scriptHash": hashlib.sha256(script.encode("utf-8")).hexdigest(),
+        }]
+        result = asyncio.run(engineMod.runScriptedWorkflowSubprocess(
+            script, lambda n, p: None, resumeRows=resumeRows))
+        assert result["success"] is True
+        assert result["replayed_calls"] == 1
+        startFrame = json.loads(written[0].decode("utf-8").splitlines()[0])
+        assert "replayCalls" not in startFrame, "子进程不消费 replayCalls，启动帧不得重复传输历史"
+        assert set(startFrame) == {"type", "script", "safeBuiltins"}
+
+    def testJournalAppendStreamsWithoutWholeFileRewrite(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("NEUROVA_DATA_DIR", str(tmp_path))
+        journal = WorkflowJournal("w06-stream")
+        journal.path.parent.mkdir(parents=True, exist_ok=True)
+        seed = [{"seq": i, "kind": "log", "message": "x" * 200} for i in range(200)]
+        journal.path.write_text(
+            "".join(json.dumps(row) + "\n" for row in seed), encoding="utf-8")
+        beforeSize = journal.path.stat().st_size
+        pathClass = type(journal.path)
+
+        originalReadText = pathClass.read_text
+
+        def forbiddenReadText(self, *args, **kwargs):
+            raise AssertionError("append 不应整份读回日志再原子重写")
+
+        monkeypatch.setattr(pathClass, "read_text", forbiddenReadText)
+        row = {"seq": 999, "kind": "log", "message": "tail"}
+        journal.append(row)
+        expectedLine = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
+        assert journal.path.stat().st_size == beforeSize + len(expectedLine)
+        monkeypatch.setattr(pathClass, "read_text", originalReadText)
+        rows = journal.readRows()
+        assert len(rows) == 201 and rows[-1] == row
 
 
 class TestWorkflowToolRunIsolation:
