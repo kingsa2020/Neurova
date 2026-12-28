@@ -1381,6 +1381,28 @@ mod runtime_extract_tests {
 mod manifest_contract_tests {
     use super::*;
 
+    fn temp_root(tag: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static SEQ: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "neurova-manifest-{}-{}-{}",
+            tag,
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn layout_at(root: &std::path::Path) -> RuntimeLayout {
+        RuntimeLayout {
+            root: root.to_path_buf(),
+            python: root.join("runtime/python/python.exe"),
+            node: root.join("runtime/node/node.exe"),
+        }
+    }
+
     /// 直读真清单验一次反序列化。清单字段与 ModelEntry 错位时，运行期表现是
     /// 「models/MANIFEST.json 不存在」，静态检查只能证明字段名对得上，证明不了
     /// 类型也对——所以这里编译期取文件、跑期解析，才算把契约钉住。
@@ -1389,8 +1411,75 @@ mod manifest_contract_tests {
         const REAL: &str = include_str!("../../../models/MANIFEST.json");
         let manifest: ModelManifest =
             serde_json::from_str(REAL).expect("models/MANIFEST.json 与 ModelEntry 契约不一致");
-        assert!(manifest.models.iter().any(|m| m.required));
+        assert!(!manifest.models.is_empty(), "模型清单不应为空");
+        let mut ids: Vec<&str> = manifest.models.iter().map(|m| m.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), manifest.models.len(), "模型 id 必须唯一");
         assert!(manifest.models.iter().all(|m| m.path.starts_with("models/")),
             "清单 path 必须自带 models/ 前缀（is_model_ready 按 root 拼）");
     }
+
+    /// 当前发布口径：四个模型全部可选（首启后台预取，缺席不阻塞）。
+    /// 可选模型目录全缺失时 is_model_ready 必须为 true，且缺失列表不得含 models。
+    #[test]
+    fn optional_models_missing_do_not_block_models_ready() {
+        const REAL: &str = include_str!("../../../models/MANIFEST.json");
+        let manifest: ModelManifest =
+            serde_json::from_str(REAL).expect("真清单解析失败");
+        assert!(
+            manifest.models.iter().all(|m| !m.required),
+            "当前清单若新增必需项，必须同步补齐缺件恢复并更新本用例"
+        );
+
+        let root = temp_root("optional");
+        std::fs::create_dir_all(root.join("models")).unwrap();
+        std::fs::write(root.join("models/MANIFEST.json"), REAL).unwrap();
+        let layout = layout_at(&root);
+
+        assert!(is_model_ready(&layout), "可选模型全部缺席时不得判未就绪");
+        assert!(
+            !get_missing(&layout).contains(&"models".into()),
+            "可选模型缺席不得进入缺失组件列表"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 必需模型缺席必须判未就绪并进入缺失列表；按清单 path 补齐目录与文件后
+    /// 同一布局恢复就绪（缺件可由用户/下载通道补齐的恢复路径）。
+    #[test]
+    fn missing_required_model_blocks_until_files_are_supplied() {
+        const REAL: &str = include_str!("../../../models/MANIFEST.json");
+        let mut manifest: ModelManifest =
+            serde_json::from_str(REAL).expect("真清单解析失败");
+        let target = manifest.models.first_mut().expect("真清单至少一个模型");
+        let model_id = target.id.clone();
+        target.required = true;
+        let target_path = std::path::PathBuf::from(target.path.clone());
+
+        let root = temp_root("required");
+        std::fs::create_dir_all(root.join("models")).unwrap();
+        std::fs::write(
+            root.join("models/MANIFEST.json"),
+            serde_json::to_string(&manifest).unwrap(),
+        )
+        .unwrap();
+        let layout = layout_at(&root);
+        assert!(!is_model_ready(&layout), "必需模型 {model_id} 缺席必须判未就绪");
+        assert!(
+            get_missing(&layout).contains(&"models".into()),
+            "必需模型缺席必须进入缺失组件列表"
+        );
+
+        let land_path = root.join(target_path);
+        std::fs::create_dir_all(&land_path).unwrap();
+        std::fs::write(land_path.join("model.onnx"), b"x").unwrap();
+        assert!(is_model_ready(&layout), "补齐必需模型文件后应恢复就绪");
+        assert!(
+            !get_missing(&layout).contains(&"models".into()),
+            "补齐后缺失列表不应再含 models"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }
