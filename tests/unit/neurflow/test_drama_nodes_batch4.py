@@ -81,58 +81,62 @@ class TestStoryboardLLM:
 
 
 class TestVoiceOverTTS:
+    class Speech:
+        audio_media_type = "audio/mpeg"
+        engine_name = "edge-tts"
+
+        async def synthesize(self, text, *, voice, language, speed):
+            if text == "空段":
+                return b""
+            if text == "失败":
+                raise RuntimeError("音频生成失败")
+            return b"ID3" + text.encode()
+
     @pytest.mark.asyncio
     async def test_synth_audio_files(self, monkeypatch, tmp_path):
-        class FakeTTS:
-            async def synthesize(self, text, voice="", language="", rate=1.0):
-                return b"RIFFfake"
+        from pathlib import Path
+        from neurova.llm.generators import runtime
 
-        monkeypatch.setattr(dn, "_get_tts_manager", lambda: FakeTTS())
-        from neurova.llm.generators import runtime as gen_runtime
-
-        async def fake_persist_bytes(data, ext, task_id, index, out_dir=None):
-            p = tmp_path / f"vo_{index}.{ext}"
-            p.write_bytes(data)
-            return str(p)
-
-        monkeypatch.setattr(gen_runtime, "persist_bytes", fake_persist_bytes)
-
-        result = await dn.exec_voice_over({"lines": "你好世界\n第二句台词"}, {})
+        monkeypatch.setattr(runtime, "GENERATION_OUTPUT_DIR", tmp_path)
+        result = await dn.exec_voice_over(
+            {"lines": "你好世界\n第二句台词"}, {"tts_manager": self.Speech()})
         out = result["output"]
         assert len(out["audio_paths"]) == 2
-        assert out["audio_paths"][0]["url"].startswith("/api/v1/generation/files/")
+        for item in out["audio_paths"]:
+            path = Path(item["path"])
+            assert path.suffix == ".mp3"
+            assert path.read_bytes() == b"ID3" + item["line"].encode()
+            assert item["url"] == "/api/v1/generation/files/" + path.name
         assert out["voiceover_error"] == ""
 
     @pytest.mark.asyncio
-    async def test_batch_shots_uses_narration(self, monkeypatch, tmp_path):
-        class FakeTTS:
-            async def synthesize(self, text, voice="", language="", rate=1.0):
-                return b"RIFF"
-
-        monkeypatch.setattr(dn, "_get_tts_manager", lambda: FakeTTS())
-        from neurova.llm.generators import runtime as gen_runtime
-
-        async def fake_persist_bytes(data, ext, task_id, index, out_dir=None):
-            p = tmp_path / f"vo_{index}.wav"
-            p.write_bytes(data)
-            return str(p)
-
-        monkeypatch.setattr(gen_runtime, "persist_bytes", fake_persist_bytes)
+    async def test_batch_shots_uses_narration(self):
         shots = [{"narration": "旁白一", "description": "d1"},
                  {"narration": "旁白二", "description": "d2"}]
-        result = await dn.exec_voice_over({"shots": shots}, {})
+        result = await dn.exec_voice_over({"shots": shots}, {"tts_manager": self.Speech()})
         out = result["output"]
         assert [a["line"] for a in out["audio_paths"]] == ["旁白一", "旁白二"]
         assert len(out["audio_paths"]) == 2
 
     @pytest.mark.asyncio
-    async def test_tts_unavailable_honest_flag(self, monkeypatch):
-        monkeypatch.setattr(dn, "_get_tts_manager", lambda: None)
-        result = await dn.exec_voice_over({"lines": "台词"}, {})
-        out = result["output"]
+    async def testPartialAndEmptyVoiceover(self):
+        for lines, indices, status in [
+            ("空段\n成功\n失败", [2], "partial"), ("空段", [], "text_only")
+        ]:
+            output = (await dn.exec_voice_over(
+                {"lines": lines}, {"tts_manager": self.Speech()}))["output"]
+            assert output["audio_status"] == status
+            assert output["voiceover_error"]
+            assert [item["index"] for item in output["audio_paths"]] == indices
+            assert output["lines"] == lines.splitlines()
+
+    @pytest.mark.asyncio
+    async def test_tts_unavailable_honest_flag(self):
+        out = (await dn.exec_voice_over({"lines": "台词"}, {}))["output"]
         assert out["audio_paths"] == []
         assert "TTS" in out["voiceover_error"]
-        assert out["lines"] == ["台词"]  # 台词整理输出保持向后兼容
+        assert out["lines"] == ["台词"]
+        assert out["audio_status"] == "text_only"
 
 
 # ── 3. scene-gen 实测协议单源 ──────────────────────────────────────────────

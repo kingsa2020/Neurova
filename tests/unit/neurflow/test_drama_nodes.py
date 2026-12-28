@@ -218,25 +218,37 @@ class TestDramaExecutors:
     @pytest.mark.asyncio
     async def test_exec_tts_success(self):
         """TTS 应返回音频与时长"""
-        mock_tts = MagicMock()
-        mock_tts.synthesize = AsyncMock(return_value=b"audio_data")
-        with patch("neurova.collaboration.neurflow.drama_nodes._get_tts_manager", return_value=mock_tts):
-            config = {"text": "你好，世界！", "voice": "female", "language": "zh"}
-            ctx = {}
-            result = await exec_tts(config, ctx)
+        from pathlib import Path
+        from neurova.tts.manager import TTSConfig, TTSManager
+
+        speech = TTSManager(TTSConfig(engine="mock", fallback_chain=["mock"], lazy_release=False))
+        assert await speech.initialize()
+        try:
+            result = await exec_tts({"text": "语音节点测试"}, {"tts_manager": speech})
             assert result["status"] == "success"
-            assert "output" in result
-            assert "duration" in result["output"]
+            output = result["output"]
+            assert output["duration"] > 0
+            assert output["audio"].startswith("/api/v1/generation/files/")
+            assert Path(output["path"]).read_bytes().startswith(b"RIFF")
+            assert output["engine"] == "mock"
+        finally:
+            await speech.shutdown()
 
     @pytest.mark.asyncio
     async def test_exec_tts_without_tts(self):
-        """无 TTS 时应返回错误"""
-        with patch("neurova.collaboration.neurflow.drama_nodes._get_tts_manager", return_value=None):
-            config = {"text": "你好，世界！", "voice": "female"}
-            ctx = {}
-            result = await exec_tts(config, ctx)
-            assert result["status"] == "failed"
-            assert "error" in result
+        result = await exec_tts({"text": "你好，世界！"}, {})
+        assert result["status"] == "failed"
+        assert "TTS" in result["error"]
+
+    @pytest.mark.asyncio
+    async def testEmptyAudioFailsInsteadOfReportingSuccess(self):
+        class SilentEngine:
+            async def synthesize(self, text, **kwargs):
+                return b""
+
+        result = await exec_tts({"text": "没有音频"}, {"tts_manager": SilentEngine()})
+        assert result["status"] == "failed"
+        assert "空音频" in result["error"]
 
     @pytest.mark.asyncio
     async def test_exec_short_drama_script_via_llm(self):

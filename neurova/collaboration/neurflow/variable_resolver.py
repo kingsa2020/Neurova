@@ -56,6 +56,8 @@ class ResolutionContext:
     context_pool: Optional[Any] = None
     emotion_module: Optional[Any] = None
     crystallizer: Optional[Any] = None
+    # 语音依赖（TTSManager / 兼容引擎对象）：由执行入口注入，节点经上下文取用
+    tts_manager: Optional[Any] = None
 
 
 @dataclass

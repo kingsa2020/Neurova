@@ -397,6 +397,7 @@ class WorkflowExecutor:
         context_pool: Optional[Any] = None,
         emotion_module: Optional[Any] = None,
         crystallizer: Optional[Any] = None,
+        tts_manager: Optional[Any] = None,
         session_id: Optional[str] = None,
         instance: Optional[ExecutionInstance] = None,
         subflow_depth: int = 0,
@@ -481,6 +482,7 @@ class WorkflowExecutor:
             context_pool=context_pool,
             emotion_module=emotion_module,
             crystallizer=crystallizer,
+            tts_manager=tts_manager,
         )
 
         # P2 遗留①：subflow harness 注入（depth/chain/loader/递归 executor）
@@ -493,6 +495,7 @@ class WorkflowExecutor:
             context_pool=context_pool,
             emotion_module=emotion_module,
             crystallizer=crystallizer,
+            tts_manager=tts_manager,
             subflow_loader=subflow_loader,
         )
 
@@ -831,6 +834,7 @@ class WorkflowExecutor:
                     "context_pool": resolution_context.context_pool,
                     "emotion_module": resolution_context.emotion_module,
                     "crystallizer": resolution_context.crystallizer,
+                    "tts_manager": resolution_context.tts_manager,
                     "variable_resolver": self._variable_resolver,
                     "resolution_context": resolution_context,
                     # 遗留 C：merge all 策略需要知道期望上游全集
@@ -1421,6 +1425,7 @@ class WorkflowExecutor:
         upstream_outputs: Optional[Dict[str, Any]] = None,
         inputs: Optional[Dict[str, Any]] = None,
         user_id: Optional[str] = None,
+        tts_manager: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """单节点试跑。
 
@@ -1465,6 +1470,7 @@ class WorkflowExecutor:
                     },
                     "variables": dict(inputs or {}),
                     "user_id": user_id or "",
+                    "tts_manager": tts_manager,
                 }
                 config = dict(node.config or {})
                 result = await self._execute_node(node, config, context)

@@ -413,15 +413,51 @@ DRAMA_NODES: List[Dict[str, Any]] = [
 # ==================== 辅助函数 ====================
 
 
-def _get_tts_manager():
-    """获取 TTS 管理器实例"""
-    try:
-        from neurova.tts.manager import get_tts_manager
+def _get_tts_manager(ctx: Dict[str, Any] | None = None):
+    """获取 TTS 管理器实例：工作流上下文显式注入优先，其次当前 Agent 实例。"""
+    if isinstance(ctx, dict) and ctx.get("tts_manager") is not None:
+        return ctx["tts_manager"]
+    agent = _get_agent()
+    if agent is not None:
+        manager = getattr(agent, "tts_manager", None)
+        if manager is not None:
+            return manager
+    logger.debug("TTS 管理器未可用")
+    return None
 
-        return get_tts_manager()
-    except (ImportError, AttributeError):
-        logger.debug("TTS 管理器未可用")
-        return None
+
+_AUDIO_MEDIA_EXT: Dict[str, str] = {
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/wave": "wav",
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+    "audio/ogg": "ogg",
+    "audio/flac": "flac",
+    "audio/mp4": "m4a",
+    "audio/aac": "aac",
+}
+
+
+def _audioExtension(tts: Any) -> str:
+    """按 TTS 引擎声明的媒体类型推导落盘扩展名（缺省 wav）。"""
+    media_type = getattr(tts, "audio_media_type", "") or ""
+    if not isinstance(media_type, str):
+        media_type = ""
+    return _AUDIO_MEDIA_EXT.get(media_type.split(";")[0].strip().lower(), "wav")
+
+
+def _ttsEngineName(tts: Any) -> str:
+    """读取 TTS 引擎名（属性优先，其次接口方法）。"""
+    name = getattr(tts, "engine_name", None)
+    if not name:
+        getter = getattr(tts, "get_engine_name", None)
+        if callable(getter):
+            try:
+                name = getter()
+            except Exception:  # noqa: BLE001 — 引擎名仅作读数展示
+                name = None
+    return str(name or "")
 
 
 # ==================== 节点执行器 ====================
@@ -785,29 +821,42 @@ async def exec_voice_over(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[s
     duration = round(max(1.0, char_count / 4.0), 2)
 
     audio_paths: List[Dict[str, Any]] = []
-    voiceover_error = ""
-    tts = _get_tts_manager()
+    voiceover_errors: List[str] = []
+    tts = _get_tts_manager(ctx)
     if tts is None:
-        voiceover_error = "TTS 引擎不可用，仅输出台词文本（未合成音频）"
+        voiceover_errors.append("TTS 引擎不可用，仅输出台词文本（未合成音频）")
     else:
         import uuid as _uuid
 
         from neurova.llm.generators.runtime import local_url_for, persist_bytes
 
+        audio_ext = _audioExtension(tts)
         for i, line in enumerate(line_list):
             try:
-                audio = await tts.synthesize(line, voice=voice, language=language, rate=1.0)
-                if audio:
-                    task_id = _uuid.uuid4().hex[:16]
-                    path = await persist_bytes(audio, "wav", task_id, 0)
-                    audio_paths.append({
-                        "line": line, "index": i + 1,
-                        "path": path, "url": local_url_for(path),
-                        "duration": round(max(1.0, len(line) / 4.0), 2),
-                    })
+                audio = await tts.synthesize(
+                    line, voice=voice, language=language, speed=1.0
+                )
+                if not audio:
+                    logger.warning("旁白合成返回空音频（第 %d 段）", i + 1)
+                    voiceover_errors.append(f"第 {i + 1} 段旁白为空音频（未落盘）")
+                    continue
+                task_id = _uuid.uuid4().hex[:16]
+                path = await persist_bytes(audio, audio_ext, task_id, 0)
+                audio_paths.append({
+                    "line": line, "index": i + 1,
+                    "path": path, "url": local_url_for(path),
+                    "duration": round(max(1.0, len(line) / 4.0), 2),
+                })
             except Exception as e:  # noqa: BLE001 — 单段失败诚实记录，不假成功
                 logger.warning("旁白合成失败（第 %d 段）: %s", i + 1, e)
-                voiceover_error = f"部分旁白合成失败: {str(e)[:200]}"
+                voiceover_errors.append(f"第 {i + 1} 段旁白合成失败: {str(e)[:200]}")
+
+    if not audio_paths:
+        audio_status = "text_only"
+    elif len(audio_paths) < len(line_list):
+        audio_status = "partial"
+    else:
+        audio_status = "complete"
 
     return {
         "status": "success",
@@ -818,7 +867,8 @@ async def exec_voice_over(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[s
             "language": language,
             "estimated_chars_per_sec": 4.0,
             "audio_paths": audio_paths,
-            "voiceover_error": voiceover_error,
+            "audio_status": audio_status,
+            "voiceover_error": "; ".join(voiceover_errors),
         },
     }
 
@@ -1079,7 +1129,7 @@ async def exec_tts(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any
     if not text:
         return {"status": "failed", "error": "缺少待合成文本", "output": None}
 
-    tts = _get_tts_manager()
+    tts = _get_tts_manager(ctx)
     if tts is None:
         return {"status": "failed", "error": "TTS 引擎不可用", "output": None}
 
@@ -1088,17 +1138,32 @@ async def exec_tts(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any
             text,
             voice=voice,
             language=language,
-            rate=speed,
+            speed=speed,
         )
+        if not audio:
+            return {
+                "status": "failed",
+                "error": "TTS 合成返回空音频（0 字节）",
+                "output": None,
+            }
+        import uuid as _uuid
+
+        from neurova.llm.generators.runtime import local_url_for, persist_bytes
+
+        task_id = _uuid.uuid4().hex[:16]
+        path = await persist_bytes(audio, _audioExtension(tts), task_id, 0)
         duration = round(max(1.0, len(text) / 4.0), 2)
         return {
             "status": "success",
             "output": {
-                "audio": audio,
+                "audio": local_url_for(path),
+                "url": local_url_for(path),
+                "path": path,
                 "duration": duration,
                 "voice": voice,
                 "speed": speed,
                 "language": language,
+                "engine": _ttsEngineName(tts),
             },
         }
     except Exception as e:

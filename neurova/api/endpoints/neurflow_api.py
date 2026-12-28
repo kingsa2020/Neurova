@@ -428,6 +428,7 @@ async def execute_workflow(
     context_pool = None
     emotion_module = None
     crystallizer = None
+    tts_manager = None
 
     # 尝试获取 Agent 实例：优先使用指定的 agent_id，否则尝试默认
     agent = None
@@ -458,6 +459,7 @@ async def execute_workflow(
         if memory_manager:
             emotion_module = getattr(memory_manager, "_emotion_module", None)
         crystallizer = getattr(agent, "crystallizer", None)
+        tts_manager = getattr(agent, "tts_manager", None)
 
     # 降级机制：当 Agent 不可用时，创建默认实例
     # memory_manager
@@ -530,6 +532,7 @@ async def execute_workflow(
                 context_pool=context_pool,
                 emotion_module=emotion_module,
                 crystallizer=crystallizer,
+                tts_manager=tts_manager,
                 instance=instance,
             )
             try:
@@ -556,6 +559,7 @@ async def execute_workflow(
         context_pool=context_pool,
         emotion_module=emotion_module,
         crystallizer=crystallizer,
+        tts_manager=tts_manager,
     )
 
     # 保存执行实例
@@ -1714,6 +1718,8 @@ async def step_run_node(
     if not any(n.id == body.node_id for n in workflow.nodes):
         raise HTTPException(status_code=404, detail=f"节点不存在: {body.node_id}")
 
+    agent = get_agent_instance(defaultAgentId())
+    tts_manager = getattr(agent, "tts_manager", None) if agent is not None else None
     executor = get_workflow_executor()
     try:
         result = await executor.step_run(
@@ -1722,6 +1728,7 @@ async def step_run_node(
             upstream_outputs=body.upstream_outputs or {},
             inputs=body.inputs or {},
             user_id=str(current_user.get("user_id") or "") or None,
+            tts_manager=tts_manager,
         )
     except Exception as e:  # noqa: BLE001 — 引擎异常转失败信封
         result = {"status": "failed", "error": str(e), "duration_ms": 0.0}
