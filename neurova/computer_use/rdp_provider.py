@@ -56,7 +56,9 @@ class GuestAgentDirectProvider(SessionProvider):
         host = str(ep["host"])
         port = int(ep.get("port") or 8765)
         token = str(ep.get("token") or "")
-        logger.info("GuestAgent 直连会话: %s → %s:%s", user_id, host, port)
+        # host/port 来自凭据分桶，属凭据派生值，不进日志（CodeQL #791
+        # py/clear-text-logging-sensitive-data）；只记 user_id 作为定位锚点。
+        logger.info("GuestAgent 直连会话已建立: %s", user_id)
         return DesktopSession(
             session_id=f"rdp-{user_id}-{host}-{uuid.uuid4().hex[:8]}",
             base_url=f"http://{host}:{port}",
@@ -66,7 +68,8 @@ class GuestAgentDirectProvider(SessionProvider):
 
     def destroy(self, session: DesktopSession) -> None:
         # 绝不关停/改动用户既有机器——仅释放本侧引用
-        logger.debug("GuestAgent 直连会话归还（不触碰远端）: %s", session.session_id)
+        # session_id 内嵌凭据派生 host，同样不落日志；只记 user_id。
+        logger.debug("GuestAgent 直连会话归还（不触碰远端）: %s", session.user_id)
 
 
 #: 历史名别名（同一对象，不并存第二份实现）

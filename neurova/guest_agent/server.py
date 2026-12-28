@@ -442,8 +442,15 @@ def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str
             return _finish({"success": False, "error": f"guest agent 未知动作: {kind}",
                             "status": "unsupported"})
         except Exception as e:  # noqa: BLE001 — guest 语义：错误也回结构化
+            # 明细进服务端日志，响应只留异常类名 + 稳定 code，避免异常原文
+            # （内部路径/参数）经 /action 回给外部调用方（CodeQL #790
+            # py/stack-trace-exposure）。
             logger.warning("guest agent 动作 %s 失败: %s", kind, e)
-            return _finish({"success": False, "error": str(e)})
+            return _finish({
+                "success": False,
+                "error": f"guest agent 动作执行失败（{type(e).__name__}）",
+                "code": "backend_error",
+            })
 
     return app
 

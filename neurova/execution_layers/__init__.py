@@ -328,10 +328,13 @@ class LocalExecutor(ExecutionRuntime):
             )
 
         except Exception as e:
+            # 执行异常明细进日志，结果只回异常类名：error 会随 shell 工具/guest
+            # /action 回给调用方，原文含内部路径（CodeQL #789 py/stack-trace-exposure）。
+            logger.error("%s 执行失败: %s", type(self).__name__, e)
             duration_ms = (time.time() - start_time) * 1000
             return ExecutionResult(
                 success=False,
-                error=str(e),
+                error=type(e).__name__,
                 duration_ms=duration_ms,
             )
 
@@ -493,10 +496,13 @@ class DockerExecutor(ExecutionRuntime):
             )
 
         except Exception as e:
+            # 执行异常明细进日志，结果只回异常类名：error 会随 shell 工具/guest
+            # /action 回给调用方，原文含内部路径（CodeQL #789 py/stack-trace-exposure）。
+            logger.error("%s 执行失败: %s", type(self).__name__, e)
             duration_ms = (time.time() - start_time) * 1000
             return ExecutionResult(
                 success=False,
-                error=str(e),
+                error=type(e).__name__,
                 duration_ms=duration_ms,
             )
         finally:

@@ -309,12 +309,16 @@ class SessionManager(SessionRepository):
         UnknownAgentError——读路径永不建目录。这是 data/ 顶层"只长 agent 根
         与保留名"的单点闸（审计 2026-11-24 RISK 2-6 的根修）。
         """
-        effective_agent_id = agent_id or "default"
+        from neurova.core.agent_workspaces import _resolve_agent_id, get_agent_sessions_dir
+
+        # 注入根（测试/多实例/NEUROVA_SESSIONS_DIR）此前直接拼 effective_agent_id，
+        # 绕过了 agent_id 白名单与保留名拒绝，`../x` 可让会话目录越出注入根
+        # （CodeQL #792 py/path-injection）。统一先在 _resolve_agent_id 归一校验：
+        # 空归 default，非法形态/保留名抛 ValueError。
+        effective_agent_id = _resolve_agent_id(agent_id)
         if self._sessions_dir is not None:
             agent_dir = self._sessions_dir if getattr(self, "_exact_agent_dir", False) else self._sessions_dir / effective_agent_id
         else:
-            from neurova.core.agent_workspaces import get_agent_sessions_dir
-
             agent_dir = get_agent_sessions_dir(effective_agent_id)
         if create:
             self._ensure_agent_dir_writable(effective_agent_id, agent_dir)

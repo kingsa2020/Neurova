@@ -897,8 +897,13 @@ class ComputerUseManager:
                     exec_result = await runtime.execShell(
                         command, timeout=timeout, cwd=cwd, env=env
                     )
+                # 执行层异常返回的 exit_code 为 None；归一到 -1，保证 shell 失败结果
+                # 始终是结构化整数返回码（guest /action 据此判成败，不回 TypeError）。
+                exitCode = exec_result.exit_code
+                if exitCode is None:
+                    exitCode = -1
                 payload: typing.Dict[str, typing.Any] = {
-                    "returncode": exec_result.exit_code,
+                    "returncode": exitCode,
                     "stdout": exec_result.stdout or "",
                     "stderr": exec_result.stderr or "",
                     "runtime": runtime_type,
@@ -916,8 +921,10 @@ class ComputerUseManager:
             finally:
                 await runtime.stop()
         except Exception as e:
+            # 明细进日志，响应只回异常类名：异常原文经 guest /action 回给远端
+            # 调用方会泄露内部路径与参数（CodeQL #789 py/stack-trace-exposure）。
             logger.error("Shell 命令执行失败: %s", e)
-            return {"returncode": -1, "error": str(e)}
+            return {"returncode": -1, "error": f"shell 执行失败（{type(e).__name__}）"}
 
     async def browser_navigate(self, url: str, generation: int = None) -> typing.Dict[str, typing.Any]:
         """浏览器导航（导航使活动 tab 快照事实失效 → generation 递增）"""

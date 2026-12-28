@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
 
 """
 渠道管理 API 端点
@@ -231,9 +230,20 @@ def _wecomEncryptOf(xmlText: str) -> str:
 
     真正的投递仍走 `WeComAdapter.handle_callback`，它自己按安全口径解析 XML（限大小、
     拒 DOCTYPE/ENTITY）并再核一次签名；这里读到的东西不决定投递，放宽不了任何一道门。
+
+    提取走线性查找（首个子串 + 其后首个闭合标签，等价于跨行惰性匹配）——正则
+    `.*?` 在缺少闭合标签且重复 `<Encrypt>` 开标签的输入上会多项式回溯（CodeQL #793
+    py/polynomial-redos），这里不依赖正则引擎的回溯。
     """
-    match = re.search(r"<Encrypt>(.*?)</Encrypt>", xmlText, re.S)
-    return match.group(1) if match else ""
+    openTag, closeTag = "<Encrypt>", "</Encrypt>"
+    start = xmlText.find(openTag)
+    if start < 0:
+        return ""
+    start += len(openTag)
+    end = xmlText.find(closeTag, start)
+    if end < 0:
+        return ""
+    return xmlText[start:end]
 
 
 def _qclawCallbackToken(queryParams, headers) -> str:
