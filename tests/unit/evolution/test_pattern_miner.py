@@ -328,13 +328,12 @@ class TestMiningStatsFromProjection:
     循环上，直接把 SSE 的 done 拖后 ~56s。
     """
 
-    def test_mine_does_not_fullRescanPerPattern(self, monkeypatch):
+    def test_mine_does_not_fullRescanPerPattern(self):
         from neurova.evolution.pattern_miner import PatternMiner
 
-        def _forbidden(self, pattern):
-            raise AssertionError(f"逐模式全量回扫仍在生效: {pattern}")
-
-        monkeypatch.setattr(PatternMiner, "_pattern_stats", _forbidden)
+        # 逐模式回扫的旧三函数已按教义第 7/8 条退役；若有人复活任一入口即红
+        for retired in ("_pattern_stats", "_count_pattern_support", "_is_subsequence"):
+            assert not hasattr(PatternMiner, retired), f"已退役的逐模式回扫实现复活: {retired}"
 
         miner = PatternMiner(min_support=2, min_length=2)
         miner.add_sequence(make_sequence(["a", "b", "c"]), success=True)

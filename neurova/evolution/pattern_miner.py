@@ -236,9 +236,10 @@ class PatternMiner(PersistedStateMixin):
         使用 PrefixSpan 算法挖掘频繁模式
 
         支持度与客观成功率都在**投影数据库**上这一趟算出（`_projected_stats`）——
-        原实现每个候选模式都回调 `_pattern_stats` 回扫全部原始序列，实测
+        原实现每个候选模式都逐模式回扫全部原始序列，实测
         （135 序列 / 442k 模式）耗时 38.7s；投影库统计把每层扩展收敛为
         当前投影子集一趟扫描，语义不变（支持度＝含该模式的序列数）。
+        逐模式回扫的旧实现已退役，只保留投影库这一条计算路径。
         """
         entries = list(zip(self._sequences, self._outcomes))
         if not entries:
@@ -353,57 +354,3 @@ class PatternMiner(PersistedStateMixin):
                 patterns.extend(sub_patterns)
 
         return patterns
-
-    def _pattern_stats(self, pattern: List[str]) -> Tuple[int, Optional[float]]:
-        """模式的支持度与客观成功率（一趟扫描，两者共用"含该模式的序列"这一域）。
-
-        成功率 = 这些序列结果位的 `wins/(wins+losses)`；None 只出现在一个客观结果
-        都没有时 —— 那是"无证据"，不是"全失败"（0.0）也不是中性票（0.5）。
-        """
-        support = wins = losses = 0
-        for seq, outcome in zip(self._sequences, self._outcomes):
-            if not self._is_subsequence(pattern, seq):
-                continue
-            support += 1
-            if outcome is True:
-                wins += 1
-            elif outcome is False:
-                losses += 1
-
-        evidenced = wins + losses
-        return support, (wins / evidenced if evidenced else None)
-
-    def _count_pattern_support(self, pattern: List[str]) -> int:
-        """
-        计算模式在原始序列中的支持度
-
-        Args:
-            pattern: 模式（工具序列）
-
-        Returns:
-            支持度（出现次数）
-        """
-        return self._pattern_stats(pattern)[0]
-
-    def _is_subsequence(self, pattern: List[str], sequence: List[str]) -> bool:
-        """
-        检查模式是否是序列的子序列
-
-        Args:
-            pattern: 模式
-            sequence: 序列
-
-        Returns:
-            是否是子序列
-        """
-        if not pattern:
-            return True
-
-        pattern_idx = 0
-        for seq_item in sequence:
-            if pattern_idx < len(pattern) and seq_item == pattern[pattern_idx]:
-                pattern_idx += 1
-                if pattern_idx == len(pattern):
-                    return True
-
-        return False
