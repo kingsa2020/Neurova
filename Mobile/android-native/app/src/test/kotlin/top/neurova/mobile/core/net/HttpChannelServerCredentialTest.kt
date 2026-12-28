@@ -107,7 +107,6 @@ class HttpChannelServerCredentialTest {
             "expired-jwt",
             "server-a-refresh",
             first.url("/").toString(),
-            additionalBaseUrls = listOf(second.url("/").toString()),
         )
         val http = HttpChannel({ profile }, credentials, scope)
         first.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
@@ -119,13 +118,27 @@ class HttpChannelServerCredentialTest {
         second.enqueue(json())
 
         val firstRequest = async(Dispatchers.IO) { http.getJson("/me") }
-        assertEquals("/api/v1/auth/refresh", first.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)?.path)
-        profile = profile("server-a", second.url("/").toString())
-        val secondRequest = async(Dispatchers.IO) { http.getJson("/me") }
-        firstRequest.await()
-        secondRequest.await()
+        val firstOriginal = first.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals("/api/v1/me", firstOriginal?.path)
+        assertEquals("Bearer expired-jwt", firstOriginal?.getHeader("Authorization"))
+        assertEquals(
+            "/api/v1/auth/refresh",
+            first.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)?.path,
+        )
 
-        assertEquals("/api/v1/me", first.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)?.path)
+        // 切档并重新绑定新 origin 的凭据（CredentialStore 契约：单 serverId 单 origin）。
+        profile = profile("server-a", second.url("/").toString())
+        credentials.saveTokens("server-a", second.url("/").toString(), "expired-b", "server-b-refresh")
+        val secondRequest = async(Dispatchers.IO) { http.getJson("/me") }
+        secondRequest.await()
+        firstRequest.await()
+
+        val firstReplay = first.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals("/api/v1/me", firstReplay?.path)
+        assertEquals("Bearer new-a", firstReplay?.getHeader("Authorization"))
+        val secondOriginal = second.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals("/api/v1/me", secondOriginal?.path)
+        assertEquals("Bearer expired-b", secondOriginal?.getHeader("Authorization"))
         assertEquals("同 serverId 改 origin 后续签不得加入旧 origin 的单飞任务", "/api/v1/auth/refresh",
             second.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)?.path)
         assertEquals("Bearer new-b", second.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)?.getHeader("Authorization"))
@@ -164,7 +177,6 @@ class HttpChannelServerCredentialTest {
         refresh: String,
         baseUrl: String,
         private val onRefresh: () -> Unit = {},
-        private val additionalBaseUrls: List<String> = emptyList(),
     ) : CredentialStore {
         private val values = mutableMapOf<String, String>()
         private val delegate = ScopedCredentialStore(
@@ -174,7 +186,6 @@ class HttpChannelServerCredentialTest {
 
         init {
             delegate.saveTokens("server-a", baseUrl, access, refresh)
-            additionalBaseUrls.forEach { delegate.saveTokens("server-a", it, access, refresh) }
         }
 
         override fun accessToken(): String = delegate.accessToken()
