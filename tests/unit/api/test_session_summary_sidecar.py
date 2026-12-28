@@ -454,3 +454,34 @@ class TestConcurrencyAndContract:
                                 "created_at", "updated_at", "total_messages",
                                 "pinned", "sort_order",
                                 "channel_name", "source_channel"}
+
+
+class TestSidecarColdRebuildGroupingOrder:
+    def test_rebuild_sidecar_sorts_grouped_filesBeforeTieBreak(self, repo, monkeypatch):
+        """冷重建按目录分组后必须排序处理——同时间戳决胜不得依赖 glob 返回顺序。"""
+        sid = "order-session"
+        d = _sessionsRoot() / "zg"
+        d.mkdir(parents=True, exist_ok=True)
+        for date, title in (("2026-01-01", "first"), ("2026-01-02", "second")):
+            (d / f"session_{sid}_{date}.json").write_text(json.dumps({
+                "agent_id": "zg", "session_id": sid, "session_date": date,
+                "messages": [], "created_at": "2026-01-01T00:00:00",
+                "updated_at": "2026-01-01T00:00:00", "total_messages": 0,
+                "title": title, "user_id": "u1",
+            }, ensure_ascii=False), encoding="utf-8")
+
+        real_glob = Path.glob
+
+        def reversed_glob(self, pattern):
+            if pattern == "session_*.json" and self == d:
+                return iter(list(reversed(sorted(real_glob(self, pattern)))))
+            return real_glob(self, pattern)
+
+        monkeypatch.setattr(Path, "glob", reversed_glob)
+
+        index = repo._rebuild_sidecar(d)
+        assert index is not None
+        assert index["sessions"][sid]["title"] == "second", (
+            "排序后最后处理的应为较新日期文件（sorted 顺序），实际依赖了 glob 顺序: "
+            f"{index['sessions'][sid]['title']}"
+        )

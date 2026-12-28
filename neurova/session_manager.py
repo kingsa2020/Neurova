@@ -2396,7 +2396,10 @@ class SessionManager(SessionRepository):
         if not agent_dir.is_dir():
             return None
         files_by_sid: Dict[str, List[Path]] = {}
-        for fp in agent_dir.glob("session_*.json"):
+        # 排序后再分组：同 created_at 的日期文件在 _compute_sidecar_entry 里
+        # 是「后处理者胜」的决胜语义，不排序会让代表摘要依赖 glob 返回顺序
+        # （跨文件系统不稳定）；与 _find_session_files 的 sorted 口径对齐。
+        for fp in sorted(agent_dir.glob("session_*.json")):
             sid = self._sid_from_filename(fp)
             if sid:
                 files_by_sid.setdefault(sid, []).append(fp)
