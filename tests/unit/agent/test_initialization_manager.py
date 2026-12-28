@@ -217,6 +217,33 @@ class TestInitializationManager:
         with pytest.raises(RuntimeError, match="Initialization failed"):
             manager.initialize_all()
     
+    def testInitializerBodyTypeErrorIsNotRetried(self):
+        from neurova.agent.initialization_manager import InitializationManager
+
+        components = InitializationManager()
+        attempts = []
+
+        def initialize():
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise TypeError("初始化过程内部出错")
+            return "不应自动重试"
+
+        components.register("example", initialize)
+        with pytest.raises(RuntimeError, match="初始化过程内部出错") as failure:
+            components.initialize_component("example")
+        assert isinstance(failure.value.__cause__, TypeError)
+        assert attempts == [1]
+        assert components.get_component("example") is None
+
+    def testInitializerPositionalDependency(self):
+        from neurova.agent.initialization_manager import InitializationManager
+
+        components = InitializationManager()
+        components.register("source", lambda: 42)
+        components.register("consumer", lambda value, /: value + 1, deps=["source"])
+        assert components.initialize_component("consumer") == 43
+
     def test_thread_safety(self):
         """Test thread safety of initialization"""
         import threading

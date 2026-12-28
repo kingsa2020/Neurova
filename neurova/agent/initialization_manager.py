@@ -170,43 +170,54 @@ class InitializationManager:
                     raise RuntimeError(f"Dependency '{dep_name}' of component '{name}' is not registered")
                 dep_results[dep_name] = self._initialize_component(dep_name)
 
-            # Call initializer with dependencies as kwargs
+            # Call initializer with dependencies: bind signature first, execute once
             initializer = component_info["initializer"]
 
-            # Prepare arguments: inject dependencies by name
             import inspect
 
             sig = inspect.signature(initializer)
-            kwargs = {}
+            remaining_deps = [
+                (dep_name, dep_results[dep_name]) for dep_name in component_info["deps"]
+            ]
+            positional_args = []
+            keyword_args = {}
 
-            for param_name, param in sig.parameters.items():
-                if param_name in dep_results:
-                    kwargs[param_name] = dep_results[param_name]
-                elif param.default is not inspect.Parameter.empty:
-                    # Use default value if provided
+            for param in sig.parameters.values():
+                if param.kind is inspect.Parameter.POSITIONAL_ONLY:
+                    match = next(
+                        (pair for pair in remaining_deps if pair[0] == param.name), None
+                    )
+                    if match is None and remaining_deps:
+                        match = remaining_deps[0]
+                    if match is not None:
+                        remaining_deps.remove(match)
+                        positional_args.append(match[1])
+                    elif param.default is not inspect.Parameter.empty:
+                        positional_args.append(param.default)
                     continue
-                else:
-                    # Try to pass as positional if no default
-                    if param_name in dep_results:
-                        kwargs[param_name] = dep_results[param_name]
+                if param.kind in (
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    inspect.Parameter.KEYWORD_ONLY,
+                ):
+                    match = next(
+                        (pair for pair in remaining_deps if pair[0] == param.name), None
+                    )
+                    if match is None:
+                        continue
+                    remaining_deps.remove(match)
+                    keyword_args[param.name] = match[1]
 
-            # Call initializer
-            try:
-                instance = initializer(**kwargs)
-            except TypeError as e:
-                # If keyword injection fails, try positional
-                try:
-                    positional_args = [dep_results[dep] for dep in component_info["deps"]]
-                    instance = initializer(*positional_args)
-                except Exception:
-                    raise RuntimeError(f"Failed to initialize component '{name}': {e}")
+            # 参数形态由签名绑定确定；绑定失败在调用前报错，函数体内的
+            # TypeError 属于初始化逻辑错误，绝不再按参数不匹配重试一次。
+            sig.bind(*positional_args, **keyword_args)
+            instance = initializer(*positional_args, **keyword_args)
 
             # Cache result
             self._initialized[name] = instance
             return instance
 
         except Exception as e:
-            raise RuntimeError(f"Failed to initialize component '{name}': {e}")
+            raise RuntimeError(f"Failed to initialize component '{name}': {e}") from e
         finally:
             # Remove from initializing set
             self._initializing.discard(name)
