@@ -1,7 +1,7 @@
 # Mobile 签名材料清单（不含任何机密，可提交）
 
-> 机密文件（`*.p12` / 密码）不进 git：`passwords.local.md` 与两份 `.p12` 已被 `.gitignore` 覆盖。
-> 密码只存在于本机 `passwords.local.md`，请转存到你的密码管理器。
+> 机密文件（`*.p12` / 密码）不进 git：两份签名 `.p12` 已被 `.gitignore` 覆盖；原明文口令文件 `passwords.local.md` 已于 2026-12-28 迁入本机 Windows 凭据管理器并删除。
+> 凭据管理器通用凭据目标：`Neurova/Mobile/signing/<key>`（key = `android_release_keystore_password`、`harmony_release_p12_password`、`huawei_developer_account`、`huawei_developer_password`、`harmony_release_store_password_cipher`）。
 
 创建日期：2026-11-15 · 工具：keytool（JDK 17，Microsoft OpenJDK）· 算法统一 RSA 2048 / SHA256withRSA / 有效期 10950 天（30 年）
 
@@ -56,7 +56,7 @@
   → `entry-default-signed.hap`（125KB）✓（注意参数为 `-keystoreFile/-keystorePwd` 全小写 s）
 - 校验：`verify-app` 从签名 HAP 提取出证书链与 Profile ✓
 - 产物归档：`Mobile/dist/harmony/`
-- 签名密码密文：build-profile 的 storePassword/keyPassword = `passwords.local.md` 的
+- 签名密码密文：build-profile 的 storePassword/keyPassword = 凭据管理器 `Neurova/Mobile/signing/harmony_release_store_password_cipher`（原 `passwords.local.md` 字段）
   `harmony_release_store_password_cipher`（hex）；解密需 `material/{fd,ac,ce}` 三目录
   （fd 含 3 个 16 字节文件、ac/ce 各 1 个；由 `gen-harmony-material.cjs` 生成）
 
@@ -64,7 +64,7 @@
 
 | 项 | 值 |
 |---|---|
-| 华为开发者账号 | 已登录并实名认证（凭据在 `passwords.local.md`，不入 git） |
+| 华为开发者账号 | 已登录并实名认证（凭据在 Windows 凭据管理器 `Neurova/Mobile/signing/huawei_developer_account` / `Neurova/Mobile/signing/huawei_developer_password`，不入 git） |
 | 应用名称 / APP ID | Neurova / `6917621864918782165` |
 | **鸿蒙包名（实际）** | **`com.neurova.mobile`**（`com.neurova.app.harmony`/`...ohos` 因含华为保留词 harmony/ohos 被拒） |
 | 发布证书 | 已签发生效（2026-11-15 → 2029-11-15），证书链见上表，文件 `neurova-harmony-release.cer` |
@@ -75,7 +75,7 @@
 - [x] 包名：安卓 `top.neurova.mobile`（实际登记值）；鸿蒙实际注册为 `com.neurova.mobile`
 - [x] 华为 AGC：创建应用 + 上传 CSR + 签发发布证书 + 创建发布 Profile + 下载 `.cer`/`.p7b`
 - [x] `.cer`/`.p7b` 归置 `Mobile/signing/`（git 已忽略，规则 `Mobile/signing/*.cer|*.p7b`）
-- [ ] 密码转存密码管理器
+- [x] 密码转存密码管理器（2026-12-28：5 项迁入 Windows 凭据管理器，逐项读回校验 5/5 后删除 `passwords.local.md`）
 - [x] **工程接线（2026-12-01 MOB-F 完成）**：
   - 安卓：`Mobile/android-native/app/build.gradle.kts` 的 `signingConfigs.release`
     读 `local.properties`/环境变量（`NEUROVA_STORE_FILE` 等四项），未配置时
