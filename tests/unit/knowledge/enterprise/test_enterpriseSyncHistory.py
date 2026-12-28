@@ -162,7 +162,10 @@ class TestSyncHistory:
             def raise_for_status(self):
                 return None
 
-        monkeypatch.setattr(lakehouse.httpx, "get", lambda *args, **kwargs: FakeResponse())
+        async def fakeAsyncGet(self, *args, **kwargs):
+            return FakeResponse()
+
+        monkeypatch.setattr(lakehouse.httpx.AsyncClient, "get", fakeAsyncGet)
         getSourceRegistry().unregister(sourceId)
 
         asyncio.new_event_loop().run_until_complete(

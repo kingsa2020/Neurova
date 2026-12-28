@@ -13,6 +13,13 @@ from neurova.knowledge.enterprise.connectors_lakehouse import (
     UnityCatalogAdapter,
 )
 
+def _patchUnexpectedNetwork(monkeypatch, connectors):
+    async def unexpectedNetwork(self, *args, **kwargs):
+        raise AssertionError("缺凭据时不应出网")
+
+    monkeypatch.setattr(connectors.httpx.AsyncClient, "get", unexpectedNetwork)
+
+
 ADAPTERS = [
     (UnityCatalogAdapter, {"sourceType": "unity_catalog", "base_url": "https://uc.example",
                            "table": "orders", "credential_env": "OPT04_MISSING_TOKEN"}),
@@ -32,10 +39,7 @@ def test_missingCredentialRejectsFetchBeforeNetwork(monkeypatch, adapterClass, d
 
     monkeypatch.delenv("OPT04_MISSING_TOKEN", raising=False)
 
-    def unexpectedNetwork(*args, **kwargs):
-        raise AssertionError("缺凭据时不应出网")
-
-    monkeypatch.setattr(connectors.httpx, "get", unexpectedNetwork)
+    _patchUnexpectedNetwork(monkeypatch, connectors)
     adapter = adapterClass(descriptor, "missing-secret", "default")
 
     with pytest.raises(ValueError, match="凭据缺失"):
@@ -48,10 +52,7 @@ def test_missingCredentialHealthIsErrorBeforeNetwork(monkeypatch, adapterClass, 
 
     monkeypatch.delenv("OPT04_MISSING_TOKEN", raising=False)
 
-    def unexpectedNetwork(*args, **kwargs):
-        raise AssertionError("缺凭据时不应出网")
-
-    monkeypatch.setattr(connectors.httpx, "get", unexpectedNetwork)
+    _patchUnexpectedNetwork(monkeypatch, connectors)
     adapter = adapterClass(descriptor, "missing-secret", "default")
 
     health = asyncio.run(adapter.health())
@@ -66,10 +67,7 @@ def test_missingCredentialPointerRejectsHealthAndFetch(monkeypatch, adapterClass
 
     publicDescriptor = {key: value for key, value in descriptor.items() if key != "credential_env"}
 
-    def unexpectedNetwork(*args, **kwargs):
-        raise AssertionError("缺凭据时不应出网")
-
-    monkeypatch.setattr(connectors.httpx, "get", unexpectedNetwork)
+    _patchUnexpectedNetwork(monkeypatch, connectors)
     adapter = adapterClass(publicDescriptor, "missing-secret", "default")
 
     health = asyncio.run(adapter.health())

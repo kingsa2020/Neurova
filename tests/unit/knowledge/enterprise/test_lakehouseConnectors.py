@@ -39,6 +39,13 @@ def lakehouseCredential(monkeypatch):
     monkeypatch.setenv("P4_TEST_TOKEN", "tok")
 
 
+def _patchHttpGet(monkeypatch, mod, fakeGet):
+    async def asyncGet(self, *args, **kwargs):
+        return fakeGet(*args, **kwargs)
+
+    monkeypatch.setattr(mod.httpx.AsyncClient, "get", asyncGet)
+
+
 class TestLakehouseAdapters:
     def test_unityCatalogFetchMapsRows(self, monkeypatch, tmp_path):
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
@@ -47,7 +54,7 @@ class TestLakehouseAdapters:
             {"sourceType": "unity_catalog", "credential_env": "P4_TEST_TOKEN", "base_url": "https://uc.example",
              "table": "main.sales.orders"},
             "uc1", "default")
-        monkeypatch.setattr(mod.httpx, "get", lambda *a, **kw: FakeHttpxResponse(
+        _patchHttpGet(monkeypatch, mod, lambda *a, **kw: FakeHttpxResponse(
             {"rows": [{"id": 1, "city": "shanghai"}]}))
         batch = asyncio.run(adapter.fetchBatch(None, 100))
         assert batch.rows == [{"id": 1, "city": "shanghai"}]
@@ -60,7 +67,7 @@ class TestLakehouseAdapters:
             {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN", "base_url": "https://sf.example",
              "query": "SELECT id FROM orders", "watermark_column": "id"},
             "sf1", "default")
-        monkeypatch.setattr(mod.httpx, "get", lambda *a, **kw: FakeHttpxResponse(
+        _patchHttpGet(monkeypatch, mod, lambda *a, **kw: FakeHttpxResponse(
             {"rows": [{"id": 1}, {"id": 2}]}))
         batch = asyncio.run(adapter.fetchBatch(None, 2))
         assert batch.hasMore is True
@@ -78,7 +85,7 @@ class TestLakehouseAdapters:
             requests.append(dict(params or {}))
             return FakeHttpxResponse({"rows": [{"id": watermark + 1}]})
 
-        monkeypatch.setattr(mod.httpx, "get", fakeGet)
+        _patchHttpGet(monkeypatch, mod, fakeGet)
         adapter = SnowflakeAdapter(
             {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN",
              "base_url": "https://sf.example", "query": "SELECT id FROM orders",
@@ -92,10 +99,8 @@ class TestLakehouseAdapters:
     def test_snowflakeShortFinalBatchReturnsCheckpoint(self, monkeypatch):
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
 
-        monkeypatch.setattr(
-            mod.httpx, "get",
-            lambda *args, **kwargs: FakeHttpxResponse({"rows": [{"id": 5}]}),
-        )
+        _patchHttpGet(monkeypatch, mod,
+                       lambda *args, **kwargs: FakeHttpxResponse({"rows": [{"id": 5}]}))
         adapter = SnowflakeAdapter(
             {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN",
              "base_url": "https://sf.example", "query": "SELECT id FROM orders",
@@ -109,10 +114,8 @@ class TestLakehouseAdapters:
     def test_snowflakeRepeatedWatermarkRaisesDiagnostic(self, monkeypatch):
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
 
-        monkeypatch.setattr(
-            mod.httpx, "get",
-            lambda *args, **kwargs: FakeHttpxResponse({"rows": [{"id": 0}]}),
-        )
+        _patchHttpGet(monkeypatch, mod,
+                       lambda *args, **kwargs: FakeHttpxResponse({"rows": [{"id": 0}]}))
         adapter = SnowflakeAdapter(
             {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN",
              "base_url": "https://sf.example", "query": "SELECT id FROM orders",
@@ -127,8 +130,8 @@ class TestLakehouseAdapters:
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
         from neurova.knowledge.enterprise.protocols import SourceCursor
 
-        monkeypatch.setattr(mod.httpx, "get",
-                            lambda *args, **kwargs: FakeHttpxResponse({"rows": [lastRow]}))
+        _patchHttpGet(monkeypatch, mod,
+                       lambda *args, **kwargs: FakeHttpxResponse({"rows": [lastRow]}))
         adapter = SnowflakeAdapter(
             {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN",
              "base_url": "https://sf.example", "query": "orders",
@@ -142,7 +145,7 @@ class TestLakehouseAdapters:
         adapter = SapOdataAdapter(
             {"sourceType": "sap_odata", "credential_env": "P4_TEST_TOKEN", "base_url": "https://sap.example",
              "entity_set": "OrdersSet"}, "sap1", "default")
-        monkeypatch.setattr(mod.httpx, "get", lambda *a, **kw: FakeHttpxResponse(
+        _patchHttpGet(monkeypatch, mod, lambda *a, **kw: FakeHttpxResponse(
             {"value": [{"id": 1}], "__next": "sk-9"}))
         batch = asyncio.run(adapter.fetchBatch(None, 1))
         assert batch.hasMore is True
@@ -178,7 +181,7 @@ class TestLakehouseAdapters:
         def boom(*args, **kwargs):
             raise ConnectionError("upstream unavailable")
 
-        monkeypatch.setattr(mod.httpx, "get", boom)
+        _patchHttpGet(monkeypatch, mod, boom)
         adapter = adapterClass(descriptor, "failure-source", "default")
         with pytest.raises(ConnectionError, match="upstream unavailable"):
             asyncio.run(adapter.fetchBatch(None, 10))
@@ -203,7 +206,7 @@ class TestLakehouseAdapters:
     def test_malformedPayloadRaisesInsteadOfEmptySuccess(self, monkeypatch, adapterClass, descriptor, payload):
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
 
-        monkeypatch.setattr(mod.httpx, "get", lambda *args, **kwargs: FakeHttpxResponse(payload))
+        _patchHttpGet(monkeypatch, mod, lambda *args, **kwargs: FakeHttpxResponse(payload))
         adapter = adapterClass(descriptor, "malformed-source", "default")
         with pytest.raises(ValueError):
             asyncio.run(adapter.fetchBatch(None, 10))
@@ -223,7 +226,7 @@ class TestLakehouseAdapters:
             pageSize = int((params or {}).get("limit", 3))
             return FakeHttpxResponse({"rows": [{"id": i} for i in range(offset, min(offset + pageSize, 5))]})
 
-        monkeypatch.setattr(mod.httpx, "get", fakeGet)
+        _patchHttpGet(monkeypatch, mod, fakeGet)
         first = asyncio.run(adapter.fetchBatch(None, 3))
         assert [row["id"] for row in first.rows] == [0, 1, 2]
         assert first.hasMore is True
@@ -243,7 +246,7 @@ class TestHttpPullFetch:
             {"sourceType": "http_pull", "credential_env": "P4_TEST_TOKEN", "url": "https://x.example/rows",
              "rows_path": "rows"}, "hp2", "default")
         payload = {"rows": [{"id": i} for i in range(5)]}
-        monkeypatch.setattr(mod.httpx, "get", lambda *a, **kw: FakeHttpxResponse(payload))
+        _patchHttpGet(monkeypatch, mod, lambda *a, **kw: FakeHttpxResponse(payload))
         batch = asyncio.run(adapter.fetchBatch(None, 3))
         assert len(batch.rows) == 3 and batch.hasMore is True
         batch2 = asyncio.run(adapter.fetchBatch(batch.nextCursor, 3))

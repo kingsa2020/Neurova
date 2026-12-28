@@ -244,9 +244,13 @@ class WebSearchSkill(Skill):
             import urllib.request
 
             url = f"https://www.google.com/search?q={urllib.parse.quote(query)}&hl=zh-CN"
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                html = resp.read().decode("utf-8", errors="replace")
+
+            def fetchHtml() -> str:
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    return resp.read().decode("utf-8", errors="replace")
+
+            html = await asyncio.to_thread(fetchHtml)
             snippets = re.findall(r'<div[^>]*class="[^"]*"[^>]*>(.*?)</div>', html, re.DOTALL)
             text = re.sub(r"<[^>]+>", "", " ".join(snippets[:5]))
             text = re.sub(r"\s+", " ", text).strip()[:500]

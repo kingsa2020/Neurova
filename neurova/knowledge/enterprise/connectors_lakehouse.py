@@ -16,7 +16,10 @@ http_pull：通用 HTTP 拉取适配器——url/headers/分页 cursor 声明是
 
 from __future__ import annotations
 
+import asyncio
 import json
+import ssl
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -29,6 +32,24 @@ logger = get_logger(__name__)
 #: httpx 惰性 import（零新增依赖——httpx 已在生产清单）
 _LAKEHOUSE_KINDS = ("unity_catalog", "snowflake", "sap_odata")
 
+#: 共享 TLS 上下文：加载 CA 证书约 1s，惰性在线程中创建一次，避免卡住事件循环。
+_sharedSslContext: Optional[Any] = None
+_sharedSslContextLock = threading.RLock()
+
+
+def _loadSharedSslContext() -> Any:
+    global _sharedSslContext
+    if _sharedSslContext is None:
+        with _sharedSslContextLock:
+            if _sharedSslContext is None:
+                _sharedSslContext = ssl.create_default_context()
+    return _sharedSslContext
+
+
+def _describeHttpError(exc: Exception) -> str:
+    detail = str(exc).strip()
+    return "%s: %s" % (type(exc).__name__, detail) if detail else type(exc).__name__
+
 
 def _secretFromEnv(descriptor: Dict[str, Any], credentialEnv: str) -> str:
     """凭据走 NEUROVA_KB_SECRET 指针——env 名在 descriptor，值不落明文。"""
@@ -40,7 +61,49 @@ def _secretFromEnv(descriptor: Dict[str, Any], credentialEnv: str) -> str:
     return os.environ.get(secretName, "")
 
 
-class LakehouseRestAdapter:
+class _AsyncHttpClientLifecycle:
+    """适配器持有的异步 HTTP 客户端：按事件循环惰性创建、经 close() 释放。"""
+
+    _descriptor: Dict[str, Any]
+
+    def _initHttpClient(self) -> None:
+        self._client: Optional[httpx.AsyncClient] = None
+        self._clientLoop: Optional[asyncio.AbstractEventLoop] = None
+
+    def _requestTimeout(self, defaultSeconds: float) -> httpx.Timeout:
+        override = self._descriptor.get("timeout_seconds")
+        if override is not None and str(override).strip() != "":
+            return httpx.Timeout(float(override))
+        return httpx.Timeout(defaultSeconds)
+
+    async def _getClient(self) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        if self._client is not None and self._clientLoop is not loop:
+            previous = self._client
+            self._client = None
+            self._clientLoop = None
+            if not previous.is_closed:
+                try:
+                    await previous.aclose()
+                except Exception as exc:  # noqa: BLE001 - 旧循环客户端只能尽力释放
+                    logger.warning("关闭跨事件循环遗留 HTTP 客户端失败: %s", exc)
+        if self._client is None or self._client.is_closed:
+            sslContext = _sharedSslContext
+            if sslContext is None:
+                sslContext = await asyncio.to_thread(_loadSharedSslContext)
+            self._client = httpx.AsyncClient(verify=sslContext)
+            self._clientLoop = loop
+        return self._client
+
+    async def close(self) -> None:
+        client = self._client
+        self._client = None
+        self._clientLoop = None
+        if client is not None and not client.is_closed:
+            await client.aclose()
+
+
+class LakehouseRestAdapter(_AsyncHttpClientLifecycle):
     """湖仓 REST 适配器基类：子类实现 _rowsFromPayload/_nextCursor。"""
 
     def __init__(self, descriptor: Dict[str, Any], sourceId: str,
@@ -50,6 +113,7 @@ class LakehouseRestAdapter:
         self._tenantId = tenantId
         self._base = str(self._descriptor.get("base_url") or "").rstrip("/")
         self._token = _secretFromEnv(self._descriptor, "credential_env")
+        self._initHttpClient()
 
     def _requireCredential(self) -> None:
         if not self._token:
@@ -79,20 +143,25 @@ class LakehouseRestAdapter:
         except ValueError as exc:
             return SourceHealth(status="error", reason=str(exc))
         try:
-            resp = httpx.get(self._base, headers=self._headers(), timeout=10)
+            client = await self._getClient()
+            resp = await client.get(
+                self._base, headers=self._headers(),
+                timeout=self._requestTimeout(10),
+            )
             if resp.status_code < 400:
                 return SourceHealth(status="ok")
             return SourceHealth(status="degraded",
                                 reason="HTTP %d" % resp.status_code)
         except Exception as exc:  # noqa: BLE001 - health 是读数不是断言
-            return SourceHealth(status="error", reason=str(exc))
+            return SourceHealth(status="error", reason=_describeHttpError(exc))
 
-    async def close(self) -> None:
-        return None
-
-    def _requestRows(self, url: str, params: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
+    async def _requestRows(self, url: str, params: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
         self._requireCredential()
-        resp = httpx.get(url, headers=self._headers(), params=params, timeout=30)
+        client = await self._getClient()
+        resp = await client.get(
+            url, headers=self._headers(), params=params,
+            timeout=self._requestTimeout(30),
+        )
         resp.raise_for_status()
         payload = resp.json()
         return payload, ""
@@ -132,8 +201,8 @@ class UnityCatalogAdapter(LakehouseRestAdapter):
             except (ValueError, TypeError):
                 offset = 0
         try:
-            payload, _ = self._requestRows(url, {"page_offset": offset,
-                                                 "page_size": max(1, int(limit))})
+            payload, _ = await self._requestRows(url, {"page_offset": offset,
+                                                       "page_size": max(1, int(limit))})
             if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
                 raise ValueError("unity_catalog 响应缺少 rows 数组")
             rows = payload["rows"]
@@ -170,7 +239,7 @@ class SnowflakeAdapter(LakehouseRestAdapter):
             except (ValueError, TypeError):
                 pass
         try:
-            payload, _ = self._requestRows("%s/queries" % self._base, params)
+            payload, _ = await self._requestRows("%s/queries" % self._base, params)
             if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
                 raise ValueError("snowflake 响应缺少 rows 数组")
             rows = payload["rows"]
@@ -225,7 +294,7 @@ class SapOdataAdapter(LakehouseRestAdapter):
         if skiptoken:
             params["$skiptoken"] = skiptoken
         try:
-            payload, _ = self._requestRows(url, params)
+            payload, _ = await self._requestRows(url, params)
             if not isinstance(payload, dict) or not isinstance(payload.get("value"), list):
                 raise ValueError("sap_odata 响应缺少 value 数组")
             rows = payload["value"]
@@ -238,7 +307,7 @@ class SapOdataAdapter(LakehouseRestAdapter):
         return ChangeBatch(rows=rows, nextCursor=nextCursor, hasMore=hasMore)
 
 
-class HttpPullAdapter:
+class HttpPullAdapter(_AsyncHttpClientLifecycle):
     """通用 HTTP 拉取适配器（W10 http_pull 接线——批 C3 欠账清偿）。
 
     descriptor：url（必填）/headers（可选）/pagination（cursor 参数名，可选）/
@@ -252,6 +321,7 @@ class HttpPullAdapter:
         self._tenantId = tenantId
         self._url = str(self._descriptor.get("url") or "")
         self._token = _secretFromEnv(self._descriptor, "credential_env")
+        self._initHttpClient()
 
     def _requireCredential(self) -> None:
         if not self._token:
@@ -282,15 +352,16 @@ class HttpPullAdapter:
         except ValueError as exc:
             return SourceHealth(status="error", reason=str(exc))
         try:
-            resp = httpx.get(self._url, headers=self._headers(), timeout=10)
+            client = await self._getClient()
+            resp = await client.get(
+                self._url, headers=self._headers(),
+                timeout=self._requestTimeout(10),
+            )
             if resp.status_code < 400:
                 return SourceHealth(status="ok")
             return SourceHealth(status="degraded", reason="HTTP %d" % resp.status_code)
         except Exception as exc:  # noqa: BLE001
-            return SourceHealth(status="error", reason=str(exc))
-
-    async def close(self) -> None:
-        return None
+            return SourceHealth(status="error", reason=_describeHttpError(exc))
 
     async def fetchBatch(self, cursor: Any, limit: int) -> Any:
         from .protocols import ChangeBatch, SourceCursor
@@ -311,8 +382,11 @@ class HttpPullAdapter:
             params[paginationParam] = offset
             params[str(self._descriptor.get("limit_param") or "limit")] = pageLimit
         try:
-            resp = httpx.get(self._url, headers=self._headers(), params=params,
-                             timeout=30)
+            client = await self._getClient()
+            resp = await client.get(
+                self._url, headers=self._headers(), params=params,
+                timeout=self._requestTimeout(30),
+            )
             resp.raise_for_status()
             payload = resp.json()
             rowsPath = str(self._descriptor.get("rows_path") or "rows")

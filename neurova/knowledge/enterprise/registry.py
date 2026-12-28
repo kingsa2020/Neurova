@@ -792,6 +792,7 @@ class EnterpriseIngestor:
         descriptor = dict(config["descriptor"])
         descriptor["tenantId"] = tenantId
         descriptor["sourceId"] = sourceId
+        adapter = None
         try:
             adapter = buildAdapter(descriptor, sourceId, tenantId)
             health = await adapter.health()
@@ -799,6 +800,17 @@ class EnterpriseIngestor:
                     "reason": str(getattr(health, "reason", "") or "")}
         except Exception as exc:  # noqa: BLE001 - 探测失败如实归一为 error＋原话
             return {"status": "error", "reason": str(exc)}
+        finally:
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                try:
+                    await close()
+                except Exception as closeExc:  # noqa: BLE001 - 探测结果优先，释放失败只记录
+                    from neurova.core.logger import get_logger
+
+                    get_logger(__name__).warning(
+                        "健康探测临时适配器关闭失败（%s/%s）：%s",
+                        tenantId, sourceId, closeExc)
 
     def saveCursor(self, tenantId: str, sourceId: str, token: str) -> None:
         """游标单列持久化（不碰描述符与 enabled；失败由调用方决定重试）。"""
