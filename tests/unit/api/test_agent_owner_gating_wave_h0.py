@@ -49,7 +49,7 @@ def test_chat_gate_delegates_to_single_source():
     from neurova.api.endpoints import chat
 
     src = inspect.getsource(chat._user_can_access_agent)
-    assert "can_access_agent" in src, "chat 门应委托 agent_access 单源"
+    assert "userCanAccessAgent" in src, "chat 门应委托 agent_access 单源"
 
 
 # ── list/get 过滤 ──────────────────────────────────────────

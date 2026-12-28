@@ -28,6 +28,7 @@ __all__ = [
     "agentDeptRootById",
     "agentOwnerDeptRootById",
     "can_access_agent",
+    "userCanAccessAgent",
     "requireAgentOwner",
     "identityForUserId",
     "resolve_agent_owner",
@@ -43,6 +44,30 @@ def can_access_agent(user_id: str, role: str, owner: Optional[str]) -> bool:
     if not owner_s:
         return False
     return owner_s == str(user_id or "").strip()
+
+
+def userCanAccessAgent(
+    user_id: str,
+    agent_id: str,
+    role: str = "user",
+    *,
+    agent: Any = None,
+    requireInstance: bool = False,
+) -> bool:
+    """端点层 Agent 访问门单点（chat / plans / build_mode 共用）。
+
+    - requireInstance=True（chat 执行门口径）：无运行实例一律无权，
+      有实例时只认实例 config 属主（缺失不回退登记面）；
+    - requireInstance=False（plans / build_mode 口径）：实例属主缺失或无实例
+      时回退登记面 agentOwnerById（config_only 属主可过）。
+    判定最终由 can_access_agent 单源给出。
+    """
+    if agent is None and requireInstance:
+        return False
+    owner = resolve_agent_owner(agent_id, state_agent=agent) if agent is not None else None
+    if not owner and not requireInstance:
+        owner = agentOwnerById(agent_id)
+    return can_access_agent(user_id, role, owner)
 
 
 def resolve_agent_owner(agent_id: str, *, state_agent: Any = None, registered_cfg: Any = None) -> Optional[str]:

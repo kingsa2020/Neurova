@@ -144,15 +144,15 @@ def _user_can_access_agent(user_id: str, agent_id: str, role: str = "user") -> b
     """
     检查用户是否有权访问 Agent
 
-    Wave H-W0：判定委托 agent_access 单源（admin 全量 / owner 匹配 /
-    无主仅 admin）——列表/详情/写口/执行门同一口径，杜绝双实现漂移。
+    Wave H-W0：判定委托 agent_access 单点 `userCanAccessAgent`（admin 全量 /
+    owner 匹配 / 无主仅 admin）；chat 执行门保持 requireInstance=True 语义
+    （无运行实例直接拒，紧随其后由端点返回 404）。
     """
-    from neurova.api.agent_access import can_access_agent, resolve_agent_owner
+    from neurova.api.agent_access import userCanAccessAgent
 
-    agent = _get_agent(agent_id)
-    if not agent:
-        return False
-    return can_access_agent(user_id, role, resolve_agent_owner(agent_id, state_agent=agent))
+    return userCanAccessAgent(
+        user_id, agent_id, role, agent=_get_agent(agent_id), requireInstance=True
+    )
 
 
 def _speakerAllowedCategories(current_user: Dict[str, Any]) -> Optional[list]:

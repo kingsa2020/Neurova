@@ -85,18 +85,10 @@ def _get_agent(agent_id: str):
 
 
 def _user_can_access_agent(user_id: str, agent_id: str, role: str = "user") -> bool:
-    """与 `agent_access` 单源一致（F-51）：admin 全量 / 属主匹配 / 无主仅 admin。
+    """委托 `agent_access.userCanAccessAgent` 单点（F-51 口径：config_only 回退登记面）。"""
+    from neurova.api.agent_access import userCanAccessAgent
 
-    运行实例存在时取其实例属主；config_only（仅登记未实例化）回退登记面，
-    不再因取不到运行实例而拒属主本人。
-    """
-    from neurova.api.agent_access import agentOwnerById, can_access_agent, resolve_agent_owner
-
-    agent = _get_agent(agent_id)
-    owner = resolve_agent_owner(agent_id, state_agent=agent) if agent is not None else None
-    if not owner:
-        owner = agentOwnerById(agent_id)
-    return can_access_agent(user_id, role, owner)
+    return userCanAccessAgent(user_id, agent_id, role, agent=_get_agent(agent_id))
 
 
 def _get_doc_store() -> PlanDocStore:

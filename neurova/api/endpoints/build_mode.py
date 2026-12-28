@@ -63,15 +63,10 @@ def _get_agent(agent_id: str):
 
 
 def _user_can_access_agent(user_id: str, agent_id: str, role: str = "user") -> bool:
-    """与 `agent_access` 单源一致（F-51）：admin 全量 / 属主匹配 / 无主仅 admin；
-    config_only（仅登记未实例化）回退登记面。"""
-    from neurova.api.agent_access import agentOwnerById, can_access_agent, resolve_agent_owner
+    """委托 `agent_access.userCanAccessAgent` 单点（F-51 口径：config_only 回退登记面）。"""
+    from neurova.api.agent_access import userCanAccessAgent
 
-    agent = _get_agent(agent_id)
-    owner = resolve_agent_owner(agent_id, state_agent=agent) if agent is not None else None
-    if not owner:
-        owner = agentOwnerById(agent_id)
-    return can_access_agent(user_id, role, owner)
+    return userCanAccessAgent(user_id, agent_id, role, agent=_get_agent(agent_id))
 
 
 def _build_llm_bridge(agent: Any):

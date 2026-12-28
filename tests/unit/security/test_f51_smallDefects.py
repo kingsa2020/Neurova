@@ -96,6 +96,27 @@ def testPlansAndBuildModeAclUsesAgentAccessSingleSource(monkeypatch):
     assert build._user_can_access_agent("u2", "config-only", "user") is False
 
 
+def testAgentAccessWrappersRouteToSharedUserCanAccessAgent(monkeypatch):
+    import neurova.api.agent_access as aa
+    import neurova.api.endpoints.build_mode as build
+    import neurova.api.endpoints.chat as chat
+    import neurova.api.endpoints.plans as plans
+
+    calls = []
+
+    def spy(user_id, agent_id, role="user", **kw):
+        calls.append((user_id, agent_id, role, kw.get("requireInstance", False)))
+        return True
+
+    monkeypatch.setattr(aa, "userCanAccessAgent", spy, raising=False)
+    assert plans._user_can_access_agent("u1", "a1", "user") is True
+    assert build._user_can_access_agent("u1", "a1", "user") is True
+    assert chat._user_can_access_agent("u1", "a1", "user") is True
+    assert [c[1] for c in calls] == ["a1", "a1", "a1"]
+    assert calls[0][3] is False and calls[1][3] is False
+    assert calls[2][3] is True, "chat 执行门必须保持 requireInstance 语义"
+
+
 def testHealthDiskProbeFailureReportsUnhealthy(monkeypatch):
     import psutil
 
