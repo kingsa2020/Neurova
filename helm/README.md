@@ -100,6 +100,9 @@ database:
     size: 10Gi
     storageClass: standard
 
+# mountPath 单源驱动：data 卷挂载与 ConfigMap 的 NEUROVA_DATA_DIR / 默认
+# NEUROVA_DB_PATH 同步跟随，改路径时无需另外改环境变量
+
 # 鉴权配置（生产多副本必须显式提供 ≥32 字节强随机密钥）
 auth:
   jwtSecret: ""            # python -c "import secrets; print(secrets.token_hex(32))"

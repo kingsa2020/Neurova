@@ -135,10 +135,13 @@ database:
     storageClass: ""
     accessMode: ReadWriteOnce
     size: 10Gi
+    # 数据卷挂载路径；同时经 ConfigMap 的 NEUROVA_DATA_DIR 驱动应用数据根，
+    # 默认库路径也跟随它（见下方 dbPath 留空语义）。改路径时卷与应用同步移动。
     mountPath: /app/data
-  
-  # 数据库文件路径
-  dbPath: /app/data/neurova.db
+
+  # 数据库文件路径；留空 = <persistence.mountPath>/neurova.db（与数据卷同根），
+  # 显式设置才覆盖到挂载卷之外的位置。
+  dbPath: ""
 
 # 鉴权配置
 auth:

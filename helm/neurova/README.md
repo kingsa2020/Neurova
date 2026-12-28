@@ -38,6 +38,8 @@ helm install neurova ./helm/neurova --namespace neurova --create-namespace
 | `backend.resources.limits.memory` | 内存限制 | `4Gi` |
 | `database.persistence.enabled` | 启用持久化存储 | `true` |
 | `database.persistence.size` | 存储大小 | `10Gi` |
+| `database.persistence.mountPath` | 数据卷挂载路径；同时驱动应用数据根与默认库路径 | `/app/data` |
+| `database.dbPath` | 显式数据库路径；留空跟随 `mountPath`（`<mountPath>/neurova.db`） | `""` |
 | `auth.jwtSecret` | JWT 签名密钥（生产必须显式提供） | `""` |
 | `auth.requireJwtSecret` | 多副本时强制要求 jwtSecret（渲染期 fail-fast） | `false` |
 | `auth.globalAuth` | 全局鉴权总闸：off/shadow/enforce（生产模板默认 enforce） | `enforce` |
@@ -191,7 +193,9 @@ kubectl get ingress -l app.kubernetes.io/name=neurova
 
 ### 存储
 
-- `/app/data`: SQLite 数据库存储
+- `<database.persistence.mountPath>`（默认 `/app/data`）：应用数据根与 SQLite 数据库存储；
+  Deployment 卷挂载、ConfigMap 的 `NEUROVA_DATA_DIR` 与默认 `NEUROVA_DB_PATH` 均跟随该键，
+  修改挂载路径时三者同步移动
 - `/app/logs`: 应用日志
 - `/app/config`: 运行时配置资产（`config/cors.json` / `config/llm_presets/`），**由镜像自带**；
   Chart 不挂 ConfigMap 到此路径（会遮蔽镜像内资产，见门禁 R12）

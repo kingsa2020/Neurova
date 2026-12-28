@@ -110,9 +110,11 @@ spec:
           volumeMounts:
             {{- if .Values.database.persistence.enabled }}
             - name: data
-              mountPath: /app/data
-            # v2 统一布局：会话/工作区/记忆/配置全部在 /app/data/<agent_id>/ 下，
-            # 不再单独挂 agent_workspaces 或 sessions 子路径。
+              mountPath: {{ .Values.database.persistence.mountPath }}
+            # v2 统一布局：会话/工作区/记忆/配置全部在挂载根下的 <agent_id>/ 内，
+            # 不再单独挂 agent_workspaces 或 sessions 子路径。挂载路径由
+            # database.persistence.mountPath 单源驱动，同时经 ConfigMap 的
+            # NEUROVA_DATA_DIR 注入应用数据根。
             {{- end }}
             - name: logs
               mountPath: /app/logs

@@ -24,12 +24,13 @@ data:
   NEUROVA_LOG_JSON: {{ ternary "1" "0" .Values.logging.json | quote }}
   NEUROVA_LOG_FILE: {{ .Values.logging.file | quote }}
 
-  # 会话存档落点（读取键是 NEUROVA_SESSIONS_DIR，见 neurova/session_manager.py）。
-  # 应用侧默认落数据根，这里显式指回既有 subPath 挂载，老部署的会话档案不失联。
-  NEUROVA_SESSIONS_DIR: "/app/sessions"
+  # 运行数据根（读取键是 NEUROVA_DATA_DIR，见 neurova/core/data_root.py）：
+  # 与持久化卷共用 database.persistence.mountPath，改挂载路径时应用落点同步移动。
+  NEUROVA_DATA_DIR: {{ .Values.database.persistence.mountPath | quote }}
 
-  # 数据库配置（读取键是 NEUROVA_DB_PATH，见 neurova/core/db_indexes.py）
-  NEUROVA_DB_PATH: {{ .Values.database.dbPath | quote }}
+  # 数据库配置（读取键是 NEUROVA_DB_PATH，见 neurova/core/db_indexes.py）；
+  # 缺省跟随 persistence.mountPath，显式 database.dbPath 才覆盖到其它位置。
+  NEUROVA_DB_PATH: {{ default (printf "%s/neurova.db" .Values.database.persistence.mountPath) .Values.database.dbPath | quote }}
 
   # CORS 配置（读取键是 NEUROVA_CORS_ORIGINS，见 neurova/api/cors_policy.py；
   # 留空则回落到应用内 config/cors.json 与内置默认来源）
