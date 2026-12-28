@@ -175,6 +175,31 @@ class TestRemoteDrivePathResolutionDoesNotBlock:
         )
         assert isinstance(result.findings, list)
 
+    def testUncPathsBypassResolve(self, monkeypatch):
+        """UNC（反斜杠与正斜杠两种写法）必须先短路，不得进 Path.resolve（失联共享会阻塞）。"""
+        import os
+        from pathlib import Path
+
+        if os.name != "nt":
+            pytest.skip("仅 Windows UNC 语义")
+        from neurova.core import safe_paths
+
+        resolveCalled = []
+
+        def _guardedResolve(self, *args, **kwargs):
+            resolveCalled.append(str(self))
+            return Path("C:/resolved-sentinel")
+
+        monkeypatch.setattr(Path, "resolve", _guardedResolve)
+        for raw in (r"\\unreachable-host\share\dir\file.txt",
+                    "//unreachable-host/share/dir/file.txt"):
+            assert safe_paths.isRemoteDrivePath(raw) is True
+            resolved = safe_paths.resolvePathForBoundary(raw)
+            assert resolved.replace("/", "\\").lower().startswith(
+                "\\\\unreachable-host\\share\\"
+            ), resolved
+        assert resolveCalled == [], f"UNC 路径进入了 Path.resolve: {resolveCalled}"
+
 
 class TestRunCodeCwdIsDeclaredPath:
     def testRunCodeCwdEntersGovernancePathSurface(self, dataRoot):

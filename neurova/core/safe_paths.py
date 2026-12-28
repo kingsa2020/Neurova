@@ -58,7 +58,9 @@ def isRemoteDrivePath(path: Union[str, Path]) -> bool:
     if not _IS_WINDOWS:
         return False
     raw = str(path or "")
-    if raw.startswith("\\\\"):
+    # 两种 UNC 写法：反斜杠（\\\\srv\\share）与 Windows 同样接受的
+    # 正斜杠（//srv/share）——只认前者会让后者漏进 resolve/os.path.exists。
+    if raw.startswith(("\\\\", "//")):
         return True
     drive, _rest = os.path.splitdrive(raw)
     if len(drive) == 2 and drive[1] == ":":
@@ -66,24 +68,32 @@ def isRemoteDrivePath(path: Union[str, Path]) -> bool:
     return False
 
 
-def resolvePathForBoundary(path: Union[str, Path]) -> str:
-    """路径边界判定用的规约：本地路径 resolve；Windows 远程/未知盘符不做 I/O。
+def _abspathOrRaw(raw: str) -> str:
+    """纯字符串绝对化（不做文件系统解析）；失败退回原串。"""
+    try:
+        return os.path.abspath(raw)
+    except Exception:  # noqa: BLE001 - 绝对化失败退回原串
+        return raw
 
-    `Path.resolve()` 在 Windows 上会对盘符做文件系统解析，映射到失联网络共享的
-    盘符会阻塞到 SMB 超时——治理/守卫热路径同步调用它会把整个事件循环卡死。
-    盘符类型可用零 I/O 的 `GetDriveTypeW` 判断：远程/未知/无根目录一律退回纯
-    字符串规范化（`os.path.abspath`），不做链接展开；远程路径不可能落在本地
-    受保护根或本地工作区内，边界比较仍 fail-closed。
+
+def resolvePathForBoundary(path: Union[str, Path]) -> str:
+    """路径边界判定用的规约：本地路径 resolve；Windows 远程/UNC/未知盘符不做 I/O。
+
+    `Path.resolve()` 在 Windows 上会对盘符/UNC 做文件系统解析，映射到失联网络
+    共享的盘符或 UNC 会阻塞到 SMB 超时——治理/守卫热路径同步调用它会把整个
+    事件循环卡死。先用零 I/O 的 `isRemoteDrivePath`（UNC 与 `GetDriveTypeW`
+    远程盘）短路，再对未知/无根目录盘符短路：一律退回纯字符串规范化
+    （`os.path.abspath`），不做链接展开；远程/UNC 路径不可能落在本地受保护根或
+    本地工作区内，边界比较仍 fail-closed。
     """
     raw = str(path or "")
     if _IS_WINDOWS:
+        if isRemoteDrivePath(raw):
+            return _abspathOrRaw(raw)
         drive, _rest = os.path.splitdrive(raw)
         if len(drive) == 2 and drive[1] == ":":
-            if _windowsDriveType(drive) in (0, 1, 4):
-                try:
-                    return os.path.abspath(raw)
-                except Exception:  # noqa: BLE001 - 绝对化失败退回原串
-                    return raw
+            if _windowsDriveType(drive) in (0, 1):
+                return _abspathOrRaw(raw)
     try:
         return str(Path(raw).resolve())
     except Exception:  # noqa: BLE001 - 解析失败返回空串（调用方 fail-closed）
