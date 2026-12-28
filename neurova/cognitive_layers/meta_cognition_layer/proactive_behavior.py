@@ -17,11 +17,13 @@ import time
 import uuid
 from typing import Any, Dict, List
 
+from neurova.core.atomic_io import atomic_write_text
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
 
 _MAX_ACTIONS = 500
+_PERSIST_ATTEMPTS = 5
 
 
 class ProactiveBehaviorEngine:
@@ -47,10 +49,20 @@ class ProactiveBehaviorEngine:
 
     def _persist(self) -> None:
         os.makedirs(os.path.dirname(self._path) or ".", exist_ok=True)
-        tmp = self._path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"agent_id": self.agent_id, "actions": self._actions}, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, self._path)
+        payload = json.dumps(
+            {"agent_id": self.agent_id, "actions": self._actions}, ensure_ascii=False, indent=1
+        )
+        # 落盘走全仓单一原子写（同目录唯一临时文件 + fsync + 路径锁 + replace）：
+        # 多实例同路径写不再共用固定 .tmp 互相顶掉；Windows 上杀软/索引器短暂
+        # 占用导致 replace 报 PermissionError 时退避重试，仍失败则诚实上抛。
+        for attempt in range(_PERSIST_ATTEMPTS):
+            try:
+                atomic_write_text(self._path, payload)
+                return
+            except PermissionError:
+                if attempt == _PERSIST_ATTEMPTS - 1:
+                    raise
+                time.sleep(0.01 * (attempt + 1))
 
     def record_action(
         self,

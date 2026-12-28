@@ -17,6 +17,13 @@ from neurova.workflow.scripted import (
 )
 from neurova.tool_layers.workflow_tools import WorkflowToolsMixin
 
+
+@pytest.fixture(autouse=True)
+def isolateWorkflowJournalRoot(monkeypatch, tmp_path):
+    """每个用例独享数据根：固定 runId 的 journal 不跨用例/跨轮次累积。"""
+    monkeypatch.setenv("NEUROVA_DATA_DIR", str(tmp_path / "data"))
+
+
 VALID = """
 async def main(ctx):
     ctx.log("开始")

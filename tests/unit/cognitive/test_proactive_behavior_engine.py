@@ -64,6 +64,38 @@ class ProactiveBehaviorEngineTest(unittest.TestCase):
             self.engine.record_action(action_type="communication", trigger=f"t{i}", content=f"c{i}")
         self.assertLessEqual(len(self.engine.get_recent_actions(limit=1000)), 500)
 
+    def test_concurrent_instances_share_path_without_replace_failure(self):
+        """同路径多实例并发落盘不得因共用临时文件名触发替换异常。"""
+        import json
+        import threading
+
+        errors = []
+        barrier = threading.Barrier(8)
+
+        def worker(index):
+            engine = ProactiveBehaviorEngine(agent_id=f"w{index}", persistence_path=self.path)
+            barrier.wait()
+            try:
+                for i in range(60):
+                    engine.record_action(
+                        action_type="communication",
+                        trigger=f"w{index}-{i}",
+                        content=f"c{i}",
+                    )
+            except Exception as exc:  # noqa: BLE001 - 收集并发写异常供断言
+                errors.append((index, type(exc).__name__, str(exc)))
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(errors, [], f"并发持久化失败: {errors[:3]}")
+        with open(self.path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+        self.assertIsInstance(payload.get("actions"), list)
+
 
 if __name__ == "__main__":
     unittest.main()
