@@ -10,7 +10,7 @@ import pytest_asyncio
 
 from neurova.agent.chat_pipeline import ChatContext, ChatPipeline
 from neurova.channels.base import ChannelAdapter, ChannelConfig, ChannelEventType, ChannelMessage
-from neurova.channels.channel_router import install_channel_router
+from neurova.channels.channel_router import install_channel_router, process_inbound
 from neurova.channels.manager import ChannelManager
 from neurova.core import agent_run_store
 from neurova.knowledge.foundation import knowledge_facts
@@ -301,3 +301,48 @@ async def testSessionSwitchIsolationKeepsOtherSessionsOutOfWeb(env):
     sessionB = sync.get_session(scopeB)
     assert [e.payload.get("content") for e in sessionB.history if e.event_type == EventType.AGENT_REPLY] == ["第一段第二段"]
     assert sessionA.session_id != sessionB.session_id
+
+
+@pytest.mark.asyncio
+async def testSessionSyncPathEmitsRealtimeObservationEvents(env):
+    """Session Sync 路径（process_inbound 带 session_id）也须打开实时观察广播。"""
+    manager = env
+    adapter = RecordingAdapter(stream_mode=False, streamOutSupported=False)
+    manager.register_adapter(adapter)
+    release = asyncio.Event()
+    agent = LocalAgent(release)
+    session_id = "sync-live-1"
+    sync = get_session_sync_manager()
+    sync.register_or_create_session(
+        session_id=session_id, user_id="sync-user", agent_id="default", external_id=session_id,
+    )
+    web = _attachWeb(session_id)
+
+    task = asyncio.create_task(process_inbound(
+        manager, _message(chat_id="sync-chat"), lambda _: agent,
+        session_id=session_id,
+        turn_identity={"user_id": "sync-user", "neuser_id": "sync-user", "bound": "true"},
+    ))
+    try:
+        for _ in range(300):
+            if any(e.event_type == EventType.AGENT_STREAM_CHUNK for e in web):
+                break
+            await asyncio.sleep(0.01)
+        live_types = [e.event_type for e in web]
+        assert EventType.AGENT_THINKING in live_types
+        assert EventType.AGENT_TOOL_CALL in live_types
+        assert EventType.AGENT_TOOL_RESULT in live_types
+        assert EventType.AGENT_STREAM_CHUNK in live_types
+        assert EventType.AGENT_REPLY not in live_types
+        assert adapter.sent == []
+    finally:
+        release.set()
+
+    reply = await asyncio.wait_for(task, timeout=5)
+    assert agent.stream_started == [True]
+    assert adapter.sent == []
+    assert reply == ["第一段第二段"]
+    chunkEvents = [e for e in web if e.event_type == EventType.AGENT_STREAM_CHUNK]
+    replyEvents = [e for e in web if e.event_type == EventType.AGENT_REPLY]
+    assert "".join(str(e.payload.get("content", "")) for e in chunkEvents) == "第一段第二段"
+    assert [e.payload.get("content") for e in replyEvents] == ["第一段第二段"]

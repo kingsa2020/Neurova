@@ -332,13 +332,16 @@ def make_handler(
             }
             return reasons.get(outcome["reason"], "绑定失败，请重试。")
 
-        # Session Sync 已有独立的广播出口，它的 session_id 不是平台会话 ID。
+        # Session Sync 已有独立的广播出口，它的 session_id 不是平台会话 ID，
+        # 因此只有普通渠道才启用平台出站流（OutboundStreamSink）；Session Sync 路径
+        # 不向任何外部平台发分片。
         enabled, flushChars, flushInterval = streamConfig(cfg)
         observe_sync = session_id is None and turn_identity is None
         # Web 实时观察独立于外部平台出站流：即使 stream_mode 关闭或无流式能力，
         # 回合仍向会话事件广播思考/工具/正文增量（正文外发仍走原配置）。
-        if observe_sync:
-            meta["emit_session_sync"] = True
+        # Session Sync 路径同理必须打开（否则同步客户端只收到定稿，看不到过程；
+        # 审计 §2.3-1）——它没有平台出站流，但观察面走的是同一份会话事件。
+        meta["emit_session_sync"] = True
         stream_enabled = (
             enabled and observe_sync
             and getattr(manager.get_adapter(message.channel_type, agent_id=agent_id), "streamOutSupported", False)
