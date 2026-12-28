@@ -139,14 +139,113 @@ class TestSemanticCompression:
 
 
 class TestAggregationCompression:
-    def test_aggregation_reduces_or_keeps(self, compressor):
-        memories = [_mem(i, f"第{i}条记录 内容{i}", temperature=40.0 + i) for i in range(6)]
-        result = compressor.compress(
-            memories, strategy=CompressionStrategy.AGGREGATION, batch_size=2
+    @staticmethod
+    def _windowMemory(
+        i,
+        category="conversation",
+        created_at="2026-12-28T10:00:00+00:00",
+    ):
+        return {
+            "id": f"m{i}",
+            "content": f"第{i}条记录",
+            "category": category,
+            "created_at": created_at,
+            "importance": 0.5,
+            "temperature": 50.0,
+        }
+
+    def testAggregationKeepsGroupAtLimitUnchanged(self):
+        memories = [self._windowMemory(i) for i in range(10)]
+        result = MemoryCompressor().compress(
+            memories, strategy=CompressionStrategy.AGGREGATION
         )
-        assert result.original_count == 6
-        assert isinstance(result.compressed_count, int)
-        assert result.strategy is not None
+        assert "error" not in result.details
+        assert result.original_count == 10
+        assert result.compressed_count == 10
+        assert result.removed_count == 0
+        assert result.merged_count == 0
+        groups = result.details["aggregation_groups"]
+        assert len(groups) == 1
+        assert groups[0]["aggregated"] is False
+        assert groups[0]["member_ids"] == [m["id"] for m in memories]
+        assert groups[0]["output_ids"] == [m["id"] for m in memories]
+
+    def testAggregationCollapsesGroupAboveLimit(self):
+        memories = [self._windowMemory(i) for i in range(11)]
+        result = MemoryCompressor().compress(
+            memories, strategy=CompressionStrategy.AGGREGATION
+        )
+        assert "error" not in result.details
+        assert result.original_count == 11
+        assert result.compressed_count == 1
+        assert result.removed_count == 10
+        assert result.merged_count == 10
+        groups = result.details["aggregation_groups"]
+        assert len(groups) == 1
+        group = groups[0]
+        assert group["aggregated"] is True
+        assert group["member_ids"] == [m["id"] for m in memories]
+        assert len(group["output_ids"]) == 1
+        assert group["output_ids"][0].startswith("agg_")
+
+    def testAggregationSeparatesCategoryAndTimeWindows(self):
+        windowA = [self._windowMemory(i) for i in range(11)]
+        windowB = [
+            self._windowMemory(100 + i, created_at="2026-12-29T10:00:00+00:00")
+            for i in range(5)
+        ]
+        otherCategory = [
+            self._windowMemory(200 + i, category="knowledge")
+            for i in range(3)
+        ]
+        memories = windowA + windowB + otherCategory
+        result = MemoryCompressor().compress(
+            memories, strategy=CompressionStrategy.AGGREGATION
+        )
+        assert "error" not in result.details
+        assert result.original_count == 19
+        assert result.compressed_count == 1 + 5 + 3
+        assert result.merged_count == 10
+        groups = result.details["aggregation_groups"]
+        assert len(groups) == 3
+        inputIds = [m["id"] for m in memories]
+        memberIds = [mid for g in groups for mid in g["member_ids"]]
+        assert sorted(memberIds) == sorted(inputIds)
+        byMembers = {tuple(g["member_ids"]): g for g in groups}
+        assert byMembers[tuple(m["id"] for m in windowA)]["aggregated"] is True
+        assert byMembers[tuple(m["id"] for m in windowB)]["aggregated"] is False
+        assert byMembers[tuple(m["id"] for m in otherCategory)]["aggregated"] is False
+
+    def testUnknownStrategyRaisesInsteadOfZeroChange(self):
+        compressor = MemoryCompressor()
+        with pytest.raises(ValueError, match="Unknown compression strategy"):
+            compressor.compress([_mem(1, "内容")], strategy="unknown_strategy")
+
+    def testAggregateGroupPinsContentAndMembership(self):
+        from neurova.cognitive_layers.memory_layer.compression import MemoryGroup
+
+        compressor = MemoryCompressor()
+        group = MemoryGroup(
+            category="conversation",
+            time_window="2026-12-28T00:00:00+00:00",
+            memories=[
+                self._windowMemory(1),
+                self._windowMemory(2),
+                self._windowMemory(3),
+            ],
+        )
+        aggregated = compressor._aggregate_group(group)
+        assert len(aggregated) == 1
+        item = aggregated[0]
+        assert item["type"] == "aggregated"
+        assert item["content"] == "第1条记录 | 第2条记录 | 第3条记录"
+        assert item["metadata"]["compression"] == "aggregation"
+        assert item["metadata"]["original_ids"] == ["m1", "m2", "m3"]
+        assert item["metadata"]["original_count"] == 3
+        assert item["metadata"]["time_window"] == "2026-12-28T00:00:00+00:00"
+        assert compressor._aggregate_group(
+            MemoryGroup(category="conversation", time_window="t", memories=[])
+        ) == []
 
 
 class TestRuleBasedCompression:

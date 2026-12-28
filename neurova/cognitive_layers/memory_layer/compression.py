@@ -14,6 +14,7 @@ import math
 import re
 import threading
 import time
+import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
@@ -137,15 +138,7 @@ class MemoryCompressor:
 
         except Exception as e:
             logger.error("Compression failed: %s", e)
-            return CompressionResult(
-                original_count=len(memories),
-                compressed_count=len(memories),
-                removed_count=0,
-                merged_count=0,
-                strategy=strategy,
-                duration_ms=(time.time() - start_time) * 1000,
-                details={"error": str(e)},
-            )
+            raise
 
     def _tier_compression(
         self,
@@ -351,15 +344,30 @@ class MemoryCompressor:
         # 聚合每个组
         compressed_memories = []
         merged_count = 0
+        aggregation_groups = []
 
         for group in groups:
+            member_ids = [m.get("id") for m in group.memories]
             if len(group.memories) <= self._max_memories_per_group:
                 compressed_memories.extend(group.memories)
+                output_ids = list(member_ids)
+                aggregated_flag = False
             else:
-                # 聚合大组
+                # 同类别同时间窗的大组聚合为一条摘要记忆
                 aggregated = self._aggregate_group(group)
                 compressed_memories.extend(aggregated)
                 merged_count += len(group.memories) - len(aggregated)
+                output_ids = [m.get("id") for m in aggregated]
+                aggregated_flag = True
+            aggregation_groups.append(
+                {
+                    "category": group.category,
+                    "time_window": group.time_window,
+                    "member_ids": member_ids,
+                    "output_ids": output_ids,
+                    "aggregated": aggregated_flag,
+                }
+            )
 
         return CompressionResult(
             original_count=original_count,
@@ -370,8 +378,43 @@ class MemoryCompressor:
             details={
                 "groups_created": len(groups),
                 "max_memories_per_group": self._max_memories_per_group,
+                "aggregation_groups": aggregation_groups,
             },
         )
+
+    def _aggregate_group(self, group: MemoryGroup) -> List[Dict[str, Any]]:
+        """将同一类别、同一时间窗的大组聚合为一条摘要记忆。
+
+        策略定义：成员按原顺序拼接正文；组内全部原始 id 记入
+        metadata.original_ids 供归属核对；空组返回 []，单成员原样返回。
+        """
+        memories = list(group.memories)
+        if not memories:
+            return []
+        if len(memories) == 1:
+            return memories
+
+        contents = [
+            str(m.get("content", "") or "")
+            for m in memories
+            if m.get("content")
+        ]
+        aggregated = {
+            "id": f"agg_{uuid.uuid4().hex[:12]}",
+            "content": " | ".join(contents),
+            "category": group.category,
+            "type": "aggregated",
+            "importance": max(m.get("importance", 0.5) for m in memories),
+            "temperature": max(m.get("temperature", 0.5) for m in memories),
+            "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "metadata": {
+                "compression": "aggregation",
+                "time_window": group.time_window,
+                "original_count": len(memories),
+                "original_ids": [m.get("id") for m in memories],
+            },
+        }
+        return [aggregated]
 
     def _llm_compression(
         self,
