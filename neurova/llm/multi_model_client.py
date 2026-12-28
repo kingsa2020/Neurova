@@ -840,8 +840,8 @@ class MultiModelLLMClient:
             from neurova.core.metrics import record_tool_turn_provider_reject
 
             record_tool_turn_provider_reject(reason)
-        except Exception:  # noqa: BLE001 - 观测失败不得影响错误上抛
-            pass
+        except Exception as exc:  # noqa: BLE001 - 观测失败不得影响错误上抛
+            logger.warning("工具轮配对拒绝计数失败: %s", exc, exc_info=True)
 
     def _archiveRequestAttempt(
         self,
@@ -919,6 +919,118 @@ class MultiModelLLMClient:
             agent_id=_usageAgentId() or None,
         )
 
+    def _recordNativeCostSafely(self, client: ModelClient, usage: Dict[str, int]) -> None:
+        """原生成本结算单点包装：失败告警可见，不阻断调用与后续阶段。"""
+        try:
+            self._recordNativeCost(client, usage)
+        except Exception as exc:  # noqa: BLE001 - 成本副账失败不得阻断主流程
+            logger.warning(
+                "usage 原生成本记账失败（%s/%s）: %s",
+                getattr(getattr(client, "provider", None), "id", "?"),
+                getattr(client, "model", "?"),
+                exc,
+                exc_info=True,
+            )
+
+    def _recordUsageStages(
+        self,
+        *,
+        client: ModelClient,
+        promptTokens: Optional[int],
+        completionTokens: Optional[int],
+        estimated: bool,
+        cacheReadTokens: int,
+        cacheWriteTokens: int,
+        durationMs: int,
+        responseId: Optional[str],
+        firstTokenMs: int = 0,
+        includeNativeCost: bool = True,
+        calibrationModel: str = "",
+        calibrationText: str = "",
+        calibrationHasToolCalls: bool = False,
+        calibrationWanted: Optional[bool] = None,
+    ) -> None:
+        """分阶段记录一次 LLM 调用用量（非流式/流式共用单源）。
+
+        内存记账、SQLite 历史、原生成本、尺子校准采样各自独立 try：任一阶段
+        失败只发 warning（带阶段与异常上下文），后续阶段继续执行；辅助记账
+        失败绝不能把已成功的模型回复改判为请求失败。
+        """
+        modelName = client.model or "unknown"
+        providerId = getattr(getattr(client, "provider", None), "id", "") or "?"
+        # 阶段 1：内存记账 + 任务级回填
+        try:
+            from neurova.core.usage_accounting import (
+                get_usage_accounting,
+                set_task_last_call,
+            )
+
+            set_task_last_call(get_usage_accounting().record(
+                model=modelName,
+                provider=providerId,
+                prompt_tokens=promptTokens or 0,
+                completion_tokens=completionTokens or 0,
+                estimated=estimated,
+                cache_read_tokens=cacheReadTokens,
+                cache_write_tokens=cacheWriteTokens,
+                response_id=responseId,
+            ))
+        except Exception as exc:  # noqa: BLE001 - 记账失败可见但不阻断
+            logger.warning(
+                "usage 内存记账失败（%s/%s）: %s",
+                providerId, modelName, exc, exc_info=True,
+            )
+        # 阶段 2：持久化历史（user_id 取请求级 ContextVar，缺失记 anonymous）
+        try:
+            from neurova.core.identity_context import get_request_user_id
+            from neurova.core.usage_history import get_usage_history
+
+            get_usage_history().record(
+                model=modelName,
+                provider=providerId,
+                prompt_tokens=promptTokens or 0,
+                completion_tokens=completionTokens or 0,
+                estimated=estimated,
+                user_id=get_request_user_id() or "anonymous",
+                agent_id=_usageAgentId(),
+                first_token_ms=firstTokenMs,
+                duration_ms=durationMs,
+                cache_read_tokens=cacheReadTokens,
+                cache_write_tokens=cacheWriteTokens,
+            )
+        except Exception as exc:  # noqa: BLE001 - 落盘失败可见但不阻断
+            logger.warning(
+                "usage 历史落盘失败（%s/%s）: %s",
+                providerId, modelName, exc, exc_info=True,
+            )
+        # 阶段 3：原生协议成本结算
+        if includeNativeCost:
+            self._recordNativeCostSafely(client, {
+                "prompt_tokens": promptTokens or 0,
+                "completion_tokens": completionTokens or 0,
+                "cache_read_tokens": cacheReadTokens,
+                "cache_write_tokens": cacheWriteTokens,
+            })
+        # 阶段 4：尺子校准采样（工具调用响应与估算账本无真值，跳过）
+        try:
+            from neurova.core import token_calibration
+
+            wanted = calibrationWanted
+            if wanted is None:
+                wanted = bool(token_calibration.wantsSample(calibrationModel or modelName))
+            if wanted and not estimated and (completionTokens or 0) > 0:
+                token_calibration.recordOutputSample(
+                    calibrationModel or modelName,
+                    calibrationText,
+                    completionTokens or 0,
+                    has_tool_calls=calibrationHasToolCalls,
+                )
+        except Exception as exc:  # noqa: BLE001 - 校准采样失败可见但不阻断
+            logger.warning(
+                "usage 尺子校准采样失败（%s/%s）: %s",
+                providerId, modelName, exc, exc_info=True,
+            )
+
     @staticmethod
     def _extract_cache_tokens(usage) -> tuple:
         """B1-5（#7342）：从 usage 提取 Prompt Cache 命中/写入 token。
@@ -960,8 +1072,10 @@ class MultiModelLLMClient:
             get_provider_manager().mark_provider_success(provider_id, response_time) if (
                 success
             ) else get_provider_manager().mark_provider_failure(provider_id)
-        except Exception:  # noqa: BLE001 - 上报失败静默（审计日志已留痕）
-            pass
+        except Exception as exc:  # noqa: BLE001 - 上报失败不阻断主流程
+            logger.warning(
+                "provider 健康度上报失败（%s）: %s", provider_id, exc, exc_info=True
+            )
 
     def _note_404_reconnect(self, provider_id: Optional[str], model: Optional[str]) -> bool:
         """模型 404（下线/改名）→ 触发 provider 重发现，300s 防抖。
@@ -1309,106 +1423,86 @@ class MultiModelLLMClient:
             # 调用方，负载均衡基于永不更新的陈旧数据）
             try:
                 self._mark_provider_health(client.provider.id, True, duration)
-            except Exception:  # noqa: BLE001 - 健康度更新失败不影响主流程
-                pass
+            except Exception as exc:  # noqa: BLE001 - 健康度更新失败不影响主流程
+                logger.warning(
+                    "provider 健康度上报失败（%s，成功路径）: %s",
+                    client.provider.id, exc, exc_info=True,
+                )
             try:
                 # P2-4 补刀：llm prometheus 埋点（此前 record_llm_call 零调用点）
                 from neurova.core.metrics import get_metrics
 
                 get_metrics().record_llm_call(client.provider.id, client.model, True, duration)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - 指标失败不影响主流程
+                logger.warning(
+                    "llm metrics 上报失败（%s/%s，成功路径）: %s",
+                    client.provider.id, client.model, exc, exc_info=True,
+                )
             # S17 F1：归档读的 usage 初值 hoist 到记账 try 之外——usage 记账故障
             # 时归档仍按手头事实落盘（fail-soft 各自独立，互不拖死）
             _prompt, _completion, _estimated = None, None, False
             _cache_read, _cache_write = 0, 0
             try:
-                from neurova.core.usage_accounting import get_usage_accounting
-
                 # P2-4：真实 token 对账（response.usage 为 OpenAI 返回值）；
                 # 网关缺失 usage 时（与流式同源问题：部分兼容网关不回传）
                 # 用 tiktoken 估值并标记 estimated，绝不做字符长度裸白造假。
                 _usage = getattr(result, "usage", None)
-                _prompt, _completion, _estimated = None, None, False
-                _cache_read, _cache_write = 0, 0
+                _normalized = False
                 if _usage:
-                    # N-05：usage 归一走 model_runtime 契约层（LLMResult 适配
-                    # LLMResponse；LLMUsage 兼容 dict / SDK 对象与别名键）。
-                    from neurova.llm.model_runtime.entities import LLMResult
+                    try:
+                        # N-05：usage 归一走 model_runtime 契约层（LLMResult 适配
+                        # LLMResponse；LLMUsage 兼容 dict / SDK 对象与别名键）。
+                        from neurova.llm.model_runtime.entities import LLMResult
 
-                    _normalized = LLMResult.from_llm_response(result)
-                    _prompt = _normalized.usage.prompt_tokens
-                    _completion = _normalized.usage.completion_tokens
-                    # B1-5：Prompt Cache 命中/写入提取
-                    _cache_read, _cache_write = self._extract_cache_tokens(_usage)
-                else:
+                        _normalizedResult = LLMResult.from_llm_response(result)
+                        _prompt = _normalizedResult.usage.prompt_tokens
+                        _completion = _normalizedResult.usage.completion_tokens
+                        # B1-5：Prompt Cache 命中/写入提取
+                        _cache_read, _cache_write = self._extract_cache_tokens(_usage)
+                        _normalized = True
+                    except Exception as exc:  # noqa: BLE001 - 归一化失败退回估值口径
+                        logger.warning(
+                            "usage 归一化失败（%s/%s），退回估值口径: %s",
+                            client.provider.id, client.model, exc, exc_info=True,
+                        )
+                if not _normalized:
                     _est_client = getattr(client.client, "count_tokens", None)
                     if _est_client:
                         try:
                             _prompt = client.client.count_message_tokens(messages, tools=kwargs.get("tools"))
-                        except Exception:  # noqa: BLE001
+                        except Exception as exc:  # noqa: BLE001
+                            logger.warning(
+                                "usage prompt 估值失败（%s/%s）: %s",
+                                client.provider.id, client.model, exc, exc_info=True,
+                            )
                             _prompt = 0
-                        _completion = _est_client(getattr(result, "content", "") or "")
-                        _estimated = True
-
-                # P2-6：任务级回填（record 返回本次 payload）——并发会话下
-                # last_call() 在请求任务内读到本调用而非其它请求的覆写值
-                from neurova.core.usage_accounting import set_task_last_call
-
-                set_task_last_call(get_usage_accounting().record(
-                    model=client.model,
-                    provider=client.provider.id,
-                    prompt_tokens=_prompt or 0,
-                    completion_tokens=_completion or 0,
+                        try:
+                            _completion = _est_client(getattr(result, "content", "") or "")
+                            _estimated = True
+                        except Exception as exc:  # noqa: BLE001
+                            logger.warning(
+                                "usage completion 估值失败（%s/%s）: %s",
+                                client.provider.id, client.model, exc, exc_info=True,
+                            )
+                            _completion = 0
+                            _estimated = True
+                # 分阶段记录：任一阶段失败只告警，不拖死后续阶段，也不把
+                # 已成功的模型回复改判为请求失败（审计第 2 条根修）。
+                self._recordUsageStages(
+                    client=client,
+                    promptTokens=_prompt,
+                    completionTokens=_completion,
                     estimated=_estimated,
-                    cache_read_tokens=_cache_read,
-                    cache_write_tokens=_cache_write,
+                    cacheReadTokens=_cache_read,
+                    cacheWriteTokens=_cache_write,
+                    durationMs=int(duration * 1000),
                     # P3-12 接线：provider 响应 id 随 usage 入账，供轨迹 llm_call_end 对账
-                    response_id=getattr(result, "response_id", None) or getattr(result, "id", None),
-                ))
-                # 持久化历史：同一回 true usage 同时落 SQLite（重启不归零）。
-                # user_id 取请求级 ContextVar（chat_pipeline.execute 注入），
-                # 缺失记 anonymous —— 与内存记账同源不同命，失败静默。
-                from neurova.core.identity_context import get_request_user_id
-                from neurova.core.usage_history import get_usage_history
-
-                get_usage_history().record(
-                    model=client.model,
-                    provider=client.provider.id,
-                    prompt_tokens=_prompt or 0,
-                    completion_tokens=_completion or 0,
-                    estimated=_estimated,
-                    user_id=get_request_user_id() or "anonymous",
-                    agent_id=_usageAgentId(),
-                    duration_ms=int(duration * 1000),
-                    cache_read_tokens=_cache_read,
-                    cache_write_tokens=_cache_write,
+                    responseId=getattr(result, "response_id", None) or getattr(result, "id", None),
+                    calibrationModel=client.model or "unknown",
+                    calibrationText=(getattr(result, "content", "") or "")
+                    + (getattr(result, "reasoning_content", "") or ""),
+                    calibrationHasToolCalls=bool(getattr(result, "tool_calls", None)),
                 )
-                self._recordNativeCost(client, {
-                    "prompt_tokens": _prompt or 0,
-                    "completion_tokens": _completion or 0,
-                    "cache_read_tokens": _cache_read,
-                    "cache_write_tokens": _cache_write,
-                })
-                # A1（对照改进项）：尺子校准采样——完成侧净信号（同段文本的
-                # 尺子估算 vs 账单真值）。工具调用响应跳过（账单含参数 JSON
-                # 会污染文本偏差）；估算账本（estimated=True）无真值，同样跳过。
-                try:
-                    from neurova.core import token_calibration
-
-                    if (token_calibration.wantsSample(client.model)
-                            and not _estimated and (_completion or 0) > 0):
-                        token_calibration.recordOutputSample(
-                            client.model,
-                            (getattr(result, "content", "") or "")
-                            + (getattr(result, "reasoning_content", "") or ""),
-                            _completion or 0,
-                            has_tool_calls=bool(getattr(result, "tool_calls", None)),
-                        )
-                except Exception:
-                    pass
-            except Exception:
-                pass
             finally:
                 limiter.release(model_key)
             # S17 F1：成功请求归档（一次真实 provider 调用 = 一条）
@@ -1452,8 +1546,11 @@ class MultiModelLLMClient:
                 get_metrics().record_llm_call(
                     client.provider.id, client.model, False, time.time() - start_time
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - 指标失败不影响熔断返回
+                logger.warning(
+                    "llm metrics 上报失败（%s/%s，熔断路径）: %s",
+                    client.provider.id, client.model, exc, exc_info=True,
+                )
             finally:
                 limiter.release(model_key)
             # S17 F1：熔断拒绝也归档（"没打出去"的请求按失败族留痕，摘要带熔断事实）
@@ -1476,8 +1573,11 @@ class MultiModelLLMClient:
             # 审计 P1-F1：provider 健康度接线——失败上报
             try:
                 self._mark_provider_health(client.provider.id, False, 0.0)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001 - 健康度失败不影响错误返回
+                logger.warning(
+                    "provider 健康度上报失败（%s，失败路径）: %s",
+                    client.provider.id, exc, exc_info=True,
+                )
             # P2-a：429 类错误反馈成该模型全局暂停（防继续撞限流）
             # 2026-09-03：错误分类驱动——429 → 指数退避暂停；404（模型下线/改名）
             # → 300s 防抖的 provider 重发现+重连；其余错误仅记录。
@@ -1506,8 +1606,11 @@ class MultiModelLLMClient:
                 get_metrics().record_llm_call(
                     client.provider.id, client.model, False, time.time() - start_time
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - 指标失败不影响错误返回
+                logger.warning(
+                    "llm metrics 上报失败（%s/%s，失败路径）: %s",
+                    client.provider.id, client.model, exc, exc_info=True,
+                )
             finally:
                 limiter.release(model_key)
             # S17 F1：失败请求归档（错误族 + 脱敏摘要，与成功路径同单源）
@@ -1648,12 +1751,19 @@ class MultiModelLLMClient:
                 saw_tool_calls = False
                 _stream_response_id: Optional[str] = None  # P3-12：provider 响应/分片 id（对账用）
                 # A1（对照改进项）：尺子校准采样——样本足够后就地停采（零持续开销）
-                from neurova.core import token_calibration
-
                 _calib_model = client.model or "unknown"
-                _calib_collect = token_calibration.wantsSample(_calib_model)
                 _calib_text = ""
                 _calib_tool_seen = False
+                try:
+                    from neurova.core import token_calibration
+
+                    _calib_collect = token_calibration.wantsSample(_calib_model)
+                except Exception as exc:  # noqa: BLE001 - 校准判定失败不阻断流式调用
+                    logger.warning(
+                        "usage 尺子校准采样判定失败（%s/%s）: %s",
+                        client.provider.id, _calib_model, exc, exc_info=True,
+                    )
+                    _calib_collect = False
                 # 始终累积回复文本：审计 P0-C5 曾按 compat 声明跳过整段缓冲，但网关
                 # 声明支持 usage 却实际不回传时 reply_text 恒空 → completion token
                 # 估值恒 0（A9 根因）；真值回传时这笔缓冲不参与任何记账。
@@ -1785,7 +1895,7 @@ class MultiModelLLMClient:
                     if acquired:
                         limiter.release(model_key)
                         acquired = False
-                    self._recordNativeCost(client, stream_usage)
+                    self._recordNativeCostSafely(client, stream_usage)
                 duration = time.time() - start_time  # P2-4 补刀：原为丢弃结果的死语句
                 # R2/E-05：空响应（零载荷收流）视作可切换失败——先于成功入账处理；
                 # 无候选可切时不得静默 return：显式 exhausted + 流内错误 + 失败归档。
@@ -1844,8 +1954,11 @@ class MultiModelLLMClient:
                     from neurova.core.metrics import get_metrics
 
                     get_metrics().record_llm_call(client.provider.id, client.model, True, duration)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - 指标失败不影响流式主流程
+                    logger.warning(
+                        "llm metrics 上报失败（%s/%s，流式成功路径）: %s",
+                        client.provider.id, client.model, exc, exc_info=True,
+                    )
                 # 根因修复 (2026-09-02): 流式调用此前只透传 chunk、从不 record——
                 # 无 usage 也记 1 次调用（calls 恒 0 的根因），有 usage 记真实 token。
                 # 网关不回传 usage 时（实测 sensetime 流式恒空）用 tiktoken 估值并
@@ -1853,8 +1966,6 @@ class MultiModelLLMClient:
                 # S17 F1：归档读的 usage 初值 hoist 到记账 try 之外（同 chat 路径）
                 _prompt, _completion, _estimated = None, None, False
                 try:
-                    from neurova.core.usage_accounting import get_usage_accounting
-
                     _prompt = stream_usage.get("prompt_tokens")
                     _completion = stream_usage.get("completion_tokens")
                     _estimated = False
@@ -1865,9 +1976,20 @@ class MultiModelLLMClient:
                         if _est_client:
                             try:
                                 _prompt = client.client.count_message_tokens(messages, tools=kwargs.get("tools"))
-                            except Exception:  # noqa: BLE001 - 估值失败退 0，不阻断主流程
+                            except Exception as exc:  # noqa: BLE001 - 估值失败退 0，不阻断主流程
+                                logger.warning(
+                                    "流式 usage prompt 估值失败（%s/%s）: %s",
+                                    client.provider.id, client.model, exc, exc_info=True,
+                                )
                                 _prompt = 0
-                            _completion = _est_client(reply_text)
+                            try:
+                                _completion = _est_client(reply_text)
+                            except Exception as exc:  # noqa: BLE001
+                                logger.warning(
+                                    "流式 usage completion 估值失败（%s/%s）: %s",
+                                    client.provider.id, client.model, exc, exc_info=True,
+                                )
+                                _completion = 0
                             _estimated = True
                         elif reply_text:
                             # 适配器无精确估值器时的保守兜底：按字符数/4 估，绝不记 0。
@@ -1888,47 +2010,34 @@ class MultiModelLLMClient:
                         }
                     else:
                         self._lastUsageDiagnostics = None
-                    # P2-6：任务级回填（同 chat 路径）
-                    from neurova.core.usage_accounting import set_task_last_call
-
-                    set_task_last_call(get_usage_accounting().record(
-                        model=client.model or "unknown",
-                        provider=client.provider.id,
-                        prompt_tokens=_prompt or 0,
-                        completion_tokens=_completion or 0,
-                        estimated=_estimated,
-                        cache_read_tokens=_cache_read,
-                        cache_write_tokens=_cache_write,
-                        response_id=_stream_response_id,
-                    ))
-                    # 持久化历史（同 chat 路径）：user_id 取请求级 ContextVar，缺失记 anonymous
-                    from neurova.core.identity_context import get_request_user_id
-                    from neurova.core.usage_history import get_usage_history
-
-                    get_usage_history().record(
-                        model=client.model or "unknown",
-                        provider=client.provider.id,
-                        prompt_tokens=_prompt or 0,
-                        completion_tokens=_completion or 0,
-                        estimated=_estimated,
-                        user_id=get_request_user_id() or "anonymous",
-                        agent_id=_usageAgentId(),
-                        first_token_ms=first_token_ms,
-                        duration_ms=int(duration * 1000),
-                        cache_read_tokens=_cache_read,
-                        cache_write_tokens=_cache_write,
+                except Exception as exc:  # noqa: BLE001 - 归一化失败仍按手头事实继续记账
+                    logger.warning(
+                        "流式 usage 归一化/估值失败（%s/%s）: %s",
+                        client.provider.id, client.model, exc, exc_info=True,
                     )
-                    # A1（对照改进项）：尺子校准采样——完成侧净信号；工具调用
-                    # 响应与估算账本（无真值）跳过。
-                    if _calib_collect and not _estimated and (_completion or 0) > 0:
-                        token_calibration.recordOutputSample(
-                            _calib_model,
-                            _calib_text,
-                            _completion or 0,
-                            has_tool_calls=_calib_tool_seen,
-                        )
-                except Exception:
-                    logger.debug("流式 usage 入账跳过", exc_info=True)
+                    self._lastUsageDiagnostics = {
+                        "reason": "stream_usage_processing_error",
+                        "chunks_seen": usage_diag["chunks_seen"],
+                        "usage_chunks_seen": usage_diag["usage_chunks_seen"],
+                    }
+                # 分阶段记录（与 chat 路径同一单源）：原生成本已在流收尾 finally
+                # 按 stream_usage 结算，此处不重复。
+                self._recordUsageStages(
+                    client=client,
+                    promptTokens=_prompt,
+                    completionTokens=_completion,
+                    estimated=_estimated,
+                    cacheReadTokens=_cache_read,
+                    cacheWriteTokens=_cache_write,
+                    durationMs=int(duration * 1000),
+                    responseId=_stream_response_id,
+                    firstTokenMs=first_token_ms,
+                    includeNativeCost=False,
+                    calibrationModel=_calib_model,
+                    calibrationText=_calib_text,
+                    calibrationHasToolCalls=_calib_tool_seen,
+                    calibrationWanted=_calib_collect,
+                )
                 # S17 F1：流式成功归档（一次真实流 = 一条，带首块时延）
                 self._archiveRequestAttempt(
                     client=client,
@@ -2002,8 +2111,11 @@ class MultiModelLLMClient:
                     get_metrics().record_llm_call(
                         client.provider.id, client.model, False, time.time() - start_time
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - 指标失败不影响错误返回
+                    logger.warning(
+                        "llm metrics 上报失败（%s/%s，流式失败路径）: %s",
+                        client.provider.id, client.model, exc, exc_info=True,
+                    )
                 finally:
                     # RES-P0-1：兜底释放，仅覆盖流式段开始前的异常；正常路径已在
                     # 流式段 finally 释放（acquired 已置 False，此处为 no-op）。
