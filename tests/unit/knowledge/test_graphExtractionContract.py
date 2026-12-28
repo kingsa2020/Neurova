@@ -74,7 +74,7 @@ class TestContract:
 
         assert result.data["entities"][0]["references"] == []
         assert any(i.code == "ref_out_of_range" for i in result.issues)
-        assert any(i.code == "ref_missing" for i in result.issues) is False or True
+        assert not any(i.code == "ref_missing" for i in result.issues)
 
     def test_limitsTruncate(self):
         entities = [{"label": "实体%d" % i, "type": "organization"} for i in range(20)]

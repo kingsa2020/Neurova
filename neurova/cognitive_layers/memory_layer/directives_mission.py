@@ -179,8 +179,10 @@ def setDirectivesForScope(
     for idx, raw in enumerate(directives or []):
         entry = _normalizeDirectiveEntry(raw, idx)
         if entry is not None:
+            # 落库前统一脱敏：密钥/手机号等敏感原文不得进入持久层（与审计同一引擎）
+            entry["text"] = _sanitizeText(entry["text"])
             entries.append(entry)
-    missionText = str(mission or "").strip()
+    missionText = _sanitizeText(str(mission or "").strip())
     with conn:
         conn.execute(
             "DELETE FROM agent_directives WHERE agent_id=? AND neuser_id=? AND user_id=? AND chat_scope=?",

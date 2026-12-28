@@ -52,4 +52,5 @@ class TestUsageAdapterWiring:
     def test_usage_adapters_module_exists(self):
         import neurova.llm.provider_usage_adapters as m
 
-        assert hasattr(m, "fetch_provider_usage") or hasattr(m, "get_provider_usage") or True
+        assert callable(getattr(m, "sync_provider_usage", None))
+        assert callable(getattr(m, "sync_provider_usage_for_user", None))

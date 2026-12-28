@@ -132,7 +132,7 @@ class TestLeaseAndDowngrade:
         fid2 = frame_registry.issueFrame("sess-ra3")
         frame_registry._setClockForTest(lambda: 0.0)
         cm._setClockForTest(lambda: 20.0)
-        assert cm.gateTool("t1", "sess-ra3", "computer_shell") is not None or True
+        assert cm.gateTool("t1", "sess-ra3", "computer_shell") is None
         # 运行 shell 允许继续，但 getMode 已触发降级并 bump 代次
         frame_registry._setClockForTest(lambda: 0.0)
         assert frame_registry.validateFrame("sess-ra3", fid2).reason == "frame_epoch_changed"

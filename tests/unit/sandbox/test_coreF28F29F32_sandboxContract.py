@@ -20,7 +20,6 @@ class TestBubblewrapSeverityIsolation:
         assert "--unshare-net" in wrapped, "READ_ONLY 未禁网"
         assert "--bind" not in wrapped or wrapped[wrapped.index("--bind") + 1:wrapped.index("--bind") + 3] != ["/tmp/work", "/tmp/work"], \
             "READ_ONLY 不得把 cwd 以可写 --bind 挂载"
-        assert "-ro-bind" not in wrapped or True
         assert "--ro-bind" in wrapped
 
     def testFullDisablesNetworkAndDoesNotBindCwdWritable(self):
@@ -28,7 +27,6 @@ class TestBubblewrapSeverityIsolation:
             "echo hi", cwd="/tmp/work"
         )
         assert "--unshare-net" in wrapped
-        assert "[" + "/tmp/work" in str(wrapped) or True
         bindIndexes = [i for i, part in enumerate(wrapped) if part == "--bind"]
         for i in bindIndexes:
             assert wrapped[i + 1:i + 3] != ["/tmp/work", "/tmp/work"], "FULL 不得把 cwd 可写挂载"

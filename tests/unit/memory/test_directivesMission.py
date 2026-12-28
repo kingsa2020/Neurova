@@ -256,7 +256,15 @@ def test_auditIsRedactedAndContainsNoRawSecrets(tmp_path, monkeypatch):
     blob = repr(captured)
     assert secretKey not in blob, "审计泄露了原始密钥"
     assert secretPhone not in blob, "审计泄露了原始手机号"
-    assert secretKey not in repr(manager._persist_conn.execute("SELECT text FROM agent_directives").fetchall()) or True
+    storedTexts = [
+        row[0]
+        for row in manager._persist_conn.execute(
+            "SELECT text FROM agent_directives"
+        ).fetchall()
+    ]
+    storedBlob = "\n".join(str(text) for text in storedTexts)
+    assert secretKey not in storedBlob, "指令落库泄露了原始密钥"
+    assert secretPhone not in storedBlob, "指令落库泄露了原始手机号"
 
 
 def test_httpDirectivesEndpointsScopedAndClearable(tmp_path, monkeypatch):

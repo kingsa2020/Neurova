@@ -184,7 +184,7 @@ class TestModeMatrix:
         if not fastVisible:
             refusal = mode_exposure.fastExecutionRefusal(decision=decision)
             assert refusal is not None and refusal["action_result"]["effect"] == "refused"
-            assert "fast" not in str(refusal.get("error") or "").lower() or True
+            assert "fast" not in str(refusal.get("error") or "").lower()
             return
         params = {"anchor": {"action": "type", "text": "hi"}, "followups": []}
         plan = fb.validateFastPlan(params, sessionKey="s1", maxFollowups=decision.max_followups)
