@@ -45,12 +45,21 @@ def _assembledApp():
     return create_app()
 
 
+def _routePathPattern(route) -> str:
+    """OpenAPI schema 使用的路径形态：优先 path_format（去掉 :path 等转换器后缀）。"""
+    pathFormat = getattr(route, "path_format", None)
+    if isinstance(pathFormat, str):
+        return pathFormat
+    return getattr(route, "path", "") or ""
+
+
 def _iterAppRoutes(app):
     """遍历装配后的全部路由，产出 `(route, 完整路径)`。
 
     新版 FastAPI 把 `include_router` 的产物包成 `_IncludedRouter`（懒挂载），
     直接遍历 `app.router.routes` 只能看到包裹层——必须经 `original_router`
-    下钻，并拼上 `include_context.prefix` 才是真实挂载路径。
+    下钻，并拼上 `include_context.prefix` 才是真实挂载路径。路径取 `path_format`
+    与 `app.openapi()` 的 paths 键同形（如 `{name:path}` 转换器归一为 `{name}`）。
     """
     for route in app.router.routes:
         typeName = type(route).__name__
@@ -62,7 +71,7 @@ def _iterAppRoutes(app):
                 for inner, innerPath in _iterAppRoutesFrom(sub.routes, prefix):
                     yield inner, innerPath
         else:
-            yield route, getattr(route, "path", "")
+            yield route, _routePathPattern(route)
 
 
 def _iterAppRoutesFrom(routes, prefix: str):
@@ -76,7 +85,7 @@ def _iterAppRoutesFrom(routes, prefix: str):
                 for inner, innerPath in _iterAppRoutesFrom(sub.routes, prefix + nested):
                     yield inner, innerPath
         else:
-            yield route, prefix + getattr(route, "path", "")
+            yield route, prefix + _routePathPattern(route)
 
 
 def _websocketPaths(app) -> list:
@@ -89,15 +98,17 @@ def _websocketPaths(app) -> list:
 
 
 def _normalizeOperationIds(app, schema: dict) -> None:
-    """把多方法路由的 operationId 钉成确定性值（就地覆写）。
+    """把缺省 operationId 钉成「完整挂载路径 + 当前 HTTP 方法」的确定性值。
 
-    根因：FastAPI 的 `generate_unique_id` 取 `list(route.methods)[0]`——
-    `route.methods` 是**集合**，迭代序随进程哈希种子漂移，于是同一路由
-    （如 /v1/mcp/agent-tools 的 GET+POST+DELETE）每次导出的 operationId
-    都可能不同，快照无法逐字节稳定。这里按确定性公式覆写：
-    `{name}_{path}_{sorted(methods)}`——单方法路由与 FastAPI 缺省公式同形
-    （不受影响），多方法路由取排序拼接。显式声明了 operation_id 的路由
-    尊重原值。
+    根因有两层：
+    1. FastAPI 的 `generate_unique_id` 取 `list(route.methods)[0]`——`route.methods`
+       是集合，迭代序随进程哈希种子漂移，多方法路由每次导出的 operationId 都可能不同；
+    2. 旧归一化用未挂载前缀的局部 `route.path` 拼标识，不同前缀下同名同局部路径的
+       端点（如多个 `/templates`）会撞成同一个 operationId。
+    现统一按 `{name}{fullPath}_{method}` 逐方法覆写（schema 的完整路径即
+    `_iterAppRoutes` 按 `path_format` 拼出的挂载路径）；单方法路由与 FastAPI
+    缺省公式同形，多方法路由每个操作各得各方法后缀。显式声明了 `operation_id`
+    的路由尊重原值。
     """
     from fastapi.routing import APIRoute
 
@@ -108,13 +119,12 @@ def _normalizeOperationIds(app, schema: dict) -> None:
         pathItem = paths.get(fullPath)
         if not isinstance(pathItem, dict):
             continue
-        base = re.sub(r"\W", "_", f"{route.name}{getattr(route, 'path_format', route.path)}")
-        methods = "+".join(sorted(str(m).lower() for m in (route.methods or set())))
-        deterministic = f"{base}_{methods}"
-        for method in route.methods:
-            operation = pathItem.get(str(method).lower())
+        base = re.sub(r"\W", "_", f"{route.name}{fullPath}")
+        for method in (route.methods or set()):
+            methodName = str(method).lower()
+            operation = pathItem.get(methodName)
             if isinstance(operation, dict) and "operationId" in operation:
-                operation["operationId"] = deterministic
+                operation["operationId"] = f"{base}_{methodName}"
 
 
 def _routeTablePaths(app) -> dict:
