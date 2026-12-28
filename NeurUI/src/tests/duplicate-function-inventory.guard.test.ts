@@ -16,8 +16,14 @@
  *   B. 台账机器段的 B/C 两组分组与文件清单必须与实跑结果逐组相等；
  *   C. C 类（同名异体）不得被"按名合并"成一个 —— 逐组锁住体数不降级。
  *
- * 台账属本地资料（docs/05-reports 已退出跟踪，2026-12-16 裁定），CI 上不存在时
- * 只跳过依赖台账的三格；代码面 A 类与 C 类体数判据在任何环境照常执行。
+ * 基线归属（T04 收口）：
+ *   - 跨机器强制的判据（A 类清零、C 类体数不降级、组数口径自洽）只用受跟踪的
+ *     源码实时重算，任何环境（含干净 CI）都执行，不读本地生成物；
+ *   - 台账是 docs/05-reports 下的本机资料（已退出跟踪），只作为**显式检查输入**
+ *     生效：必须通过环境变量 NEUROVA_DUPLICATE_LEDGER 指名路径，未指名时跳过
+ *     依赖台账的三格，不再自动嗅探本机旧台账污染默认结果；
+ *   - 显式输入存在但读数过期时，先报告「台账已过期」并给出记录值与实扫值，
+ *     再比对机器段，提示用 --write-ledger 重生成。
  */
 import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
@@ -34,21 +40,47 @@ import {
   reportCounts,
 } from '../../scripts-qa/duplicate-function-audit.mjs'
 
-const LEDGER_PATH = join(
-  process.cwd(),
-  '..',
-  'docs',
-  '05-reports',
-  '同名函数盘点台账_2026-09-25.md',
-)
-const LEDGER_AVAILABLE = existsSync(LEDGER_PATH)
+const LEDGER_PATH = (process.env.NEUROVA_DUPLICATE_LEDGER ?? '').trim()
+const LEDGER_REQUESTED = LEDGER_PATH.length > 0
+const LEDGER_EXISTS = LEDGER_REQUESTED && existsSync(LEDGER_PATH)
 
 function readLedger(): string {
+  // 显式指名了路径却不存在必须判红：静默跳过会把拼错的输入藏起来。
+  expect(
+    LEDGER_EXISTS,
+    `已显式指定本机台账输入 NEUROVA_DUPLICATE_LEDGER=${LEDGER_PATH}，但文件不存在或未指名`,
+  ).toBe(true)
   // 行尾归一：台账是脚本 `--write-ledger` 用 `\n` 生成的，而 Windows 上 git 以 CRLF
   // 检出，逐行 join 出来的期望串与文件字节永远不等 ⇒ 整块比对在 Linux 绿、Windows 恒红。
   // 这一格要守的是"台账机器段与实跑口径逐组相等"，与行尾字节无关（同 canvasEdgesStyle
   // 那格同一族：判据绑了机器形态）。
   return readFileSync(LEDGER_PATH, 'utf-8').replace(/\r\n/g, '\n')
+}
+
+/** 从台账机器段的 JSON 块读出生成时记录的 scannedFiles，用于显式报告过期。 */
+function recordedScannedFiles(ledger: string): number | null {
+  const begin = ledger.indexOf(LEDGER_BEGIN)
+  const end = ledger.indexOf(LEDGER_END)
+  if (begin === -1 || end === -1) return null
+  const block = ledger.slice(begin, end)
+  const fence = /```json\s*\n([\s\S]*?)\n```/.exec(block)
+  if (!fence) return null
+  try {
+    const payload = JSON.parse(fence[1]) as { scannedFiles?: unknown }
+    return typeof payload.scannedFiles === 'number' ? payload.scannedFiles : null
+  } catch {
+    return null
+  }
+}
+
+function assertLedgerFresh(ledger: string, report: ReturnType<typeof auditDuplicateFunctions>): void {
+  const recorded = recordedScannedFiles(ledger)
+  if (recorded === null) return
+  expect(
+    recorded,
+    `本机台账已过期：台账记录 scannedFiles=${recorded}，当前实扫=${report.scannedFiles}。`
+      + `台账是生成物，请重跑 node scripts-qa/duplicate-function-audit.mjs --write-ledger "${LEDGER_PATH}" 并复核差异`,
+  ).toBe(report.scannedFiles)
 }
 
 describe('跨文件同名函数盘点', () => {
@@ -61,9 +93,11 @@ describe('跨文件同名函数盘点', () => {
     ).toEqual([])
   })
 
-  it.skipIf(!LEDGER_AVAILABLE)('台账机器段与实跑结果逐组相等（台账是生成物，不是手抄件）', () => {
-    const expected = renderLedgerBlock()
+  it.skipIf(!LEDGER_REQUESTED)('显式台账输入与实跑结果逐组相等（本机生成物，非跨机器基线）', () => {
     const ledger = readLedger()
+    const report = auditDuplicateFunctions()
+    assertLedgerFresh(ledger, report)
+    const expected = renderLedgerBlock(report)
     const begin = ledger.indexOf(LEDGER_BEGIN)
     const end = ledger.indexOf(LEDGER_END)
     expect(begin, '台账缺少机器段起始标记').toBeGreaterThan(-1)
@@ -75,7 +109,7 @@ describe('跨文件同名函数盘点', () => {
     ).toBe(expected)
   })
 
-  it.skipIf(!LEDGER_AVAILABLE)('B/C 两组在台账里有逐组处置行，不停留在「未强行合并」一句口头话', () => {
+  it.skipIf(!LEDGER_REQUESTED)('B/C 两组在台账里有逐组处置行，不停留在「未强行合并」一句口头话', () => {
     const report = auditDuplicateFunctions()
     const ledger = readLedger()
     const payload = inventoryPayload(report)
@@ -105,8 +139,10 @@ describe('跨文件同名函数盘点', () => {
     }
   })
 
-  it.skipIf(!LEDGER_AVAILABLE)('口径候选表是生成物：台账 §1.1 的每个读数都必须等于同一脚本的实跑值', () => {
+  it.skipIf(!LEDGER_REQUESTED)('口径候选表是生成物：台账 §1.1 的每个读数都必须等于同一脚本的实跑值', () => {
     const ledger = readLedger()
+    const report = auditDuplicateFunctions()
+    assertLedgerFresh(ledger, report)
     const begin = ledger.indexOf(CALIBER_BEGIN)
     const end = ledger.indexOf(CALIBER_END)
     expect(begin, '台账缺少口径候选段起始标记').toBeGreaterThan(-1)
@@ -115,7 +151,7 @@ describe('跨文件同名函数盘点', () => {
     expect(
       actual,
       '台账口径候选段与实跑口径不一致：手抄读数会脱节，请重跑 node scripts-qa/duplicate-function-audit.mjs --write-ledger <台账>',
-    ).toBe(renderCaliberBlock())
+    ).toBe(renderCaliberBlock(report))
   })
 
   it('组数口径自洽：唯一名字数等于三档名字并集，不得把重叠组当两条独立名字相加', () => {
