@@ -47,13 +47,15 @@ ASR_COLD_LOAD_TIMEOUT_SECONDS = 60.0
 async def prepareAsrTranscriber(transcriber: Any) -> None:
     """转写前把惰性 ASR 引擎预热到位（独立预算，不计入推理超时）。
 
-    只在转写器绑定在带 `ensureLoaded` 的 manager 且引擎仍惰性待载时生效；测试
-    替身/自定义转写器直接跳过。冷启动超时抛 ``asyncio.TimeoutError``，调用方
-    转成诚实失败原因并保留占位（不把加载超时伪装成空结果）。
+    只对绑定在带 `ensureLoaded` 的 manager 上的转写器生效；测试替身/自定义
+    转写器直接跳过。是否需要加载由 manager 的 `ensureLoaded` 单飞入口自己判定
+    （不在调用方预读私有 `_lazy_pending`，以免预检与进锁之间出现 TOCTOU）。
+    冷启动超时抛 ``asyncio.TimeoutError``，调用方转成诚实失败原因并保留占位
+    （不把加载超时伪装成空结果）；取消等待不会中断 manager 内已启动的加载。
     """
     manager = getattr(transcriber, "__self__", None)
     ensureLoaded = getattr(manager, "ensureLoaded", None)
-    if not callable(ensureLoaded) or not bool(getattr(manager, "_lazy_pending", False)):
+    if not callable(ensureLoaded):
         return
     await asyncio.wait_for(ensureLoaded(), timeout=ASR_COLD_LOAD_TIMEOUT_SECONDS)
 

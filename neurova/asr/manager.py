@@ -8,8 +8,10 @@ ASR Manager - ASR引擎管理器
 """
 
 import asyncio
+import concurrent.futures
 import os
 import sys
+import threading
 
 from neurova.core.logger import get_logger
 from pathlib import Path
@@ -63,8 +65,10 @@ class ASRManager:
         self._lazy_pending = False
         self._fallback_index = 0
         self._available_engines: Dict[str, bool] = {}
-        # 惰性加载单飞锁：并发首呼（渠道语音 / 附件 / 预热任务同时到达）只加载一次
-        self._engine_load_lock: Optional[asyncio.Lock] = None
+        # 惰性加载单飞：与事件循环解耦的加载句柄（并发首呼只见一份，详见 ensureLoaded）。
+        # 锁只保护「读取/替换加载句柄」这一瞬，不跨 await，也不绑定事件循环。
+        self._load_future: Optional[concurrent.futures.Future] = None
+        self._load_lock = threading.Lock()
 
     @property
     def is_initialized(self) -> bool:
@@ -204,18 +208,13 @@ class ASRManager:
         self._engine_name = None
 
         # 首次下载（~140MB+torch 依赖检查）+ 重跑链可能耗时数分钟；
-        # 本方法为同步入口（FastAPI def 端点在线程池运行），直接
-        # asyncio.run 新建事件循环执行——不与调用方 loop 交互。
-        # P1 性能修复：原每次调用新建 ThreadPoolExecutor(max_workers=1)
-        # （创建/销毁纯开销）。改用共享具名池 "asr-consent"——1 worker 保证
-        # 专用事件循环不与他人混用，池与线程进程内复用。
-        from neurova.core.thread_pool import get_thread_pool
-
-        async def _rerun():
-            return await self._initialize_with_fallback()
-
-        pool = get_thread_pool(max_workers=1, name="asr-consent")
-        return pool.submit(asyncio.run, _rerun()).result(timeout=600)
+        # 本方法为同步入口（FastAPI def 端点在线程池运行）。重跑链与
+        # ensureLoaded 共享同一个加载入口与专用单 worker 池：池内一次只跑一份
+        # 加载链，句柄落 _load_future 供并发首呼复用（不另起第二份加载）。
+        with self._load_lock:
+            future = self._submitEngineLoad()
+            self._load_future = future
+        return bool(future.result(timeout=600))
 
     def get_consent_status(self) -> dict:
         """本地 whisper 同意门状态（前端设置页消费）。"""
@@ -291,32 +290,87 @@ class ASRManager:
             logger.error("ASR 引擎初始化异常: %s - %s", engine_name, e)
             return False
 
-    async def _ensure_engine_loaded(self) -> bool:
-        """惰性加载：首次使用（转写/理解/描述）时才走 fallback 链初始化引擎。
+    def _submitEngineLoad(
+        self, *, append_mock: bool = False, mock_first: bool = False
+    ) -> concurrent.futures.Future:
+        """把一次引擎加载链投到专用单 worker 线程里执行，返回与 loop 无关的句柄。
 
-        Returns:
-            引擎是否可用（链全失败返回 False，调用方诚实报错）。
+        加载链本身是异步的（引擎初始化已用 to_thread 下沉模型加载），在专用线程
+        自己的事件循环里 asyncio.run 跑完——不占用也不绑定调用方事件循环。等待方
+        的事件循环关闭、超时或取消都只停止等待；加载继续跑，完成后把结果写回
+        manager（_engine/_lazy_pending），后续 ensureLoaded 复用同一句柄或直读状态。
         """
-        if self._engine is not None or not self._lazy_pending:
-            return self.is_initialized
-        test_env = (os.environ.get("NEUROVA_ENV") == "test"
-                    or "pytest" in sys.modules)
-        loaded = await self._initialize_with_fallback(
-            append_mock=test_env, mock_first=test_env
-        )
-        self._lazy_pending = not loaded
-        return loaded
+        from neurova.core.thread_pool import get_thread_pool
+
+        # 具名共享池 "asr-consent"（1 worker）：consent 重跑与惰性首呼串行，
+        # 同一时刻进程内最多一份模型加载链。
+        pool = get_thread_pool(max_workers=1, name="asr-consent")
+
+        async def _runLoad() -> bool:
+            try:
+                loaded = await self._initialize_with_fallback(
+                    append_mock=append_mock, mock_first=mock_first
+                )
+            except Exception as e:  # noqa: BLE001 - 加载线程不允许异常逃逸成永远 pending
+                logger.warning("ASR 引擎加载异常: %s", e, exc_info=True)
+                loaded = False
+            # 只有底层加载真正结束才改待载状态（等待方超时不改变它）。
+            self._lazy_pending = not loaded
+            return loaded
+
+        return pool.submit(asyncio.run, _runLoad())
+
+    async def _awaitLoadFuture(self, future: concurrent.futures.Future) -> bool:
+        """等待加载句柄：等待方被取消/超时只放弃本次等待，不取消底层加载。"""
+        loop = asyncio.get_running_loop()
+        waiter = loop.create_future()
+
+        def _settle(done: concurrent.futures.Future) -> None:
+            def _deliver() -> None:
+                if waiter.done():
+                    return
+                if done.cancelled():
+                    waiter.cancel()
+                    return
+                exc = done.exception()
+                if exc is not None:
+                    waiter.set_exception(exc)
+                else:
+                    waiter.set_result(done.result())
+
+            try:
+                loop.call_soon_threadsafe(_deliver)
+            except RuntimeError:
+                # 等待方事件循环已关闭：加载仍会完成并写回 manager 状态。
+                logger.debug("ASR 加载完成时等待方事件循环已关闭，结果仅在 manager 状态可见")
+
+        future.add_done_callback(_settle)
+        return await waiter
 
     async def ensureLoaded(self) -> bool:
         """公开的惰性预热/加载入口（幂等 + 并发单飞）。
 
         启动预热（app_lifecycle）、渠道语音预检、音频附件、转写端点都经这里把
-        引擎加载提前/串行完成——并发首呼只加载一次，避免两份大模型同时占用内存。
+        引擎加载提前/串行完成。单飞事实源是一份 concurrent.futures.Future：
+        同/跨事件循环的并发首呼共享同一份底层加载；等待超时（如 60s 预热预算）
+        或取消只放弃本次等待，加载继续，下一次调用复用同一份结果而不是再启一份
+        模型加载——旧实现等待取消即释放 asyncio.Lock，下一次会重复加载，且锁
+        跨事件循环争用会抛「bound to a different event loop」。
         """
-        if self._engine_load_lock is None:
-            self._engine_load_lock = asyncio.Lock()
-        async with self._engine_load_lock:
-            return await self._ensure_engine_loaded()
+        if self._engine is not None or not self._lazy_pending:
+            return self.is_initialized
+
+        with self._load_lock:
+            future = self._load_future
+            if future is None or future.done():
+                test_env = (os.environ.get("NEUROVA_ENV") == "test"
+                            or "pytest" in sys.modules)
+                future = self._submitEngineLoad(
+                    append_mock=test_env, mock_first=test_env
+                )
+                self._load_future = future
+
+        return bool(await self._awaitLoadFuture(future))
 
     async def transcribe(self, audio_bytes: bytes, **kwargs) -> dict:
         """
