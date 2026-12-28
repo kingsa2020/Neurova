@@ -157,7 +157,7 @@ w_i = query-intent weight
 
 Unlike a plain weighted sum, channels attenuate each other through transmittance — the fusion is smoother and more coherent.
 
-（图：NeurovaRecallEngine six-channel retrieval，本地资料未随仓库跟踪：`docs/architecture/assets/neurova-recall-engine.png`）
+![NeurovaRecallEngine six-channel retrieval](docs/01-architecture/assets/neurova-recall-engine.png)
 
 | Channel | Role | Density |
 |------|------|------|
@@ -230,7 +230,7 @@ Design doc: `docs/01-architecture/15-emotion-resonance-engine.md`.
 
 Full loop: `input → observe → recall → reason → decide → orchestrate → execute → reflect → consolidate → evolve`.
 
-（图：Shared Core architecture，本地资料未随仓库跟踪：`docs/architecture/assets/shared-core.png`）
+![Shared Core architecture](docs/01-architecture/assets/shared-core.png)
 
 > Each agent has its own **brain** (database) and **office** (working directory); all agents share one **cerebellum** (orchestration), **brainstem** (execution) and **spinal cord** (infrastructure).
 

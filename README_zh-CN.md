@@ -123,7 +123,7 @@
 
 #### 系统架构
 
-![NeurovaRecallEngine 六通道检索架构](docs/architecture/assets/neurova-recall-engine.png)
+![NeurovaRecallEngine 六通道检索架构](docs/01-architecture/assets/neurova-recall-engine.png)
 
 #### NeRF 体积渲染公式
 
@@ -430,7 +430,7 @@ Neurova 采用 **CogArch 2.0 认知架构**，模拟人类大脑的信息处理�
 
 **共享核心架构**：
 
-![Shared Core 共享核心架构](docs/architecture/assets/shared-core.png)
+![Shared Core 共享核心架构](docs/01-architecture/assets/shared-core.png)
 
 > **设计理念**：每个 Agent 都有自己的**大脑**（数据库）和**办公室**（工作目录），但所有 Agent 共用一套**小脑**（计划编排）、**脑干**（执行引擎）和**脊髓**（基础设施）！
 
@@ -2095,10 +2095,10 @@ Neurova/
 | [docs/01-architecture/15-emotion-resonance-engine.md](docs/01-architecture/15-emotion-resonance-engine.md) | 情感共鸣引擎 |
 | [docs/01-architecture/17-memory-compression-mechanism.md](docs/01-architecture/17-memory-compression-mechanism.md) | 记忆压缩机制 |
 | [docs/01-architecture/living_context_pool_design.md](docs/01-architecture/living_context_pool_design.md) | 活水上下文池设计 |
-| [docs/04-plans/neurova-upgrade-p0-p1-implementation-steps.md](docs/04-plans/neurova-upgrade-p0-p1-implementation-steps.md) | 升级实施步骤（TDD） |
+| `docs/04-plans/neurova-upgrade-p0-p1-implementation-steps.md`（本地资料，未随仓库跟踪） | 升级实施步骤（TDD） |
 | [docs/01-architecture/SKILL_VERSION_MANAGEMENT.md](docs/01-architecture/SKILL_VERSION_MANAGEMENT.md) | Skill 版本管理 |
 | [docs/01-architecture/CONTEXT_CACHE_COMPRESSION.md](docs/01-architecture/CONTEXT_CACHE_COMPRESSION.md) | 上下文缓存与压缩 |
-| [docs/04-plans/DOCS_ALIGNMENT_PLAN.md](docs/04-plans/DOCS_ALIGNMENT_PLAN.md) | 文档对齐计划 |
+| `docs/04-plans/DOCS_ALIGNMENT_PLAN.md`（本地资料，未随仓库跟踪） | 文档对齐计划 |
 | [docs/01-architecture/plugin-architecture-design.md](docs/01-architecture/plugin-architecture-design.md) | 插件架构设计 |
 | [docs/03-user-guide/cli_usage.md](docs/03-user-guide/cli_usage.md) | CLI 使用指南 |
 | [docs/03-user-guide/BRAND_GUIDELINES.md](docs/03-user-guide/BRAND_GUIDELINES.md) | 品牌指南 |

@@ -235,6 +235,26 @@ def testActiveLayerHasNoLinksToUntrackedDocTargets():
     assert rows == [], f"活跃层仍有指向未跟踪 docs 的链接：{rows[:5]}"
 
 
+def testChineseReadmeLinksResolveInTrackedTree():
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    scanner = importlib.import_module("scripts.scan_docs_refs")
+    rows = scanner.scanDocumentLinks(
+        REPO_ROOT / "README_zh-CN.md",
+        scanner.indexByBasename(scanner.trackedFiles()),
+    )
+    assert rows == [], f"中文 README 仍有指向未跟踪目标的引用：{rows[:5]}"
+
+
+def testActiveLayerScanIncludesChineseReadme():
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    scanner = importlib.import_module("scripts.scan_docs_refs")
+    documents = scanner.activeLayerDocuments()
+    assert "README.md" in documents, "活跃层扫描未覆盖英文 README"
+    assert "README_zh-CN.md" in documents, "活跃层扫描未覆盖中文 README，悬空链接守卫仍有盲区"
+
+
 def testEnglishReadmeUsesFactoryCommandAndNoStaleCounts():
     text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "neurova.api.app:app" not in text, "英文 README 仍给出不存在的 uvicorn 目标"

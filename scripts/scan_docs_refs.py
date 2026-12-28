@@ -529,7 +529,7 @@ ACTIVE_LAYERS = frozenset({
 
 #: 仓库入口文档（不在 docs/ 子目录，但同属活跃层）
 ENTRY_DOCUMENTS = frozenset({
-    "README.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md",
+    "README.md", "README_zh-CN.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md",
     "docs/INDEX.md", "docs/CONTEXT.md", "docs/README.md",
 })
 
