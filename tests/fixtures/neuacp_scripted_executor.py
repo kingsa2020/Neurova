@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """NeuacpScriptedExecutor：内核级同构桩（F4）。测试支撑/确定性回归用，无子进程无二进制。
 
+属纯测试桩，按审计 §4 迁出生产包，落 tests/fixtures/（生产代码不得导入）。
+
 与 NeuacpStdioExecutor / NeuacpPluginExecutor 实现**同一协议**
 （executor.py:36-49：async start/prompt/cancel/close + setToolCallHandler +
 attachProcessPool（no-op）+ setFrameKey）。以声明式剧本驱动 prompt：每步产出

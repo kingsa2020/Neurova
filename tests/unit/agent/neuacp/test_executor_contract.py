@@ -24,7 +24,7 @@ import pytest
 from neurova.agent.neuacp.acp_client import NeuacpError
 from neurova.agent.neuacp.acp_executor import NeuacpStdioExecutor
 from neurova.agent.neuacp.executor import NeuacpExecResult, NeuacpExecutor, NeuacpSessionContext
-from neurova.agent.neuacp.scripted_executor import NeuacpScriptedExecutor
+from tests.fixtures.neuacp_scripted_executor import NeuacpScriptedExecutor
 
 FAKE_AGENT = Path(__file__).with_name("fake_acp_agent.py")
 
@@ -457,3 +457,12 @@ def test_emptyScriptReturnsEndOfTurn():
     assert result.text == ""
     assert result.stop_reason == "end_of_turn"
     assert isinstance(result, NeuacpExecResult)
+
+
+def testScriptedStubLivesInTestFixturesNotProductionPackage():
+    """测试桩不得留在生产包：旧 neurova.agent.neuacp.scripted_executor 必须退役。"""
+    import importlib.util
+
+    assert importlib.util.find_spec("neurova.agent.neuacp.scripted_executor") is None, (
+        "ScriptedExecutor 是纯测试桩，不应随生产包发布，应迁至 tests/fixtures/"
+    )

@@ -31,7 +31,7 @@ from neurova.agent.neuacp.acp_client import NeuacpError
 from neurova.agent.neuacp.acp_member import NeuacpMemberAdapter
 from neurova.agent.neuacp.executor import NeuacpExecResult
 from neurova.agent.neuacp.frame_log import readFrames
-from neurova.agent.neuacp.scripted_executor import NeuacpScriptedExecutor
+from tests.fixtures.neuacp_scripted_executor import NeuacpScriptedExecutor
 
 VERDICT_FAIL = json.dumps(
     {

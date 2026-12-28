@@ -6,7 +6,6 @@
     "neurova/agent/chat_knowledge.py": 2,
     "neurova/agent/chat_llm.py": 1,
     "neurova/agent/goal_verifier.py": 1,
-    "neurova/agent/neuacp/scripted_executor.py": 2,
     "neurova/agent/protocols/acp_runtime.py": 1,
     "neurova/agent/review.py": 1,
     "neurova/agent/supervisor/ledger.py": 1,
@@ -181,5 +180,5 @@
     "neurova/tool_layers/web_research_tools.py": 1,
     "neurova/tools/recall_expression.py": 2
   },
-  "total": 277
+  "total": 275
 }

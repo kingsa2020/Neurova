@@ -20,7 +20,6 @@
     "neurova/agent/neuacp/process_governance.py": 3,
     "neurova/agent/neuacp/process_pool.py": 1,
     "neurova/agent/neuacp/registry.py": 1,
-    "neurova/agent/neuacp/scripted_executor.py": 2,
     "neurova/agent/scheduler.py": 2,
     "neurova/agent/supervisor/bus.py": 1,
     "neurova/agent/swarm_governance.py": 1,
@@ -262,5 +261,5 @@
     "neurova/voice_memory_bridge.py": 1,
     "neurova/workflow/scripted/engine.py": 1
   },
-  "total": 465
+  "total": 463
 }
