@@ -10,7 +10,8 @@
 - PUT    /v1/tasks/{task_id}                 更新任务（H-08 单段收口）
 - DELETE /v1/tasks/{task_id}                 删除任务（H-08 单段收口）
 - PUT    /v1/tasks/{task_id}/move            移动任务（H-08 单段收口）
-- 兼容期保留旧双前缀 /v1/tasks/tasks/{task_id}（含 /move），客户端迁移完成后移除
+- 兼容期保留旧双前缀 /v1/tasks/tasks/{task_id}（含 /move），挂 Deprecation/Sunset 监测头，
+  计划 2027-01-27 下线（docs/04-plans/2026-12-28-H-08-旧双前缀下线待办.md）
 - GET    /v1/tasks/boards/{board_id}/stats   获取看板统计
 
 2026-09-12 台账清剿 P5a：
@@ -28,7 +29,7 @@ import uuid
 from collections.abc import Mapping
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from neurova.api.auth import get_current_user, Depends
 from pydantic import BaseModel, Field
 from neurova.core.atomic_io import json_store_mutation, loadJsonStore, path_lock, saveJsonStore
@@ -37,6 +38,21 @@ from neurova.core.data_root import dataPath
 logger = get_logger(__name__)
 
 router = APIRouter(dependencies=[Depends(get_current_user)],)
+
+
+# H-08 兼容期监测：旧双前缀 /v1/tasks/tasks/{task_id}（含 /move）计划在
+# 2027-01-27 下线（见 docs/04-plans/2026-12-28-H-08-旧双前缀下线待办.md）。
+# 每条旧路由回 Deprecation/Sunset 头并记警告，窗口结束后按待办删除。
+_DEPRECATED_TASK_ROUTE_SUNSET = "Wed, 27 Jan 2027 00:00:00 GMT"
+
+
+async def _observeDeprecatedTaskDoublePrefix(request: Request, response: Response) -> None:
+    response.headers["Deprecation"] = "true"
+    response.headers["Sunset"] = _DEPRECATED_TASK_ROUTE_SUNSET
+    logger.warning(
+        "deprecated task route called: method=%s path=%s sunset=%s",
+        request.method, request.url.path, _DEPRECATED_TASK_ROUTE_SUNSET,
+    )
 
 
 def _identity(current_user: Any) -> tuple:
@@ -380,7 +396,10 @@ async def create_task(
 
 
 @router.put("/{task_id}", response_model=TaskInfo)
-@router.put("/tasks/{task_id}", response_model=TaskInfo, deprecated=True)
+@router.put(
+    "/tasks/{task_id}", response_model=TaskInfo, deprecated=True,
+    dependencies=[Depends(_observeDeprecatedTaskDoublePrefix)],
+)
 @json_store_mutation(lambda: _storeFile())
 async def update_task(
     task_id: str,
@@ -401,7 +420,10 @@ async def update_task(
 
 
 @router.delete("/{task_id}")
-@router.delete("/tasks/{task_id}", deprecated=True)
+@router.delete(
+    "/tasks/{task_id}", deprecated=True,
+    dependencies=[Depends(_observeDeprecatedTaskDoublePrefix)],
+)
 @json_store_mutation(lambda: _storeFile())
 async def delete_task(
     task_id: str,
@@ -418,7 +440,10 @@ async def delete_task(
 
 
 @router.put("/{task_id}/move", response_model=TaskInfo)
-@router.put("/tasks/{task_id}/move", response_model=TaskInfo, deprecated=True)
+@router.put(
+    "/tasks/{task_id}/move", response_model=TaskInfo, deprecated=True,
+    dependencies=[Depends(_observeDeprecatedTaskDoublePrefix)],
+)
 @json_store_mutation(lambda: _storeFile())
 async def move_task(
     task_id: str,

@@ -110,6 +110,27 @@ class TestTasksContract:
         assert api.put(f"/api/v1/tasks/tasks/{tid}/move", json={"status": "done"}).status_code == 200
         assert api.delete(f"/api/v1/tasks/tasks/{tid}").status_code == 200
 
+    def test_legacy_double_prefix_routes_emit_deprecation_monitoring(self, api, caplog):
+        """H-08 兼容期监测：旧双前缀回 Deprecation/Sunset 头并记告警，单段不回。"""
+        _, tid = self._createBoardTask(api)
+        sunset = "Wed, 27 Jan 2027 00:00:00 GMT"
+        with caplog.at_level("WARNING", logger="neurova.api.endpoints.tasks_api"):
+            responses = [
+                api.put(f"/api/v1/tasks/tasks/{tid}", json={"title": "legacy"}),
+                api.put(f"/api/v1/tasks/tasks/{tid}/move", json={"status": "done"}),
+                api.delete(f"/api/v1/tasks/tasks/{tid}"),
+            ]
+        for r in responses:
+            assert r.status_code == 200, r.text
+            assert r.headers.get("deprecation") == "true"
+            assert r.headers.get("sunset") == sunset
+        warnings = [rec for rec in caplog.records if "deprecated task route" in rec.message]
+        assert len(warnings) == 3
+        _, freshTid = self._createBoardTask(api)
+        single = api.put(f"/api/v1/tasks/{freshTid}", json={"title": "new"})
+        assert single.status_code == 200
+        assert "deprecation" not in {k.lower() for k in single.headers}
+
     def test_persistence_across_restart(self, api):
         bid = api.post("/api/v1/tasks/boards", json={"name": "持久板"}).json()["id"]
         api.post(f"/api/v1/tasks/boards/{bid}/tasks", json={"title": "t"})
