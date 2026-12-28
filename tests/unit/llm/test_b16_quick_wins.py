@@ -124,6 +124,19 @@ class TestOutputCapabilityVsRequestLimit:
 
         assert get_model_output_capability("totally-unknown-model") is None
 
+    def test_capability_delegates_to_single_lookup(self, monkeypatch):
+        import neurova.llm.model_limits as ml
+
+        calls = []
+
+        def spy(model_id):
+            calls.append(model_id)
+            return 4321
+
+        monkeypatch.setattr(ml, "get_known_model_max_tokens", spy)
+        assert ml.get_model_output_capability("gpt-4o") == 4321
+        assert calls == ["gpt-4o"]
+
     def test_resolve_user_override_wins(self):
         from neurova.llm.model_limits import resolve_max_output_length
 

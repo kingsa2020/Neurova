@@ -347,18 +347,12 @@ def clamp_max_tokens(
 
 
 def get_model_output_capability(model_id: str) -> "int | None":
-    """模型输出能力上限（token）；目录未收录返回 None（诚实未知，不编造）。"""
-    if not model_id:
-        return None
-    if model_id in MODEL_MAX_TOKENS:
-        return MODEL_MAX_TOKENS[model_id]
-    parts = model_id.rsplit("-", 1)
-    while len(parts) > 1:
-        candidate = parts[0]
-        if candidate in MODEL_MAX_TOKENS:
-            return MODEL_MAX_TOKENS[candidate]
-        parts = candidate.rsplit("-", 1)
-    return None
+    """模型输出能力上限（token）；目录未收录返回 None（诚实未知，不编造）。
+
+    与 get_known_model_max_tokens 同口径（精确→逐段去日期后缀前缀），
+    单一实现，此处仅委托。
+    """
+    return get_known_model_max_tokens(model_id)
 
 
 def resolve_max_output_length(
