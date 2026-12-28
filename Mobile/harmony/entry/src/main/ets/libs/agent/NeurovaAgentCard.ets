@@ -12,6 +12,13 @@
  *
  * 协议：宿主任务 = JSON {"intentName","params"}；回执 = IntentResult JSON。
  * skills 与 HM-A 意图注册表单源（NEUROVA_INTENTS），不造第二份能力清单。
+ *
+ * 静态名片配置（HM-B，2026-12-01 §8.6）：
+ * - 一个 Agent = 一个 AgentExtensionAbility 实例（官方 AgentCard 契约）；
+ * - profile 资源 agent_config.json 是 buildAgentCard 的序列化形态（R6：本文件
+ *   为事实源），改一处必改另一处；该资源按严格 JSON 解析，**禁止**写注释。
+ *   Node 判据（test/node/NeurovaAgentCard.test.ets）钉住严格 JSON 可解析且与
+ *   buildAgentCard（去掉宿主注入的 bundleName）同形。
  */
 
 import { NEUROVA_INTENTS } from '../intent/NeurovaIntents';

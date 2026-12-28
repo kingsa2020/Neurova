@@ -1,8 +1,4 @@
 {
-  /* HM-B（2026-12-01 §8.6）：智能体名片——结构与 libs/agent/NeurovaAgentCard.ets
-     的 buildAgentCard 输出单源对齐（R6：代码为事实源，此文件为其序列化形态，
-     改一处必改另一处；Node 判据钉住 buildAgentCard 形状）。
-     一个 Agent = 一个 AgentExtensionAbility 实例（官方 AgentCard 契约）。 */
   "agentId": "neurova-agent",
   "name": "Neurova",
   "description": "智星 AI 助手：问答、记忆存取（问智星/记到智星/查智星记忆）",

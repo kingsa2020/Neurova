@@ -9,6 +9,8 @@
  * NeurovaAgentExtensionAbility（AgentExtensionAbility 胶水）真机档。
  */
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   buildAgentCard,
   parseAgentTask,
@@ -29,6 +31,25 @@ check('名片：技能含 AskNeurova',
   skills.some((s) => s['name'] === 'AskNeurova'));
 check('名片：技能带输入输出模式',
   skills.every((s) => s['inputModes'] !== undefined && s['outputModes'] !== undefined));
+
+// 场景一b：静态名片配置与 buildAgentCard 单源同形（严格 JSON，不得含注释）
+const configPath = '../../entry/src/main/resources/base/profile/agent_config.json';
+const configRaw = readFileSync(fileURLToPath(new URL(configPath, import.meta.url)), 'utf8');
+let configCard: Record<string, Object> | null = null;
+let configError = '';
+try {
+  configCard = JSON.parse(configRaw) as Record<string, Object>;
+} catch (e) {
+  configError = (e as Error).message;
+}
+check('名片配置：agent_config.json 是严格合法 JSON（无注释）', configCard !== null, configError);
+if (configCard !== null) {
+  const expectedCard = buildAgentCard('');
+  delete expectedCard['bundleName'];
+  check('名片配置：agent_config.json 与 buildAgentCard 单源同形',
+    JSON.stringify(configCard) === JSON.stringify(expectedCard),
+    `actual=${JSON.stringify(configCard)} expected=${JSON.stringify(expectedCard)}`);
+}
 
 // 场景二：任务协议解析（onData 收到的 JSON 字符串）
 const task = parseAgentTask('{"intentName":"AskNeurova","params":{"question":"你好"}}');
