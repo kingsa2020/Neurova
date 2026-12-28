@@ -1271,6 +1271,8 @@ conflictTimeReadout: 'समय रीडआउट: {basis} (पुराना 
     ingressStatusCancelled: 'रद्द',
     previewBtn: 'चंकिंग पूर्वावलोकन (इम्पोर्ट समान)',
     chunkStrategyPlaceholder: "चंकिंग रणनीति (डिफ़ॉल्ट = मौजूदा संरचना-सजग चंकिंग)",
+    chunkStrategyNotSupported: 'अभी समर्थित नहीं',
+    chunkStrategyDisabled: 'अक्षम',
     communityModeDefault: "डिफ़ॉल्ट (4-way RRF)",
     communityModeGlobal: "कम्युनिटी सारांश खोज",
     communityModeDrift: "पड़ोस ड्रिफ्ट",

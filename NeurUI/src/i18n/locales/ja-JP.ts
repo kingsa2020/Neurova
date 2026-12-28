@@ -1271,6 +1271,8 @@ conflictTimeReadout: '時刻の読み取り: {basis}（旧 {old} → 新 {new}�
     ingressStatusCancelled: 'キャンセル済み',
     previewBtn: '分割プレビュー（取込と同じ）',
     chunkStrategyPlaceholder: "チャンキング戦略（既定＝既存の構造認識チャンキング）",
+    chunkStrategyNotSupported: '未対応',
+    chunkStrategyDisabled: '無効',
     communityModeDefault: "デフォルト検索（4路RRF）",
     communityModeGlobal: "コミュニティ要約検索",
     communityModeDrift: "近傍ドリフト検索",

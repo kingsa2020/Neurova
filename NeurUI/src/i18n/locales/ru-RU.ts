@@ -1271,6 +1271,8 @@ conflictTimeReadout: 'Временные показатели: {basis} (стар
     ingressStatusCancelled: 'Отменено',
     previewBtn: 'Предпросмотр разбиения (как импорт)',
     chunkStrategyPlaceholder: "Стратегия нарезки (по умолчанию = существующая структурная нарезка)",
+    chunkStrategyNotSupported: 'Пока не поддерживается',
+    chunkStrategyDisabled: 'Отключено',
     communityModeDefault: "По умолчанию (4-way RRF)",
     communityModeGlobal: "Поиск по сводкам сообщества",
     communityModeDrift: "Дрейф окрестности",

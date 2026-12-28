@@ -1271,6 +1271,8 @@ conflictTimeReadout: 'Lecture temporelle : {basis} (ancienne {old} → nouvelle 
     ingressStatusCancelled: 'Annulé',
     previewBtn: 'Aperçu du découpage (comme import)',
     chunkStrategyPlaceholder: "Stratégie de découpage (par défaut = découpage structurel existant)",
+    chunkStrategyNotSupported: 'Non pris en charge',
+    chunkStrategyDisabled: 'Désactivé',
     communityModeDefault: "Par défaut (RRF 4 voies)",
     communityModeGlobal: "Recherche de résumés de communauté",
     communityModeDrift: "Dérive de voisinage",

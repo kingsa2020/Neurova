@@ -1271,6 +1271,8 @@ conflictTimeReadout: 'Lectura temporal: {basis} (antigua {old} → nueva {new})'
     ingressStatusCancelled: 'Cancelado',
     previewBtn: 'Vista de fragmentación (igual que importación)',
     chunkStrategyPlaceholder: "Estrategia de fragmentación (predeterminada = fragmentación estructural existente)",
+    chunkStrategyNotSupported: 'Aún no compatible',
+    chunkStrategyDisabled: 'Deshabilitado',
     communityModeDefault: "Predeterminado (RRF 4 vías)",
     communityModeGlobal: "Búsqueda de resúmenes de comunidad",
     communityModeDrift: "Deriva de vecindario",

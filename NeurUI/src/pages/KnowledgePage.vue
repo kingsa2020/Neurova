@@ -13,6 +13,18 @@
             @search="handleSearch"
           />
           <a-checkbox v-model:checked="semanticSearch">{{ t('knowledge.semanticSearch') }}</a-checkbox>
+          <!-- K07：检索模式控件放在真实检索入口，global/drift 走社区检索并就地渲染 -->
+          <a-select
+            v-model:value="communityMode"
+            size="small"
+            style="min-width: 140px"
+            :options="[{ value: '', label: t('knowledge.communityModeDefault') },
+                       { value: 'global', label: t('knowledge.communityModeGlobal') },
+                       { value: 'drift', label: t('knowledge.communityModeDrift') }]"
+            :placeholder="t('knowledge.communityModePlaceholder')"
+            data-testid="community-mode-select"
+            @change="handleCommunityModeChange"
+          />
           <a-popover v-model:open="filterOpen" trigger="click" placement="bottomLeft">
             <template #content>
               <div class="kb-filter-form">
@@ -78,6 +90,38 @@
           </GlassButton>
         </div>
       </div>
+    </GlassPanel>
+
+    <!-- K07：社区检索结果（结果 / 空态 / 错误） -->
+    <GlassPanel
+      v-if="communityMode && communityResults !== null"
+      class="kb-community-results"
+      data-testid="community-results"
+    >
+      <div v-if="communityError" class="kb-community-error" data-testid="community-error">
+        {{ communityError }}
+      </div>
+      <div v-else-if="!communityResults.length" class="kb-community-empty" data-testid="community-empty">
+        {{ t('common.noData') }}
+      </div>
+      <template v-else>
+        <div
+          v-for="hit in communityResults"
+          :key="String(hit.community_id || '')"
+          class="kb-community-hit"
+          data-testid="community-hit"
+        >
+          <div class="kb-community-head">
+            <a-tag>{{ hit.community_id }}</a-tag>
+            <span v-if="hit.score !== undefined" class="kb-community-score">{{ hit.score }}</span>
+            <span v-if="hit.matched_neighbor" class="kb-community-neighbor">{{ hit.matched_neighbor }}</span>
+          </div>
+          <div class="kb-community-summary">{{ hit.summary }}</div>
+          <div v-if="(hit.labels || []).length" class="kb-community-labels">
+            <a-tag v-for="label in hit.labels" :key="label">{{ label }}</a-tag>
+          </div>
+        </div>
+      </template>
     </GlassPanel>
 
     <!-- Knowledge Table -->
@@ -643,16 +687,6 @@
               :placeholder="t('knowledge.chunkStrategyPlaceholder')"
               data-testid="chunk-strategy-select"
             />
-            <a-select
-              v-model:value="communityMode"
-              size="small"
-              style="min-width: 120px"
-              :options="[{ value: '', label: t('knowledge.communityModeDefault') },
-                         { value: 'global', label: t('knowledge.communityModeGlobal') },
-                         { value: 'drift', label: t('knowledge.communityModeDrift') }]"
-              :placeholder="t('knowledge.communityModePlaceholder')"
-              data-testid="community-mode-select"
-            />
             <a-button type="link" size="small" :loading="previewLoading" @click="handlePreviewChunking">
               {{ t('knowledge.previewBtn') }}
             </a-button>
@@ -662,6 +696,9 @@
                 parents: previewResult.parents.length,
                 maxChars: previewResult.max_chars,
               }) }}
+              <template v-if="previewResult.overlap !== undefined">
+                · overlap {{ previewResult.overlap }}
+              </template>
             </span>
           </div>
           <div v-if="previewResult" class="kb-preview-list">
@@ -1728,20 +1765,42 @@ async function handleCancelIngress(record: IngressTask) {
 }
 
 const previewLoading = ref(false)
-const chunkStrategies = ref<Array<{ strategy_id: string; kind: string; params: Record<string, unknown> }>>([])
+interface ChunkStrategyOption {
+  strategy_id: string
+  kind: string
+  params: Record<string, unknown>
+  enabled?: boolean
+  supported?: boolean
+  status?: string
+  reason?: string
+}
+const chunkStrategies = ref<ChunkStrategyOption[]>([])
 const chunkStrategyId = ref<string>('')
 const communityMode = ref<string>('')
+const communityResults = ref<Array<Record<string, any>> | null>(null)
+const communityError = ref('')
 
 const chunkStrategyOptions = computed(() =>
-  chunkStrategies.value.map((s) => ({
-    value: s.strategy_id,
-    label: `${s.strategy_id} (${s.kind})`,
-  })))
+  (Array.isArray(chunkStrategies.value) ? chunkStrategies.value : []).map((s) => {
+    const unsupported = s.supported === false
+    const disabled = s.enabled === false
+    const suffix = unsupported
+      ? ` · ${t('knowledge.chunkStrategyNotSupported')}`
+      : disabled
+        ? ` · ${t('knowledge.chunkStrategyDisabled')}`
+        : ''
+    return {
+      value: s.strategy_id,
+      label: `${s.strategy_id} (${s.kind})${suffix}`,
+      disabled: unsupported || disabled,
+    }
+  }))
 
 async function loadChunkStrategies() {
   try {
     const res = await listChunkStrategies()
-    chunkStrategies.value = res.data ?? []
+    const rows: any = (res as any)?.data
+    chunkStrategies.value = Array.isArray(rows) ? rows : []
   } catch {
     chunkStrategies.value = []  // 名册失败＝选择器缺席（缺省零漂移，诚实回退）
   }
@@ -1749,10 +1808,38 @@ async function loadChunkStrategies() {
 
 onMounted(loadChunkStrategies)
 const previewResult = ref<{
-  children: Array<{ index?: number; context_header?: string; content?: string }>
-  parents: Array<{ index?: number }>
+  children: Array<{
+    index?: number
+    context_header?: string
+    content?: string
+    char_start?: number
+    char_end?: number
+    parent_index?: number
+  }>
+  parents: Array<{ index?: number; content?: string; char_start?: number; char_end?: number }>
+  chunks?: Array<Record<string, unknown>>
+  total?: number
+  char_total?: number
   max_chars: number
+  overlap?: number
 } | null>(null)
+
+let previewTicket = 0
+
+/** 清空预览并作废在途响应（K08：内容/记录/策略变化即失效，迟到响应不覆盖）。 */
+function resetPreview() {
+  previewTicket += 1
+  previewResult.value = null
+  previewLoading.value = false
+}
+
+watch(
+  () => [form.value?.content, chunkStrategyId.value],
+  () => {
+    if (previewResult.value || previewLoading.value) resetPreview()
+  },
+  { flush: 'sync' },
+)
 
 async function handlePreviewChunking() {
   const content = String(form.value?.content || '')
@@ -1760,19 +1847,76 @@ async function handlePreviewChunking() {
     message.warning(t('knowledge.previewEmpty'))
     return
   }
+  const strategyIdAtRequest = chunkStrategyId.value
+  const recordIdAtRequest = editingItem.value?.id ?? null
+  const strategy = (Array.isArray(chunkStrategies.value) ? chunkStrategies.value : [])
+    .find((s) => s.strategy_id === strategyIdAtRequest)
+  if (strategy && (strategy.supported === false || strategy.enabled === false)) {
+    previewResult.value = null
+    message.warning(
+      strategy.supported === false
+        ? t('knowledge.chunkStrategyNotSupported')
+        : t('knowledge.chunkStrategyDisabled'),
+    )
+    return
+  }
+  const ticket = ++previewTicket
   previewLoading.value = true
+  previewResult.value = null
   try {
-    const strategy = chunkStrategies.value.find(
-      (s) => s.strategy_id === chunkStrategyId.value)
     const res: any = await previewChunking({
       content,
       strategy: strategy ? { kind: strategy.kind, params: strategy.params } : null,
     })
+    // 迟到响应或期间内容/记录/策略已变化：丢弃，不覆盖当前视图（K08）
+    if (ticket !== previewTicket) return
+    if (String(form.value?.content || '') !== content) return
+    if (chunkStrategyId.value !== strategyIdAtRequest) return
+    if ((editingItem.value?.id ?? null) !== recordIdAtRequest) return
+    if (res?.code && res.code !== 0) {
+      previewResult.value = null
+      message.error(res?.message || t('knowledge.previewEmpty'))
+      return
+    }
     previewResult.value = res?.data || null
   } catch (e: any) {
+    if (ticket !== previewTicket) return
+    previewResult.value = null
     message.error(extractApiDetail(e) || e?.message || String(e))
   } finally {
-    previewLoading.value = false
+    if (ticket === previewTicket) previewLoading.value = false
+  }
+}
+
+function handleCommunityModeChange() {
+  communityResults.value = null
+  communityError.value = ''
+}
+
+async function communitySearchFn() {
+  const query = searchQuery.value.trim()
+  if (!query) {
+    message.warning(t('knowledge.searchPlaceholder'))
+    return
+  }
+  loading.value = true
+  communityError.value = ''
+  try {
+    const res: any = await searchCommunityGraph(query, communityMode.value, pageSize.value)
+    if (res?.code && res.code !== 0) {
+      communityResults.value = []
+      communityError.value = res?.message || t('knowledge.searchError')
+      message.error(communityError.value)
+      return
+    }
+    const hits = res?.data ?? res
+    communityResults.value = Array.isArray(hits) ? hits : []
+  } catch (err: any) {
+    communityResults.value = []
+    communityError.value = extractApiDetail(err) || t('knowledge.searchError')
+    message.error(communityError.value)
+  } finally {
+    loading.value = false
   }
 }
 
@@ -1936,7 +2080,18 @@ function onTableChange(pag: any) {
 
 async function handleSearch() {
   clearSelection()
-  if (semanticSearch.value && searchQuery.value.trim()) {
+  const query = searchQuery.value.trim()
+  if (communityMode.value) {
+    if (!query) {
+      message.warning(t('knowledge.searchPlaceholder'))
+      return
+    }
+    await communitySearchFn()
+    return
+  }
+  communityResults.value = null
+  communityError.value = ''
+  if (semanticSearch.value && query) {
     await semanticSearchFn()
   } else {
     currentPage.value = 1
@@ -2024,6 +2179,7 @@ async function semanticSearchFn() {
 
 function openCreateModal() {
   editingItem.value = null
+  resetPreview()
   form.value = { title: '', category: '', content: '', tags: [], author: '', geoLat: undefined, geoLon: undefined, linked_term_ids: [] }
   void fetchOntologyTermOptions()
   modalVisible.value = true
@@ -2506,6 +2662,7 @@ async function handleResolveIdentityReview(
 
 function editItem(item: KnowledgeItem) {
   editingItem.value = item
+  resetPreview()
   form.value = {
     title: item.title,
     category: item.category,

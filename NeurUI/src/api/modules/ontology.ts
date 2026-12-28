@@ -609,8 +609,15 @@ export function searchDecisionPrecedents(q: string, limit = 5) {
 }
 
 export function listChunkStrategies() {
-  return api.get<ApiResponse<Array<{ strategy_id: string; kind: string; params: Record<string, unknown> }>>>(
-    '/knowledge/ontology/chunk-strategies')
+  return api.get<ApiResponse<Array<{
+    strategy_id: string
+    kind: string
+    params: Record<string, unknown>
+    enabled?: boolean
+    supported?: boolean
+    status?: string
+    reason?: string
+  }>>>('/knowledge/ontology/chunk-strategies')
 }
 
 export function runOntologySparql(query: string, options?: { includeMetadata?: boolean }) {

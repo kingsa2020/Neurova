@@ -501,9 +501,13 @@ async def preview_chunking(
             "message": "预览文本超过 %d 字符上限（请分段预览）" % _PREVIEW_MAX_CHARS,
             "data": None,
         }
+    rawBody = body or {}
     try:
-        max_chars = int((body or {}).get("max_chars") or DEFAULT_MAX_CHARS)
-        overlap = int((body or {}).get("overlap") or DEFAULT_OVERLAP)
+        # 区分“省略”与“显式 0”：0/"0" 是合法边界值，不能被 or 替换成默认值（K03）。
+        rawMax = rawBody.get("max_chars")
+        max_chars = int(DEFAULT_MAX_CHARS if rawMax is None or rawMax == "" else rawMax)
+        rawOverlap = rawBody.get("overlap")
+        overlap = int(DEFAULT_OVERLAP if rawOverlap is None or rawOverlap == "" else rawOverlap)
     except (TypeError, ValueError):
         return {"code": 1, "message": "max_chars/overlap 必须是整数", "data": None}
     # 钳制与摄取端可接受域对齐
@@ -511,19 +515,38 @@ async def preview_chunking(
     overlap = max(0, min(overlap, max_chars // 2))
     # W8：声明了切块策略时经单点分派（策略是数据——十三 kind 闭集；缺省走既有
     # split_with_meta 逐字零漂移）。策略产物形状与父子块视图同构（children 视图）。
-    strategy = (body or {}).get("strategy") or None
+    strategy = rawBody.get("strategy") or None
     if strategy:
-        from neurova.knowledge.chunk_dispatch import dispatchChunk
+        from neurova.knowledge.chunk_dispatch import dispatchChunk, strategyLimits
 
-        pieces = dispatchChunk(None, content, strategy=strategy)
-        children = [{"index": i, "content": piece,
-                     "context_header": ""} for i, piece in enumerate(pieces)]
+        try:
+            pieces = dispatchChunk(None, content, strategy=strategy)
+        except ValueError as exc:
+            # NotSupportedChunking 是 ValueError 子类，message 原样保留 not_supported；
+            # 非法 kind / 非法 sliding 参数同样以业务错误拒绝，不抛到调用方（K09）。
+            return {"code": 1, "message": str(exc), "data": None}
+        if isinstance(pieces, dict) and "children" in pieces:
+            children = pieces.get("children") or []
+            parents = pieces.get("parents") or []
+        else:
+            children = [{"index": i, "content": piece,
+                         "context_header": ""}
+                        for i, piece in enumerate(pieces)]
+            parents = []
+        limits = strategyLimits(strategy, contentLength=len(content))
         return {
             "code": 0,
             "message": "success",
-            "data": {"children": children, "parents": [],
-                     "max_chars": max_chars, "overlap": overlap,
-                     "strategy": strategy},
+            "data": {
+                "chunks": children,
+                "total": len(children),
+                "children": children,
+                "parents": parents,
+                "char_total": len(content),
+                "max_chars": limits["maxChars"],
+                "overlap": limits["overlap"],
+                "strategy": strategy,
+            },
         }
     chunks = split_with_meta(content, max_chars=max_chars, overlap=overlap)
     # P1#6：同时预览生产形态——子块进索引、父块作 LLM 上下文

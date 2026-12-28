@@ -60,6 +60,24 @@ class TestRegistry:
         s.close()
 
 
+class TestCapability:
+    def testRegistryListReportsCapabilityStatus(self, tmp_path):
+        from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+
+        store = KnowledgeFactStore(str(tmp_path / "kb.db"))
+        try:
+            reg = ChunkStrategyRegistry(store)
+            reg.register(strategyId="para", tenantId="default", kind="paragraph")
+            reg.register(strategyId="sem", tenantId="default", kind="semantic")
+            rows = {r["strategy_id"]: r for r in reg.list(tenantId="default")}
+            assert rows["para"]["supported"] is True
+            assert rows["para"]["status"] == "supported"
+            assert rows["sem"]["supported"] is False
+            assert rows["sem"]["status"] == "not_supported"
+        finally:
+            store.close()
+
+
 class TestDispatch:
     def test_defaultMatchesChunkTextVerbatim(self):
         """缺省 structure 策略产物与既有 chunk_text 逐字一致（存量零漂移）。"""
@@ -84,8 +102,57 @@ class TestDispatch:
 
         chunks = dispatchChunk(None, SAMPLE, strategy={"kind": "parentChild"})
         children, parents = build_entry_chunks(SAMPLE)
-        assert chunks == children, "parentChild 分派到既有 build_entry_chunks（单源族不动）"
+        assert chunks == {"children": children, "parents": parents}, \
+            "parentChild 分派保留既有父子块结构"
+
+    def test_recursiveAndCodeStrategiesAcceptMixedText(self):
+        mixed = "前言第一段。\n\n前言第二段。\n\n```python\nprint('x')\n```\n\n尾注。"
+
+        recursive = dispatchChunk(
+            None, mixed, strategy={"kind": "recursive", "params": {"maxChars": 12}}
+        )
+        code = dispatchChunk(None, mixed, strategy={"kind": "code", "params": {}})
+
+        assert recursive
+        assert code[0].startswith("前言")
+        assert any("```python" in chunk for chunk in code)
+        assert code[-1] == "尾注。"
 
     def test_unknownStrategyKindFailsFast(self):
         with pytest.raises(ValueError):
             dispatchChunk(None, SAMPLE, strategy={"kind": "ghost"})
+
+
+def testPunctuationAndRecursiveCoverage():
+    text = "!?Ready?!Yes!下一句。真的！？No terminator"
+    assert dispatchChunk(None, text, {"kind": "sentence"}) == [
+        "!?", "Ready?!", "Yes!", "下一句。", "真的！？", "No terminator",
+    ]
+    chunks = dispatchChunk(None, text, {"kind": "recursive", "params": {"maxChars": 4}})
+    assert max(map(len, chunks)) <= 4
+    assert "".join(chunks) == text
+
+
+@pytest.mark.parametrize("window,step,expected", [
+    (1, 1, list("abcde")), (2, 2, ["ab", "cd", "e"]), (6, 6, ["abcde"])
+])
+def testSlidingPreservesCoverage(window, step, expected):
+    strategy = {"kind": "sliding", "params": {"windowChars": window, "stepChars": step}}
+    assert dispatchChunk(None, "abcde", strategy) == expected
+
+
+@pytest.mark.parametrize("step", [0, -1, 3])
+def testSlidingValidationAtRegistrationAndDispatch(tmp_path, step):
+    from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+
+    params = {"windowChars": 2, "stepChars": step}
+    store = KnowledgeFactStore(str(tmp_path / "kb.db"))
+    try:
+        registry = ChunkStrategyRegistry(store)
+        with pytest.raises(ValueError, match="stepChars"):
+            registry.register("invalid", kind="sliding", params=params)
+        assert registry.list() == []
+        with pytest.raises(ValueError, match="stepChars"):
+            dispatchChunk(None, "abcd", {"kind": "sliding", "params": params})
+    finally:
+        store.close()

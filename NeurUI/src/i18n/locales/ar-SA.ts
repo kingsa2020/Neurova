@@ -1271,6 +1271,8 @@ conflictTimeReadout: 'قراءة الوقت: {basis} (القديم {old} → ا�
     ingressStatusCancelled: 'ملغى',
     previewBtn: 'معاينة التقسيم (كالاستيراد)',
     chunkStrategyPlaceholder: "استراتيجية التقسيم (الافتراضي = التقسيم الهيكلي الحالي)",
+    chunkStrategyNotSupported: 'غير مدعوم بعد',
+    chunkStrategyDisabled: 'معطّل',
     communityModeDefault: "البحث الافتراضي",
     communityModeGlobal: "بحث ملخصات المجتمع",
     communityModeDrift: "انجراف الحي",

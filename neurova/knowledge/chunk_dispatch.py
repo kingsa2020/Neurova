@@ -34,8 +34,24 @@ _CLIENT_BACKED_KINDS = ("semantic", "late", "proposition")
 
 _DEFAULT_MAX_CHARS = 800
 
-_SENTENCE_RE = re.compile(r"[^。！？.!?\n]+[。！？.]?")
+# 句末标点（中英文）归属前一句并保留连续标点；前导标点自成一段，且不丢空白（K04）。
+_SENTENCE_RE = re.compile(r"[^。！？.!?\n]*[。！？.!?]+|[^。！？.!?\n]+")
 _PARA_RE = re.compile(r"\n\s*\n")
+
+
+def chunkStrategyCapability(kind: str) -> Dict[str, Any]:
+    """kind 的后端执行能力状态（清单/UI/入口共用同一判定，K09）。"""
+    kind = str(kind or "").strip()
+    if kind not in CHUNK_KINDS:
+        return {"supported": False, "status": "unknown_kind",
+                "reason": "kind 不在十三种闭集"}
+    if kind in _CLIENT_BACKED_KINDS:
+        return {"supported": False, "status": "not_supported",
+                "reason": "需要外部客户端（嵌入/LLM），实装未接入"}
+    if kind not in _STRATEGY_FUNCS:
+        return {"supported": False, "status": "not_supported",
+                "reason": "实装未接入"}
+    return {"supported": True, "status": "supported", "reason": ""}
 
 
 class NotSupportedChunking(ValueError):
@@ -65,8 +81,8 @@ class ChunkStrategyRegistry:
         params = dict(params or {})
         if kind == "fixed" and int(params.get("maxChars") or 0) <= 0:
             raise ValueError("fixed 策略须带正整数 maxChars")
-        if kind == "sliding" and int(params.get("windowChars") or 0) <= 0:
-            raise ValueError("sliding 策略须带正整数 windowChars")
+        if kind == "sliding":
+            _validateSlidingParams(params)
         with self._store._lock, self._store._conn:
             self._store._conn.execute(
                 "INSERT OR REPLACE INTO ontology_chunk_strategies"
@@ -108,6 +124,10 @@ class ChunkStrategyRegistry:
         d = dict(row)
         d["params"] = json.loads(d.pop("params_json") or "{}")
         d["enabled"] = bool(d.get("enabled"))
+        capability = chunkStrategyCapability(d.get("kind", ""))
+        d["supported"] = capability["supported"]
+        d["status"] = capability["status"]
+        d["reason"] = capability["reason"]
         return d
 
 
@@ -129,9 +149,9 @@ def _paragraph(text: str, params: Dict[str, Any]) -> List[str]:
 def _recursive(text: str, params: Dict[str, Any]) -> List[str]:
     """分隔符递归：段落 → 句子 → 硬切，逐层直到每块 ≤ maxChars。"""
     maxChars = max(1, int(params.get("maxChars") or _DEFAULT_MAX_CHARS))
-    chunks = _paragraph(text)
+    chunks = _paragraph(text, params)
     if any(len(c) > maxChars for c in chunks):
-        chunks = [s for c in chunks for s in _sentence(c)]
+        chunks = [s for c in chunks for s in _sentence(c, params)]
     if any(len(c) > maxChars for c in chunks):
         chunks = [s for c in chunks for s in _fixed(c, {"maxChars": maxChars})]
     return [c for c in chunks if c]
@@ -160,12 +180,12 @@ def _code(text: str, params: Dict[str, Any]) -> List[str]:
     for match in fence.finditer(text):
         head = text[last:match.start()].strip()
         if head:
-            out.extend(_paragraph(head))
+            out.extend(_paragraph(head, params))
         out.append(match.group(0))
         last = match.end()
     tail = text[last:].strip()
     if tail:
-        out.extend(_paragraph(tail))
+        out.extend(_paragraph(tail, params))
     return [c for c in out if c]
 
 
@@ -187,9 +207,33 @@ def _table(text: str, params: Dict[str, Any]) -> List[str]:
     return out
 
 
+def _validateSlidingParams(params: Dict[str, Any]) -> Dict[str, int]:
+    """sliding 参数登记/执行共用校验：窗口正整数，步长 0 < step ≤ window（K05）。"""
+    try:
+        window = int(params.get("windowChars") if params.get("windowChars") is not None
+                     else 0)
+    except (TypeError, ValueError):
+        raise ValueError("sliding 策略 windowChars 必须是正整数")
+    if window <= 0:
+        raise ValueError("sliding 策略须带正整数 windowChars")
+    rawStep = params.get("stepChars")
+    if rawStep is None or rawStep == "":
+        step = max(1, window // 2)
+    else:
+        try:
+            step = int(rawStep)
+        except (TypeError, ValueError):
+            raise ValueError("sliding 策略 stepChars 必须是整数")
+        if step <= 0 or step > window:
+            raise ValueError(
+                "sliding 策略 stepChars 必须满足 0 < stepChars <= windowChars（%d），收到 %d"
+                % (window, step))
+    return {"window": window, "step": step}
+
+
 def _sliding(text: str, params: Dict[str, Any]) -> List[str]:
-    window = max(2, int(params.get("windowChars") or _DEFAULT_MAX_CHARS))
-    step = max(1, int(params.get("stepChars") or window // 2))
+    limits = _validateSlidingParams(params)
+    window, step = limits["window"], limits["step"]
     return [text[i:i + window] for i in range(0, len(text), step) if text[i:i + window]]
 
 
@@ -197,12 +241,12 @@ def _document(text: str, params: Dict[str, Any]) -> List[str]:
     return [text] if text else []
 
 
-def _parentChild(text: str, params: Dict[str, Any]) -> List[str]:
-    """分派到既有父子块单源（build_entry_chunks 的 children）。"""
+def _parentChild(text: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    """分派到既有父子块单源，并保留父子关联元数据。"""
     from .splitter import build_entry_chunks
 
-    children, _parents = build_entry_chunks(text)
-    return children
+    children, parents = build_entry_chunks(text)
+    return {"children": children, "parents": parents}
 
 
 _STRATEGY_FUNCS = {
@@ -213,8 +257,32 @@ _STRATEGY_FUNCS = {
 }
 
 
+def strategyLimits(strategy: Optional[Dict[str, Any]],
+                   contentLength: int = 0) -> Dict[str, int]:
+    """策略实装的实际长度边界（preview 统计与执行参数同源，K06）。"""
+    kind = str((strategy or {}).get("kind") or "").strip()
+    params = dict((strategy or {}).get("params") or {})
+    if kind == "sliding":
+        limits = _validateSlidingParams(params)
+        return {"maxChars": limits["window"],
+                "overlap": limits["window"] - limits["step"]}
+    if kind in ("fixed", "recursive"):
+        try:
+            maxChars = int(params.get("maxChars") or _DEFAULT_MAX_CHARS)
+        except (TypeError, ValueError):
+            maxChars = _DEFAULT_MAX_CHARS
+        return {"maxChars": max(1, maxChars), "overlap": 0}
+    if kind == "document":
+        return {"maxChars": max(1, int(contentLength) or _DEFAULT_MAX_CHARS),
+                "overlap": 0}
+    if kind == "parentChild":
+        return {"maxChars": _DEFAULT_MAX_CHARS, "overlap": 0}
+    return {"maxChars": max(1, int(contentLength) or _DEFAULT_MAX_CHARS),
+            "overlap": 0}
+
+
 def dispatchChunk(store: Any, text: str,
-                  strategy: Optional[Dict[str, Any]] = None) -> List[str]:
+                  strategy: Optional[Dict[str, Any]] = None) -> Any:
     """单点分派：strategy=None → 既有 chunk_text 逐字（缺省零漂移）；
     strategy={"kind":...} → 对应实装；client-backed 三类显式 not_supported。"""
     text = str(text or "")

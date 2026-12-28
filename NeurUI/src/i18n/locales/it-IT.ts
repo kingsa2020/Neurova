@@ -1271,6 +1271,8 @@ conflictTimeReadout: 'Lettura temporale: {basis} (vecchia {old} → nuova {new})
     ingressStatusCancelled: 'Annullato',
     previewBtn: 'Anteprima chunking (come import)',
     chunkStrategyPlaceholder: "Strategia di chunking (predefinita = chunking strutturale esistente)",
+    chunkStrategyNotSupported: 'Non ancora supportato',
+    chunkStrategyDisabled: 'Disabilitato',
     communityModeDefault: "Predefinito (RRF 4 vie)",
     communityModeGlobal: "Ricerca riassunti di community",
     communityModeDrift: "Deriva di vicinato",
