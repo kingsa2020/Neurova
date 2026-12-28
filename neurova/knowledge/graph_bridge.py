@@ -28,9 +28,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from neurova.core.json_extract import extractJsonObject
 from neurova.core.logger import get_logger
 from neurova.core.tenant_scope import resolve_tenant
 
@@ -108,26 +108,6 @@ _PROMPT_V2_TEMPLATE = """从下面的知识条目片段中抽取实体与关系�
 #: 存量 prompt 语义零漂移）。输出形状仍是 SPO＋qualifier，不造第二抽取形状。
 _QUALIFIER_GUIDE_TEMPLATE = """数值限定：谓词 {predicates} 声明了数值型限定键。若正文给出对应数值，在该关系的 qualifier 对象里输出「数字＋单位」原文（如 "200MB"、"3亿"、"45%"、"12kg"）：
 {{"relations": [{{"source": "...", "target": "...", "type": "...", "qualifier": {{{keys}}}}}]}}；无数值就不写 qualifier 键。"""
-
-_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.S)
-
-
-def _parse_llm_json(text: str) -> Optional[Dict[str, Any]]:
-    """解析 LLM 输出中的 JSON 对象（容忍 markdown 代码围栏）。"""
-    if not text:
-        return None
-    match = _FENCE_RE.search(text)
-    raw = match.group(1) if match else text
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        return None
-    try:
-        data = json.loads(raw[start : end + 1])
-    except Exception:  # noqa: BLE001 - LLM 输出不可信
-        return None
-    return data if isinstance(data, dict) else None
-
 
 def _contentItemsFor(item: Dict[str, Any], content: str) -> List[Dict[str, Any]]:
     """把条目 chunks 变成 1-based 片段列表；无 chunks 退化为整条（旧行为）。"""
@@ -668,7 +648,7 @@ def extract_knowledge_to_graph(
             contentItems=contentItems, mode=promptVersion, tenantId=tenantId,
         )
         raw = llm_call(promptText)
-        data = _parse_llm_json(raw)
+        data = extractJsonObject(raw)
     except Exception as exc:  # noqa: BLE001 - LLM 不可用不阻断调用方
         logger.warning("graph_bridge: LLM 抽取失败: %s", exc)
         return []

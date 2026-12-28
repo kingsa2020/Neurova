@@ -14,11 +14,10 @@
 
 from __future__ import annotations
 
-import json
-import re
 from typing import Any, Callable, Dict, List, Optional
 
 from neurova.agent.sub_session import callSubSessionChannel
+from neurova.core.json_extract import extractJsonObject
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -35,25 +34,9 @@ GOAL_VERIFY_SYSTEM_PROMPT = (
 )
 
 
-def _extractJsonBlock(text: str) -> Optional[Dict[str, Any]]:
-    """容错提取 JSON：剥 markdown 围栏 → 首个 `{` 到末个 `}` 的裸块。"""
-    if not text:
-        return None
-    cleaned = re.sub(r"```(?:json)?", "", str(text)).strip()
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        parsed = json.loads(cleaned[start : end + 1])
-    except json.JSONDecodeError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
-
-
 def parseGoalVerdict(text: str) -> Dict[str, Any]:
     """解析判定输出；解析失败返回 `parse_ok=False` 与原样正文（不静默丢弃）。"""
-    parsed = _extractJsonBlock(text)
+    parsed = extractJsonObject(text)
     if parsed is None:
         return {"parse_ok": False, "raw": str(text or "")}
     achieved = parsed.get("achieved")

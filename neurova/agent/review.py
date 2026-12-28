@@ -8,11 +8,10 @@
 """
 from __future__ import annotations
 
-import json
-import re
 from typing import Any, Callable, Dict, List, Optional
 
 from neurova.agent.sub_session import callSubSessionChannel
+from neurova.core.json_extract import extractJsonObject
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -46,29 +45,13 @@ def build_review_messages(review_target: str, focus: str = "") -> List[Dict[str,
     ]
 
 
-def _extract_json_block(text: str) -> Optional[Dict[str, Any]]:
-    """容错提取 JSON：剥 markdown 围栏 → 首个 { 到末个 } 的裸块。"""
-    if not text:
-        return None
-    cleaned = re.sub(r"```(?:json)?", "", str(text)).strip()
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        parsed = json.loads(cleaned[start : end + 1])
-    except json.JSONDecodeError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
-
-
 def parse_review_output(text: str) -> Dict[str, Any]:
     """解析评审输出为结构化结果；解析失败返回 raw（parse_ok=False）。
 
     findings 规范化：priority 词表外落 P2、缺失字段补空串、非 list 丢弃。
     overall_correctness 词表外原样保留（模型自定义结论不篡改）。
     """
-    parsed = _extract_json_block(text)
+    parsed = extractJsonObject(text)
     if parsed is None:
         return {"parse_ok": False, "findings": [], "raw": str(text or "")}
     raw_findings = parsed.get("findings")

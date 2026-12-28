@@ -23,6 +23,7 @@ import re
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from neurova.core.json_extract import extractJsonObject
 from neurova.core.time_utils import nowIso as _now
 from neurova.core.tenant_scope import tenant_sql_where
 
@@ -66,7 +67,6 @@ _LLM_ENRICH_PROMPT = """你是数据目录编辑。根据表名与列清单给�
 表名：{table}
 列：{columns}"""
 
-_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.S)
 _TOKEN_SPLIT = re.compile(r"[\W_]+", re.UNICODE)
 #: 命名规约外键列：xxx_id；本体词形归一后与既有表名比对
 _FK_COLUMN_RE = re.compile(r"^(?P<base>.+)_id$", re.IGNORECASE)
@@ -145,21 +145,8 @@ def _profileEvidenceBoost(sourceProfile: Optional[Dict[str, Any]],
     return boost, reasons
 
 
-def parseLlmJson(text: str) -> Optional[Dict[str, Any]]:
-    """解析 LLM 输出中的 JSON 对象（容忍 markdown 围栏；不可信输入 → None）。"""
-    if not text:
-        return None
-    match = _FENCE_RE.search(text)
-    raw = match.group(1) if match else text
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        return None
-    try:
-        data = json.loads(raw[start:end + 1])
-    except Exception:  # noqa: BLE001 - LLM 输出不可信
-        return None
-    return data if isinstance(data, dict) else None
+#: 兼容导出名（`cq_extension` 等调用方沿用）；实现统一在 `neurova.core.json_extract`。
+parseLlmJson = extractJsonObject
 
 
 def humanizeTableName(tableName: str) -> str:
