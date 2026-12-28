@@ -382,17 +382,18 @@ async def _rollback_imported_agent(agent_id: str, agent: Any = None) -> None:
     if not _SAFE_AGENT_ID_RE.fullmatch(agent_id):
         return
     import shutil
-    import time as _time
 
     for candidate in (get_agent_root_dir(agent_id),):
         for attempt in range(3):
             if not candidate.is_dir():
                 break
             try:
-                shutil.rmtree(candidate)
+                # 阻塞的递归删除移出事件循环；退避只用异步等待，且末次失败不再空等。
+                await asyncio.to_thread(shutil.rmtree, candidate)
                 break
             except OSError:
-                _time.sleep(0.25 * (attempt + 1))
+                if attempt < 2:
+                    await asyncio.sleep(0.25 * (attempt + 1))
         if candidate.is_dir():
             logger.error("回滚：目录删除彻底失败 %s", candidate)
 
