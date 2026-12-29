@@ -6,7 +6,9 @@
 - state:   认知负荷真状态（B 写穿透）
 - history: 反思时间线 {created_at,confidence,trigger,summary}
 - reflect: 手动触发真反思（洞察编译器，零 LLM）
-- memory 包僵尸路由（原读不存在的 agent.metacog_manager）→ 同源台账数据
+
+注：`/api/v1/memory/{agent_id}/metacognition[/stats]` 重复实现已按 R7 退役，
+统一由本文件所测 `/api/v1/metacognition` 端点承载。
 """
 
 import unittest
@@ -30,7 +32,6 @@ class MetacognitionApiTest(unittest.TestCase):
         reset_self_model_engine()
         reset_meta_ledger()
         from neurova.api.endpoints import metacognition_api
-        from neurova.api.endpoints.memory import metacognition as memory_metacog
 
         app = FastAPI()
         app.include_router(metacognition_api.router, prefix="/api/v1/metacognition")
@@ -38,10 +39,6 @@ class MetacognitionApiTest(unittest.TestCase):
 
         # M-06：元认知端点已挂严格登录 + 属主门；契约测试用管理员身份直读台账。
         self.client = TestClient(app, headers=bearerHeaders("admin-user", role="admin"))
-
-        app_mem = FastAPI()
-        app_mem.include_router(memory_metacog.router, prefix="/api/v1/memory")
-        self.mem_client = TestClient(app_mem, headers=bearerHeaders(AGENT))
 
         ledger = get_meta_ledger(AGENT)
         ledger.create_record(
@@ -139,18 +136,6 @@ class MetacognitionApiTest(unittest.TestCase):
         self.assertEqual(items[0]["trigger"], "manual_test")
         for key in ("created_at", "confidence", "trigger", "summary"):
             self.assertIn(key, items[0])
-
-    def test_memory_zombie_routes_now_read_ledger(self):
-        """原读 agent.metacog_manager（全仓无此属性，恒空）→ 改同源台账。"""
-        res = self.mem_client.get(f"/api/v1/memory/{AGENT}/metacognition")
-        self.assertEqual(res.status_code, 200)
-        data = res.json()["data"]
-        self.assertEqual(data["total"], 1)
-        self.assertEqual(data["items"][0]["type"], "self_assessment")
-
-        res = self.mem_client.get(f"/api/v1/memory/{AGENT}/metacognition/stats")
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json()["data"]["total"], 1)
 
 
 if __name__ == "__main__":

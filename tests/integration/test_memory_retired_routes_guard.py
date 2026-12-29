@@ -1,6 +1,6 @@
 """已退役的内存端点必须真的不可达（防止"删了实现、留着 500 的空壳"）
 
-这五条路由的共同形态：**后端没有实现，前端只有封装、组件侧零消费**。
+本清单共同形态：**与现役实现重复、零有效消费、或后端没有实现**。
 
 - `GET /memory/questions/pending`、`POST /memory/questions/ask`、`GET /memory/questions/stats`
   —— `MemoryManager` 上三个方法一个都不存在（运行时 `hasattr` 逐条探明），
@@ -10,14 +10,17 @@
   不存在；manager 上语义相邻的 `eki_recommend_reinforcement` 是"给传入的 id 打分"，
   与"推荐哪些记忆需要强化"不是同一件事，不能改名冒充接通；
 - `POST /memory/meta/skills/generate` —— 调 `manager.meta_generate_skill`，不存在；
-  而整个 `/meta/skills*` 面在 manager 侧是"最近元认知事件"的别名视图，不含技能生成。
+  而整个 `/meta/skills*` 面在 manager 侧是"最近元认知事件"的别名视图，不含技能生成；
+- `GET /memory/{agent_id}/metacognition`、`GET /memory/{agent_id}/metacognition/stats`
+  —— 与 `/api/v1/metacognition/{agent_id}/metacognition[/stats]` 重复实现同一能力，
+  且旧面缺 `requireAgentOwner` 属主门；前端 `NeurUI/src/api/modules/metacognition.ts`
+  统一消费 `/v1/metacognition`，按 R7 收敛到带属主门的单一实现，旧面同批退役。
 
 处置口径由维护者拍板为**退役**（AGENTS.md §2：写出无人读的字段、注册无消费者的模块
 属断点，必须接线或删除；无人消费即删），不是把 500 改写成 501 后继续挂着一条
 无人调用的路由。
 
-判据取行为而非形状：五条路径必须 404。删除前它们红在 500（AttributeError 被
-折成 5001），删除后红转绿。
+判据取行为而非形状：退役路径必须 404。删除前它们红在 500/401/仍注册，删除后红转绿。
 """
 
 import pytest
@@ -36,6 +39,8 @@ RETIRED = [
     ("get", "/api/v1/memory/questions/stats"),
     ("get", "/api/v1/memory/eki/reinforce"),
     ("post", "/api/v1/memory/meta/skills/generate"),
+    ("get", "/api/v1/memory/{agent_id}/metacognition"),
+    ("get", "/api/v1/memory/{agent_id}/metacognition/stats"),
 ]
 
 

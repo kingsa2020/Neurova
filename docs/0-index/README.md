@@ -15,7 +15,7 @@
 | API 参考 | [API_REFERENCE.md](../02-api/API_REFERENCE.md) | 接口事实源；端点读数见下方生成区 |
 
 <!-- API-FACTS:BEGIN -->
-> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1220 条；HTTP 操作 1427 个（DELETE 88 / GET 653 / PATCH 2 / POST 579 / PUT 105）。
+> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1218 条；HTTP 操作 1425 个（DELETE 88 / GET 651 / PATCH 2 / POST 579 / PUT 105）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 

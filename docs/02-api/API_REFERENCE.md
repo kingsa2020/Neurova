@@ -39,7 +39,7 @@
   - `working_memory.py` -> `POST /wm/turns` | `GET /wm/context` | `POST /wm/compress` | `POST /wm/plans` | `POST /wm/plans/retrieve` | `POST /wm/plans/result` | `GET /wm/stats` | `DELETE /wm` 清空
   - `emotion.py` -> `GET /emotion/summary` | `GET /emotion/distribution` | `POST /emotion/analyze` | `GET /emotion/types` | `GET /emotion/timeline` | `GET /emotion/{emotion_type}`
   - `profile.py` -> `GET/PUT /self-model` 自我模型 | `GET/PUT /users/{user_id}/profile` 用户画像
-  - `metacognition.py` -> `POST /meta/monitor|reflect|optimize|evolve-skills` | `GET /meta/health` | `GET /meta/reflection` | `GET /meta/should-monitor|reflect|optimize|evolve` | `GET /meta/skills` | `GET /meta/skills/stats` | `POST /meta/skills/match` | `GET /{agent_id}/metacognition` | `GET /{agent_id}/metacognition/stats`
+  - `metacognition.py` -> `POST /meta/monitor|reflect|optimize|evolve-skills` | `GET /meta/health` | `GET /meta/reflection` | `GET /meta/should-monitor|reflect|optimize|evolve` | `GET /meta/skills` | `GET /meta/skills/stats` | `POST /meta/skills/match`（旧 `GET /{agent_id}/metacognition[/stats]` 重复实现已按 R7 退役，统一走 `/api/v1/metacognition`）
   - `tkg.py` -> `POST /tkg/facts` | `POST /tkg/query` | `GET /tkg/history/{entity}/{relation}` | `GET /tkg/stats`
   - `eki.py` -> `POST /classify` | `POST /classify-and-remember` | `GET /eki/status` | `POST /eki/process` | `GET /eki/decay/{memory_id}` | `GET /eki/strength/{memory_id}` | `GET /eki/statistics` | `POST /eki/batch-update` | `PUT /eki/config` | `PUT /eki/enable`
   - `markdown.py` -> `GET /markdown` 导出 | `POST /markdown` 写回
@@ -597,7 +597,7 @@
 ### 项目统计
 
 <!-- API-FACTS:BEGIN -->
-> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1220 条；HTTP 操作 1427 个（DELETE 88 / GET 653 / PATCH 2 / POST 579 / PUT 105）。
+> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1218 条；HTTP 操作 1425 个（DELETE 88 / GET 651 / PATCH 2 / POST 579 / PUT 105）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 

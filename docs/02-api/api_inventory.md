@@ -2,9 +2,9 @@
 
 <!-- API-INVENTORY:BEGIN -->
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
-> **快照日期**：2026-12-28
+> **快照日期**：2026-12-29
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1220 条；HTTP 操作 1427 个（DELETE 88 / GET 653 / PATCH 2 / POST 579 / PUT 105）。
+> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1218 条；HTTP 操作 1425 个（DELETE 88 / GET 651 / PATCH 2 / POST 579 / PUT 105）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
@@ -26,7 +26,7 @@
 | `NeurUI/src/api/modules/collaboration.ts` | `/collaboration`, `/neurflow`, `/projects` | **否** | 20 |
 | `NeurUI/src/api/modules/collaborationRoom.ts` | `/collaboration` | **否** | 2 |
 | `NeurUI/src/api/modules/computer.ts` | `/computer` | **否** | 4 |
-| `NeurUI/src/api/modules/console.ts` | `/audio`, `/console` | **否** | 14 |
+| `NeurUI/src/api/modules/console.ts` | `/audio`, `/console` | **否** | 13 |
 | `NeurUI/src/api/modules/context.ts` | `/context` | **否** | 5 |
 | `NeurUI/src/api/modules/cost.ts` | `/budgets`, `/cost-rollup` | **否** | 2 |
 | `NeurUI/src/api/modules/enhanced-users.ts` | `/enhanced-users` | 是 | 1 |
@@ -40,7 +40,7 @@
 | `NeurUI/src/api/modules/health.ts` | `/health` | **否** | 5 |
 | `NeurUI/src/api/modules/home.ts` | `/home` | **否** | 3 |
 | `NeurUI/src/api/modules/knowledge-graph.ts` | `/knowledge-graph` | **否** | 2 |
-| `NeurUI/src/api/modules/knowledge.ts` | `/knowledge`, `/knowledge-graph`, `/semantic-search` | **否** | 21 |
+| `NeurUI/src/api/modules/knowledge.ts` | `/knowledge`, `/knowledge-graph`, `/semantic-search` | **否** | 22 |
 | `NeurUI/src/api/modules/knowledgeEval.ts` | `/knowledge` | **否** | 4 |
 | `NeurUI/src/api/modules/language.ts` | `/language` | **否** | 4 |
 | `NeurUI/src/api/modules/marketplace.ts` | `/marketplace` | **否** | 1 |
@@ -49,16 +49,16 @@
 | `NeurUI/src/api/modules/memory.ts` | `/enhanced-memory-search`, `/memory`, `/memory-enhancement`, `/memory-share-groups`, `/semantic-search` | **否** | 18 |
 | `NeurUI/src/api/modules/metacognition.ts` | `/metacognition` | **否** | 4 |
 | `NeurUI/src/api/modules/mobile.ts` | `/mobile` | **否** | 2 |
-| `NeurUI/src/api/modules/models.ts` | `/models` | **否** | 15 |
+| `NeurUI/src/api/modules/models.ts` | `/models` | **否** | 14 |
 | `NeurUI/src/api/modules/monitor.ts` | `/monitor` | **否** | 2 |
 | `NeurUI/src/api/modules/negative-screen.ts` | `/negative-screen`, `/notifications` | **否** | 6 |
 | `NeurUI/src/api/modules/neuacp.ts` | `/external-agents`, `/teams` | **否** | 7 |
 | `NeurUI/src/api/modules/neurflow.ts` | `/neurflow` | **否** | 7 |
 | `NeurUI/src/api/modules/notifications.ts` | `/notifications` | **否** | 5 |
-| `NeurUI/src/api/modules/ontology.ts` | `/knowledge` | **否** | 47 |
+| `NeurUI/src/api/modules/ontology.ts` | `/knowledge` | **否** | 48 |
 | `NeurUI/src/api/modules/plans.ts` | `/plans` | **否** | 3 |
 | `NeurUI/src/api/modules/projects.ts` | `/projects` | **否** | 5 |
-| `NeurUI/src/api/modules/providers.ts` | `/providers` | **否** | 14 |
+| `NeurUI/src/api/modules/providers.ts` | `/providers` | **否** | 13 |
 | `NeurUI/src/api/modules/quality.ts` | `/quality` | **否** | 5 |
 | `NeurUI/src/api/modules/rsiGovernance.ts` | `/governance` | **否** | 2 |
 | `NeurUI/src/api/modules/sandbox.ts` | `/sandbox` | 是 | 0 |
@@ -242,7 +242,7 @@
 | `/synonyms` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1220 条路径）
+## 六、OpenAPI 端点清单（1218 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -1073,8 +1073,6 @@
 | `/api/v1/memory/wm/plans/retrieve` | POST |
 | `/api/v1/memory/wm/stats` | GET |
 | `/api/v1/memory/wm/turns` | POST |
-| `/api/v1/memory/{agent_id}/metacognition` | GET |
-| `/api/v1/memory/{agent_id}/metacognition/stats` | GET |
 | `/api/v1/memory/{memory_id}` | DELETE, GET, PUT |
 | `/api/v1/memory/{memory_id}/lineage` | GET |
 | `/api/v1/memory/{memory_id}/rollback` | POST |

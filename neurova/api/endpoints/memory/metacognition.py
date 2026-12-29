@@ -8,11 +8,8 @@ from fastapi import Depends, Request
 from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user_or_default
-from neurova.cognitive_layers.meta_cognition_layer.ledger import get_meta_ledger
 from neurova.interfaces.api_standard import (
     APIError,
-    APIResponse,
-    ErrorCodes,
     success_response,
 )
 
@@ -385,90 +382,3 @@ async def meta_match_skills(
     except Exception as e:
         logger.exception("匹配技能失败: %s", e)
         raise APIError.internal(f"匹配技能失败: {str(e)}")
-
-
-# ============================================================
-# Agent 级路由（兼容前端 /agents/{agent_id}/metacognition 路径）
-# ============================================================
-
-
-@router.get("/{agent_id}/metacognition", summary="获取 Agent 元认知记录")
-async def get_agent_metacognition(
-    agent_id: str,
-    limit: int = 20,
-    offset: int = 0,
-    req: Request = None,
-):
-    """获取 Agent 的元认知记录（前端 MetacognitionPage.vue 调用）
-
-    V3 收口：原实现读 agent.metacog_manager（全仓无此属性，恒返回空），
-    现与 /v1/metacognition 端点同源——统一台账 MetaLedger。
-    """
-    try:
-        ledger = get_meta_ledger(agent_id)
-        page = offset // limit + 1 if limit else 1
-        # 口径与 /v1/metacognition 主端点对齐（P2-11）：只返回 thought 条目，
-        # 否则 lesson/reflection 混入"元认知记录"列表而 stats 是 thought-only。
-        result = ledger.list_records(agent_id=agent_id, page=page, size=limit, kind="thought")
-        items = [
-            {
-                "id": it["id"],
-                "type": it["type"],
-                "content": it["content"],
-                "context": it["context"],
-                "confidence": it["confidence"],
-                "created_at": it["created_at"],
-            }
-            for it in result["items"]
-        ]
-        stats = ledger.record_stats(agent_id)
-        return success_response(
-            data={
-                "agent_id": agent_id,
-                "total": result["total"],
-                "items": items,
-                "stats": {
-                    "total": stats["total_entries"],
-                    "evaluations": sum(
-                        t["count"] for t in stats["by_type"] if t["type"] == "self_assessment"
-                    ),
-                    "suggestions": sum(
-                        t["count"] for t in stats["by_type"] if t["type"] == "strategy"
-                    ),
-                },
-            },
-            message="获取成功",
-            request_id=_get_request_id(req),
-        )
-    except Exception as e:
-        logger.exception("获取元认知记录失败: %s", e)
-        # 故障不许折成"这个 agent 没有元认知记录"（台账 §6-126）：前端这一栏会因此
-        # 把读面出错画成空列表，而"空"恰恰是排查时最想看到的假信号。7001 不在
-        # `error_handlers` 的码→状态表里 ⇒ 天然 500，与真·无数据（200 + 空）分得开。
-        raise APIError(ErrorCodes.MEMORY_OPERATION_FAILED, f"获取元认知记录失败: {str(e)}")
-
-
-@router.get("/{agent_id}/metacognition/stats", summary="获取 Agent 元认知统计")
-async def get_agent_metacognition_stats(
-    agent_id: str,
-    req: Request = None,
-):
-    """获取 Agent 元认知统计（V3 收口：同源台账）"""
-    try:
-        stats = get_meta_ledger(agent_id).record_stats(agent_id)
-        by_type = {t["type"]: t["count"] for t in stats["by_type"]}
-        return success_response(
-            data={
-                "agent_id": agent_id,
-                "total": stats["total_entries"],
-                "evaluations": by_type.get("self_assessment", 0),
-                "suggestions": by_type.get("strategy", 0),
-                "by_type": by_type,
-            },
-            message="获取成功",
-            request_id=_get_request_id(req),
-        )
-    except Exception as e:
-        logger.exception("获取元认知统计失败: %s", e)
-        # 同上一条：统计读成"全 0"与读面出错是两件事（台账 §6-126）
-        raise APIError(ErrorCodes.MEMORY_OPERATION_FAILED, f"获取元认知统计失败: {str(e)}")

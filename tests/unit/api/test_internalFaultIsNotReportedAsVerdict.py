@@ -4,7 +4,7 @@
 缺陷形态三处同族：宽 `except Exception` 之后
 ① `memory/crud.py:260` 抛 `MEMORY_NOT_FOUND` ⇒ 404 壳里装 500 的话（DB 锁被读成"这条记忆不存在"）；
 ② `firewall.py:471-476` 回 `code:0 + 全 0` ⇒ 故障被读成"防火墙没规则"（安全面）；
-③ `memory/metacognition.py:428/456` 回 `success_response(空)` ⇒ 读面出错画成空列表/全 0 统计。
+③ 元认知读面（现役 `/api/v1/metacognition`）不得回 `success_response(空)` ⇒ 读面出错画成空列表/全 0 统计。
 **方向搞反的读数比没有读数更坏**：排查时"空"是最可信的信号，异常被它吸收掉就再也不露头。
 
 每处都配一格**反向对照**（真·无数据仍须 200/404），否则修法只是"把一切变 500"——
@@ -179,35 +179,41 @@ class TestLogoutDoesNotInvalidateNothingSilently:
 
 
 class TestMetacognitionReadoutDistinguishesFaultFromEmpty:
-    def test_recordsFaultIsNotAnEmptyList(self, monkeypatch):
-        from neurova.api.endpoints.memory import base, metacognition
+    """P1-2 后收敛到带属主门的现役 `/api/v1/metacognition` 读面（旧 memory 重复路由已退役）。"""
 
-        monkeypatch.setattr(metacognition, "get_meta_ledger", lambda *_a, **_kw: _BoomLedger())
-        resp = _mount(base.router, "/api/v1/memory").get("/api/v1/memory/a1/metacognition")
+    def test_recordsFaultIsNotAnEmptyList(self, monkeypatch):
+        from neurova.api.endpoints import metacognition_api
+
+        monkeypatch.setattr(metacognition_api, "get_meta_ledger", lambda *_a, **_kw: _BoomLedger())
+        resp = _mount(metacognition_api.router, "/api/v1/metacognition").get(
+            "/api/v1/metacognition/a1/metacognition"
+        )
 
         assert resp.status_code == 500, (
             '读面出错被画成"这个 agent 没有元认知记录"（前端只会显示空列表）：%d %s'
             % (resp.status_code, resp.text))
 
     def test_recordsFaultIsNotAllZeroStats(self, monkeypatch):
-        from neurova.api.endpoints.memory import base, metacognition
+        from neurova.api.endpoints import metacognition_api
 
-        monkeypatch.setattr(metacognition, "get_meta_ledger", lambda *_a, **_kw: _BoomLedger())
-        resp = _mount(base.router, "/api/v1/memory").get("/api/v1/memory/a1/metacognition/stats")
+        monkeypatch.setattr(metacognition_api, "get_meta_ledger", lambda *_a, **_kw: _BoomLedger())
+        resp = _mount(metacognition_api.router, "/api/v1/metacognition").get(
+            "/api/v1/metacognition/a1/metacognition/stats"
+        )
 
         assert resp.status_code == 500, resp.text
 
     def test_genuineEmptyIsStillTwoHundred(self, monkeypatch):
         """反向对照：真空数据仍然是 200 + 空，本次改动不许把"没有"也变成故障。"""
-        from neurova.api.endpoints.memory import base, metacognition
+        from neurova.api.endpoints import metacognition_api
 
-        monkeypatch.setattr(metacognition, "get_meta_ledger", lambda *_a, **_kw: _EmptyLedger())
-        client = _mount(base.router, "/api/v1/memory")
+        monkeypatch.setattr(metacognition_api, "get_meta_ledger", lambda *_a, **_kw: _EmptyLedger())
+        client = _mount(metacognition_api.router, "/api/v1/metacognition")
 
-        records = client.get("/api/v1/memory/a1/metacognition")
-        stats = client.get("/api/v1/memory/a1/metacognition/stats")
+        records = client.get("/api/v1/metacognition/a1/metacognition")
+        stats = client.get("/api/v1/metacognition/a1/metacognition/stats")
 
         assert records.status_code == 200, records.text
         assert records.json()["data"]["items"] == []
         assert stats.status_code == 200, stats.text
-        assert stats.json()["data"]["total"] == 0
+        assert stats.json()["data"]["total_entries"] == 0
