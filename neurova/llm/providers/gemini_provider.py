@@ -175,7 +175,9 @@ class GeminiProvider(BaseProvider):
 
         async with aiohttp.ClientSession() as session:
             async with session.get(
-                f"{self.base_url}/v1beta/models?key={self.api_key}", timeout=aiohttp.ClientTimeout(total=10)
+                f"{self.base_url}/v1beta/models?key={self.api_key}",
+                headers=self._make_headers(),
+                timeout=aiohttp.ClientTimeout(total=10),
             ) as response:
                 if response.status != 200:
                     exc = RuntimeError(f"获取模型列表失败: HTTP {response.status}")
@@ -298,15 +300,11 @@ class GeminiProvider(BaseProvider):
         return self._KNOWN_MODELS.copy()
 
     def _make_headers(self) -> typing.Dict[str, str]:
-        """构建请求头
-
-        Returns:
-            请求头字典
-        """
+        """构建请求头（P1-3：provider 级 auth_method/custom headers 同源生效）"""
         headers = {
             "Content-Type": "application/json",
         }
-        return headers
+        return self._applyAdvancedHeaders(headers, apiKeyHeader="x-goog-api-key")
 
     async def create_chat_model(self, model_id: str, **kwargs) -> typing.Any:
         """创建聊天模型实例
@@ -380,7 +378,10 @@ class GeminiProvider(BaseProvider):
         """
         from neurova.llm.providers.multimodal_prober import probeProviderVision
 
-        probed = await probeProviderVision("gemini", model_id, self.base_url, self.api_key)
+        probed = await probeProviderVision(
+            "gemini", model_id, self.base_url, self.api_key,
+            customHeaders=getattr(self, "custom_headers", None), authMethod=getattr(self, "auth_method", None),
+        )
         if probed.metadata.get("probe_source") != "probed":
             return probed
 

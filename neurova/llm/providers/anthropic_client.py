@@ -254,13 +254,27 @@ class AnthropicNativeClient(NativeBodyMixin):
 
     # ── HTTP 薄层（测试可注入覆盖） ─────────────────────────────
 
-    async def _post_json(self, body: dict) -> dict:
-        url = anthropic_endpoint_url(self.config.base_url)
+    def _headers(self) -> dict:
+        """P1-3：provider 级 auth_method/custom headers 进入 Anthropic 原生请求。"""
+        from neurova.llm.provider_advanced_config import buildAuthHeaders
+
         headers = {
-            "x-api-key": self.config.api_key or "",
             "anthropic-version": "2023-06-01",
             "Content-Type": "application/json",
         }
+        rawHeaders = getattr(self.config, "headers", None)
+        return buildAuthHeaders(
+            headers,
+            getattr(self.config, "api_key", None),
+            getattr(self.config, "auth_method", None),
+            "anthropic",
+            apiKeyHeader="x-api-key",
+            customHeaders=rawHeaders if isinstance(rawHeaders, dict) else {},
+        )
+
+    async def _post_json(self, body: dict) -> dict:
+        url = anthropic_endpoint_url(self.config.base_url)
+        headers = self._headers()
         timeout = aiohttp.ClientTimeout(total=600)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.post(url, headers=headers, json=body) as resp:
@@ -271,11 +285,7 @@ class AnthropicNativeClient(NativeBodyMixin):
 
     async def _stream_sse_lines(self, body: dict) -> typing.AsyncIterator[str]:
         url = anthropic_endpoint_url(self.config.base_url)
-        headers = {
-            "x-api-key": self.config.api_key or "",
-            "anthropic-version": "2023-06-01",
-            "Content-Type": "application/json",
-        }
+        headers = self._headers()
         timeout = aiohttp.ClientTimeout(total=600)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.post(url, headers=headers, json=body) as resp:

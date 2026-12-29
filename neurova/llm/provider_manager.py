@@ -90,6 +90,12 @@ from neurova.llm.providers.types import (
     ProviderCapability,
     ProviderType,
 )
+from neurova.llm.provider_advanced_config import (
+    coerceGenerationParams,
+    normalizeAuthMethod,
+    normalizeCustomHeaders,
+    resolveAuthMethod,
+)
 
 
 logger = get_logger(__name__)
@@ -294,6 +300,13 @@ class ProviderConfig:
     # 只是文档；撞上新的低容忍网关只能改代码加 PROVIDER_COMPAT 行再发版。
     # 键名由 update_provider 校验（unknown 键拒绝），手改配置由 merged 点名后忽略。
     compat_dict: Dict[str, Any] = field(default_factory=dict)
+    # P1-3：Provider 高级配置（前端「进阶配置」的读写同源落点）。
+    # - auth_method：None=按协议默认（anthropic/gemini→api_key，其余→bearer）
+    # - headers：附加到该服务商每次出站请求的自定义请求头
+    # - config：生成参数（展开进生成请求的默认参数，显式请求参数仍优先）
+    auth_method: Optional[str] = None
+    headers: Dict[str, str] = field(default_factory=dict)
+    config: Dict[str, Any] = field(default_factory=dict)
     priority: int = 0
     # D-R2（2026-11-22）：同优先级组内的流量份额（0=仅兜底，不参与日常分配）；
     # 经 register_provider_from_config 进 llm_router 选型。默认 1.0=各行使
@@ -323,9 +336,32 @@ class ProviderConfig:
             self.created_at = datetime.now().isoformat()
         if not self.updated_at:
             self.updated_at = datetime.now().isoformat()
+        # P1-3：存量/手改配置里的高级字段做类型归一（不因脏值阻断整份加载）
+        if self.auth_method is not None:
+            try:
+                self.auth_method = normalizeAuthMethod(self.auth_method)
+            except ValueError:
+                logger.warning("Provider %s 的 auth_method 非法，按协议默认处理", self.id)
+                self.auth_method = None
+        if isinstance(self.headers, dict):
+            self.headers = {
+                str(k).strip(): str(v)
+                for k, v in self.headers.items()
+                if str(k).strip()
+            }
+        else:
+            self.headers = {}
+        if isinstance(self.config, dict):
+            self.config = dict(self.config)
+        else:
+            self.config = {}
         if not self.credentials and self.api_key:
             self.credentials = [ProviderCredential(credential_id="key-1", api_key=self.api_key, label="", enabled=True)]
         self._syncLegacyApiKey()
+
+    def resolvedAuthMethod(self) -> str:
+        """生效认证方式（显式配置优先，否则按协议默认）。"""
+        return resolveAuthMethod(self.auth_method, self.provider)
 
     def _syncLegacyApiKey(self) -> None:
         for cred in self.credentials or []:
@@ -791,10 +827,17 @@ class LLMProviderManager(Module):
         models: Optional[List[str]] = None,
         weight: Optional[float] = None,
         embedding_model: Optional[str] = None,
+        auth_method: Optional[str] = None,
+        headers: Optional[Dict[str, str]] = None,
+        config: Optional[Dict[str, Any]] = None,
         **kwargs,
     ) -> ProviderConfig:
         """添加服务商"""
         provider_id = self._generate_provider_id(name)
+        # P1-3：高级配置与 update 同源校验（非法输入绝不静默落盘）
+        normalizedAuth = normalizeAuthMethod(auth_method)
+        normalizedHeaders = normalizeCustomHeaders(headers)
+        normalizedConfig = coerceGenerationParams(config)
 
         provider_config = ProviderConfig(
             id=provider_id,
@@ -810,6 +853,9 @@ class LLMProviderManager(Module):
                 if embedding_model is not None
                 else None
             ),
+            auth_method=normalizedAuth,
+            headers=normalizedHeaders,
+            config=normalizedConfig,
             **kwargs,
         )
 
@@ -839,6 +885,9 @@ class LLMProviderManager(Module):
         provider_type: Optional[str] = None,
         shared_globally: Optional[bool] = None,
         shared_models: Optional[List[str]] = None,
+        auth_method: Optional[str] = None,
+        headers: Optional[Dict[str, str]] = None,
+        config: Optional[Dict[str, Any]] = None,
     ) -> bool:
         """更新服务商配置"""
         # 校验放在进锁之前：不认识键名就拒绝，既不半写配置也不碰磁盘。
@@ -853,6 +902,11 @@ class LLMProviderManager(Module):
                     "compat 声明含未登记的键 %s；可用键 = %s"
                     % ("/".join(unknownKeys), "/".join(knownCompatKeys()))
                 )
+        # P1-3：高级配置校验同样在进锁前完成（非法 auth_method/headers 抛 ValueError，
+        # 由端点转 400 点名；拒绝时不得半写任何字段或落盘）。
+        normalizedAuth = normalizeAuthMethod(auth_method)
+        normalizedHeaders = normalizeCustomHeaders(headers) if headers is not None else None
+        normalizedConfig = coerceGenerationParams(config) if config is not None else None
 
         with self._config_lock:
             if provider_id not in self._providers:
@@ -923,6 +977,13 @@ class LLMProviderManager(Module):
             # R11 收尾：服务商级嵌入模型声明（None=不改动；空串=清除回 None）
             if embedding_model is not None:
                 provider.embedding_model = str(embedding_model).strip() or None
+            # P1-3：Provider 高级配置（None=不改动；空 dict=清空）
+            if normalizedAuth is not None:
+                provider.auth_method = normalizedAuth
+            if normalizedHeaders is not None:
+                provider.headers = normalizedHeaders
+            if normalizedConfig is not None:
+                provider.config = normalizedConfig
 
             provider.updated_at = datetime.now().isoformat()
 
@@ -2090,11 +2151,16 @@ class LLMProviderManager(Module):
 
         client = None
         try:
+            _probeHeaders = getattr(provider, "headers", None)
             config = LLMConfig(
                 api_key=provider.api_key,
                 base_url=provider.base_url,
                 model=model_id,
                 max_tokens=candidate_int,
+                headers=dict(_probeHeaders) if isinstance(_probeHeaders, dict) else {},
+                auth_method=resolveAuthMethod(
+                    getattr(provider, "auth_method", None), str(provider.provider)
+                ),
             )
             client = LLMClient(config, provider_id=provider.id)
             response = await self.probeModelOutputLimitRequest(client, model_id, candidate_int)
@@ -2654,22 +2720,32 @@ class LLMProviderManager(Module):
                 provider_type = ProviderType(provider.provider)
             except ValueError:
                 provider_type = ProviderType.OPENAI
+            _rawHeaders = getattr(provider, "headers", None)
+            _headers = dict(_rawHeaders) if isinstance(_rawHeaders, dict) else {}
+            # P1-3：发现/探测实例同样消费 provider 级自定义头与认证方式；
+            # 按构造签名决定是否传（既有测试替身只收三参，不因新参 trait 炸）
+            params = inspect.signature(cls).parameters
+            acceptsKwargs = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+            ctor_kwargs: Dict[str, Any] = {
+                "provider_id": provider.id,
+                "api_key": effective_key or "",
+                "base_url": provider.base_url or "",
+            }
             # 各具体 Provider 的 __init__ 签名为硬编码 provider_type
             # (OpenAI/OpenRouter 等不接收该 kwarg,传入会落入 **kwargs 与
             # super() 调用重复,抛 "multiple values for provider_type")。
             # 因此按类签名决定是否传,不靠异常吞掉(防掩盖真实参数错误)。
-            if "provider_type" in inspect.signature(cls).parameters:
-                return cls(
-                    provider_id=provider.id,
-                    provider_type=provider_type,
-                    api_key=effective_key or "",
-                    base_url=provider.base_url or "",
+            if "provider_type" in params:
+                ctor_kwargs["provider_type"] = provider_type
+            if acceptsKwargs or "headers" in params:
+                ctor_kwargs["headers"] = _headers
+            if acceptsKwargs or "auth_method" in params:
+                ctor_kwargs["auth_method"] = resolveAuthMethod(
+                    getattr(provider, "auth_method", None), str(provider.provider)
                 )
-            return cls(
-                provider_id=provider.id,
-                api_key=effective_key or "",
-                base_url=provider.base_url or "",
-            )
+            return cls(**ctor_kwargs)
 
         try:
             from neurova.llm.providers import (

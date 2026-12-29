@@ -464,9 +464,7 @@ class OpenRouterProvider(BaseProvider):
             "HTTP-Referer": "https://github.com/kingsa2020/Neurova",
             "X-OpenRouter-Title": "Neurova",
         }
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        return headers
+        return self._applyAdvancedHeaders(headers, apiKeyHeader="x-api-key")
 
     async def create_chat_model(self, model_id: str, **kwargs) -> typing.Any:
         """创建聊天模型实例（OpenAI 兼容装配单源见 BaseProvider）。"""
@@ -526,7 +524,10 @@ class OpenRouterProvider(BaseProvider):
         """
         from neurova.llm.providers.multimodal_prober import probeProviderVision
 
-        probed = await probeProviderVision("openrouter", model_id, self.base_url, self.api_key)
+        probed = await probeProviderVision(
+            "openrouter", model_id, self.base_url, self.api_key,
+            customHeaders=getattr(self, "custom_headers", None), authMethod=getattr(self, "auth_method", None),
+        )
         if probed.metadata.get("probe_source") != "probed":
             return probed
 

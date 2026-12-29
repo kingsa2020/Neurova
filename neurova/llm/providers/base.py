@@ -53,7 +53,28 @@ class BaseProvider(ABC):
             "failed_requests": 0,
             "total_latency_ms": 0.0,
         }
+        # P1-3：provider 级高级配置（自定义请求头 / 认证方式）由管理器注入，
+        # 不混进其它构造参数（kwargs 仍是 _config 的生成参数来源）。
+        rawHeaders = kwargs.pop("headers", None)
+        self.custom_headers = dict(rawHeaders) if isinstance(rawHeaders, dict) else {}
+        self.auth_method = kwargs.pop("auth_method", None)
         self._config = kwargs
+
+    def _applyAdvancedHeaders(
+        self, headers: typing.Dict[str, str], *, apiKeyHeader: str = "x-api-key"
+    ) -> typing.Dict[str, str]:
+        """按 provider 级 auth_method/custom_headers 覆写请求头（P1-3 单源）。"""
+        from neurova.llm.provider_advanced_config import buildAuthHeaders
+
+        providerType = getattr(self.provider_type, "value", str(self.provider_type))
+        return buildAuthHeaders(
+            headers,
+            self.api_key,
+            getattr(self, "auth_method", None),
+            providerType,
+            apiKeyHeader=apiKeyHeader,
+            customHeaders=getattr(self, "custom_headers", None) or {},
+        )
 
     @abstractmethod
     async def get_available_models(self) -> typing.List[ModelInfo]:
@@ -409,8 +430,7 @@ class BaseProvider(ABC):
             "Content-Type": "application/json",
             "User-Agent": "Neurova/1.0",
         }
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        headers = self._applyAdvancedHeaders(headers, apiKeyHeader="x-api-key")
         if extra_headers:
             headers.update(extra_headers)
         return headers

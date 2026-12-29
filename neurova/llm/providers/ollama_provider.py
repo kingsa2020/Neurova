@@ -179,7 +179,11 @@ class OllamaProvider(BaseProvider):
             return []
 
         async with aiohttp.ClientSession() as session:
-            async with session.get(f"{self.base_url}/api/tags", timeout=aiohttp.ClientTimeout(total=5)) as response:
+            async with session.get(
+                f"{self.base_url}/api/tags",
+                headers=self._make_headers(),
+                timeout=aiohttp.ClientTimeout(total=5),
+            ) as response:
                 if response.status != 200:
                     exc = RuntimeError(f"获取模型列表失败: HTTP {response.status}")
                     exc.status_code = response.status
@@ -292,15 +296,11 @@ class OllamaProvider(BaseProvider):
         return self._DEFAULT_MODELS.copy()
 
     def _make_headers(self) -> typing.Dict[str, str]:
-        """构建请求头
-
-        Returns:
-            请求头字典
-        """
+        """构建请求头（P1-3：provider 级 auth_method/custom headers 同源生效）"""
         headers = {
             "Content-Type": "application/json",
         }
-        return headers
+        return self._applyAdvancedHeaders(headers, apiKeyHeader="x-api-key")
 
     async def create_chat_model(self, model_id: str, **kwargs) -> typing.Any:
         """创建聊天模型实例
@@ -374,7 +374,10 @@ class OllamaProvider(BaseProvider):
         """
         from neurova.llm.providers.multimodal_prober import probeProviderVision
 
-        probed = await probeProviderVision("ollama", model_id, self.base_url, self.api_key)
+        probed = await probeProviderVision(
+            "ollama", model_id, self.base_url, self.api_key,
+            customHeaders=getattr(self, "custom_headers", None), authMethod=getattr(self, "auth_method", None),
+        )
         if probed.metadata.get("probe_source") != "probed":
             return probed
 
@@ -410,6 +413,7 @@ class OllamaProvider(BaseProvider):
                 async with session.post(
                     f"{self.base_url}/api/pull",
                     json={"name": model_name, "stream": False},
+                    headers=self._make_headers(),
                     timeout=aiohttp.ClientTimeout(total=300),  # 5分钟超时
                 ) as response:
                     if response.status == 200:

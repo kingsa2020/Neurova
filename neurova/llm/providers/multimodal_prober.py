@@ -426,26 +426,36 @@ def buildImageProbeRequest(
     modelId: str,
     baseUrl: str,
     apiKey: str,
+    *,
+    customHeaders: Optional[Dict[str, str]] = None,
+    authMethod: Optional[str] = None,
 ) -> ImageProbeRequest:
     """provider 类型 → 该协议族的真图探测请求（纯函数，单一事实源）。
 
     未显式认识的类型一律按 OpenAI 兼容族处理（openrouter/ollama/lm_studio/
     opencode/deepseek 等都是 /chat/completions 形态）。
+    P1-3：探测请求与正式客户端同源消费 provider 级 headers/auth_method。
     """
+    from neurova.llm.provider_advanced_config import buildAuthHeaders
+
     kind = (providerType or "").strip().lower()
     imageB64, prompt = _probeAssets()
 
     if kind == "anthropic":
         from neurova.llm.providers.anthropic_client import anthropic_endpoint_url
 
+        headers = buildAuthHeaders(
+            {"anthropic-version": "2023-06-01", "Content-Type": "application/json"},
+            apiKey,
+            authMethod,
+            "anthropic",
+            apiKeyHeader="x-api-key",
+            customHeaders=customHeaders,
+        )
         return ImageProbeRequest(
             protocol="anthropic",
             url=anthropic_endpoint_url(baseUrl),
-            headers={
-                "x-api-key": apiKey or "",
-                "anthropic-version": "2023-06-01",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
             payload={
                 "model": modelId,
                 "max_tokens": 200,
@@ -475,10 +485,18 @@ def buildImageProbeRequest(
         if "/v1beta" not in base:
             base = f"{base}/v1beta"
         short = (modelId or "").split("/")[-1]
+        headers = buildAuthHeaders(
+            {"Content-Type": "application/json"},
+            apiKey,
+            authMethod,
+            "gemini",
+            apiKeyHeader="x-goog-api-key",
+            customHeaders=customHeaders,
+        )
         return ImageProbeRequest(
             protocol="gemini",
             url=f"{base}/models/{short}:generateContent",
-            headers={"x-goog-api-key": apiKey or "", "Content-Type": "application/json"},
+            headers=headers,
             payload={
                 "contents": [
                     {
@@ -494,13 +512,18 @@ def buildImageProbeRequest(
         )
 
     base = (baseUrl or "https://api.openai.com/v1").rstrip("/")
+    headers = buildAuthHeaders(
+        {"Content-Type": "application/json"},
+        apiKey,
+        authMethod,
+        "openai",
+        apiKeyHeader="x-api-key",
+        customHeaders=customHeaders,
+    )
     return ImageProbeRequest(
         protocol="openai",
         url=f"{base}/chat/completions",
-        headers={
-            "Authorization": f"Bearer {apiKey or ''}",
-            "Content-Type": "application/json",
-        },
+        headers=headers,
         payload={
             "model": modelId,
             "messages": [
@@ -572,6 +595,9 @@ async def probeProviderVision(
     baseUrl: str,
     apiKey: str,
     timeoutSeconds: float = 20.0,
+    *,
+    customHeaders: Optional[Dict[str, str]] = None,
+    authMethod: Optional[str] = None,
 ):
     """对任意 provider 协议族发真图探测，返回归一的 ProbeResult。
 
@@ -583,7 +609,14 @@ async def probeProviderVision(
     from neurova.llm.providers.openai_provider import OpenAIProvider
     from neurova.llm.providers.types import ProbeResult
 
-    request = buildImageProbeRequest(providerType, modelId, baseUrl, apiKey)
+    request = buildImageProbeRequest(
+        providerType,
+        modelId,
+        baseUrl,
+        apiKey,
+        customHeaders=customHeaders,
+        authMethod=authMethod,
+    )
     start_time = time.time()
 
     try:

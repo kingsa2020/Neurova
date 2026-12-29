@@ -197,17 +197,11 @@ class LMStudioProvider(BaseProvider):
         return self._DEFAULT_MODELS.copy()
 
     def _make_headers(self) -> typing.Dict[str, str]:
-        """构建请求头
-
-        Returns:
-            请求头字典
-        """
+        """构建请求头（P1-3：provider 级 auth_method/custom headers 同源生效）"""
         headers = {
             "Content-Type": "application/json",
         }
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        return headers
+        return self._applyAdvancedHeaders(headers, apiKeyHeader="x-api-key")
 
     async def create_chat_model(self, model_id: str, **kwargs) -> typing.Any:
         """创建聊天模型实例（OpenAI 兼容装配单源见 BaseProvider）。"""
@@ -267,7 +261,10 @@ class LMStudioProvider(BaseProvider):
         """
         from neurova.llm.providers.multimodal_prober import probeProviderVision
 
-        probed = await probeProviderVision("lm_studio", model_id, self.base_url, self.api_key)
+        probed = await probeProviderVision(
+            "lm_studio", model_id, self.base_url, self.api_key,
+            customHeaders=getattr(self, "custom_headers", None), authMethod=getattr(self, "auth_method", None),
+        )
         if probed.metadata.get("probe_source") != "probed":
             return probed
 

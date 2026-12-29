@@ -576,6 +576,31 @@ class MultiModelLLMClient:
             # P0-2 声明式 compat：按 provider 解析开关注入 LLMConfig
             from neurova.llm.provider_compat import resolve_compat
 
+            # P1-3：Provider 高级配置（headers/auth_method/生成参数）进运行态 LLMConfig
+            from neurova.llm.provider_advanced_config import (
+                generationParamNumber,
+                resolveAuthMethod,
+            )
+
+            _genParams = getattr(provider, "config", None)
+            _genParams = dict(_genParams) if isinstance(_genParams, dict) else {}
+            _genKwargs: Dict[str, Any] = {}
+            for _genKey, _caster in (
+                ("temperature", float),
+                ("top_p", float),
+                ("frequency_penalty", float),
+                ("presence_penalty", float),
+            ):
+                _genValue = generationParamNumber(_genParams, _genKey, _caster)
+                if _genValue is not None:
+                    _genKwargs[_genKey] = _genValue
+            _maxTokens = get_model_max_tokens(model, provider.id)
+            _genMaxTokens = generationParamNumber(_genParams, "max_tokens", int)
+            if _genMaxTokens is not None and _genMaxTokens > 0:
+                _maxTokens = _genMaxTokens
+            _rawHeaders = getattr(provider, "headers", None)
+            _headers = dict(_rawHeaders) if isinstance(_rawHeaders, dict) else {}
+
             # 服务商级读超时覆盖（providers.json "timeout" 字段，秒）；未配置
             # 走 LLMConfig 默认（读 300s / 建连 15s 分离）
             _timeout_kwargs: Dict[str, Any] = {}
@@ -585,7 +610,7 @@ class MultiModelLLMClient:
                 api_key=effective_key,
                 base_url=provider.base_url,
                 model=model,
-                max_tokens=get_model_max_tokens(model, provider.id),
+                max_tokens=_maxTokens,
                 compat=resolve_compat(
                     provider_id=provider.id,
                     base_url=provider.base_url,
@@ -595,6 +620,12 @@ class MultiModelLLMClient:
                     # 只按 provider 行，协议面根本没有出口。
                     protocol=str(provider.provider),
                 ),
+                headers=_headers,
+                auth_method=resolveAuthMethod(
+                    getattr(provider, "auth_method", None), str(provider.provider)
+                ),
+                generation_params=_genParams,
+                **_genKwargs,
                 **_timeout_kwargs,
             )
             # 协议分派（2026-09-09 原生通道接入）：

@@ -26,6 +26,10 @@ from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user
 from neurova.llm.provider_manager import KEYLESS_PROVIDER_IDS
+from neurova.llm.provider_advanced_config import (
+    resolveAuthMethod,
+    splitProviderConfigBag,
+)
 
 logger = get_logger(__name__)
 
@@ -56,6 +60,16 @@ class ProviderInfo(BaseModel):
     shared_globally: bool = False
     shared_models: List[str] = []
     readonly_shared: bool = False
+    # P1-3：Provider 高级配置读面（写侧 auth_method/headers/生成参数 config 同源回带，
+    # 表单回填不再恒默认值）
+    auth_method: str = "bearer"
+    headers: Dict[str, str] = Field(default_factory=dict)
+    config: Dict[str, Any] = Field(default_factory=dict)
+    # P1-3/P3-5：manager 已支持字段的读投影（启用态/优先级/默认模型/描述）
+    enabled: bool = True
+    priority: int = 0
+    default_model: Optional[str] = None
+    description: str = ""
 
 
 def _providerWeight(value: Any) -> float:
@@ -72,6 +86,36 @@ def _providerEmbeddingModel(value: Any) -> Optional[str]:
     return value if isinstance(value, str) and value else None
 
 
+def _providerAuthMethod(value: Any, provider_type: Any) -> str:
+    """auth_method 读数防御：仅收显式字符串，其余按协议默认解析。"""
+    explicit = value if isinstance(value, str) else None
+    return resolveAuthMethod(explicit, provider_type if isinstance(provider_type, str) else "")
+
+
+def _providerHeaders(value: Any) -> Dict[str, str]:
+    """headers 读数防御：仅收字符串键值对（测试桩自动属性不穿透成脏数据）。"""
+    if not isinstance(value, dict):
+        return {}
+    return {
+        k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)
+    }
+
+
+def _providerConfigDict(value: Any) -> Dict[str, Any]:
+    """生成参数读投影：仅收 dict。"""
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _providerInt(value: Any, default: int = 0) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return int(value)
+
+
+def _providerStr(value: Any, default: str = "") -> str:
+    return value if isinstance(value, str) else default
+
+
 class CreateProviderRequest(BaseModel):
     """创建服务商请求"""
 
@@ -83,7 +127,10 @@ class CreateProviderRequest(BaseModel):
     weight: Optional[float] = Field(default=None, description="同优先级组内加权分流份额")
     # R11 收尾：服务商级嵌入模型声明（设置即启用远程向量通道）
     embedding_model: Optional[str] = Field(default=None, description="服务商级嵌入模型声明")
-    config: Dict[str, Any] = Field(default_factory=dict, description="额外配置")
+    # P1-3：高级配置（顶层正式字段；亦兼容旧式 config 混合容器）
+    auth_method: Optional[str] = Field(default=None, description="认证方式：bearer 或 api_key")
+    headers: Optional[Dict[str, str]] = Field(default=None, description="自定义请求头")
+    config: Dict[str, Any] = Field(default_factory=dict, description="生成参数/额外配置")
 
 
 class UpdateProviderRequest(BaseModel):
@@ -93,7 +140,8 @@ class UpdateProviderRequest(BaseModel):
     provider_type: Optional[str] = Field(default=None, description="服务商协议类型")
     base_url: Optional[str] = Field(default=None, description="API 基础 URL")
     api_key: Optional[str] = Field(default=None, description="API Key")
-    config: Dict[str, Any] = Field(default_factory=dict, description="额外配置")
+    # None=不改动；dict 按 splitProviderConfigBag 拆分（指令/高级字段/生成参数）
+    config: Optional[Dict[str, Any]] = Field(default=None, description="额外配置/生成参数")
     # P1-13 断链修复: 真账单采集开关（None=不改动；true=开启该 provider 的
     # 后台账单拉取，/stats/provider-usage 才会采集它）
     usage_collection: Optional[bool] = Field(default=None, description="真账单采集开关")
@@ -110,6 +158,15 @@ class UpdateProviderRequest(BaseModel):
     # S3 发布位（仅归属作用域可改；None=不改动）
     shared_globally: Optional[bool] = Field(default=None, description="是否发布为全局共用（仅管理员归属可改）")
     shared_models: Optional[List[str]] = Field(default=None, description="模型级发布清单（空=整条开放）")
+    # P1-3/P3-5：manager 已支持但此前 API 不可达的字段（None=不改动）
+    enabled: Optional[bool] = Field(default=None, description="是否启用")
+    priority: Optional[int] = Field(default=None, description="服务商优先级")
+    default_model: Optional[str] = Field(default=None, description="默认模型")
+    models: Optional[List[str]] = Field(default=None, description="模型 ID 列表（整表替换）")
+    description: Optional[str] = Field(default=None, description="服务商描述")
+    # P1-3：高级配置正式字段（顶层优先；亦兼容旧式 config 混合容器）
+    auth_method: Optional[str] = Field(default=None, description="认证方式：bearer 或 api_key")
+    headers: Optional[Dict[str, str]] = Field(default=None, description="自定义请求头（{} 清空）")
 
 
 class CredentialInfo(BaseModel):
@@ -262,10 +319,11 @@ def _maskApiKey(key: Optional[str]) -> str:
 def _providerInfo(provider, provider_id: str = "", *, readonly_shared: bool = False,
                   status: str = "unknown") -> ProviderInfo:
     _raw_key = getattr(provider, "api_key", None)
+    _providerType = getattr(provider, "provider", "")
     return ProviderInfo(
         provider_id=getattr(provider, "id", provider_id) or provider_id,
         name=getattr(provider, "name", "Unknown"),
-        provider_type=getattr(provider, "provider", ""),
+        provider_type=_providerStr(_providerType, ""),
         base_url=getattr(provider, "base_url", ""),
         is_active=getattr(provider, "enabled", False),
         status=status if status != "unknown" else getattr(provider, "health_status", "unknown"),
@@ -278,6 +336,13 @@ def _providerInfo(provider, provider_id: str = "", *, readonly_shared: bool = Fa
         shared_globally=bool(getattr(provider, "shared_globally", False)),
         shared_models=list(getattr(provider, "shared_models", None) or []),
         readonly_shared=bool(readonly_shared),
+        auth_method=_providerAuthMethod(getattr(provider, "auth_method", None), _providerType),
+        headers=_providerHeaders(getattr(provider, "headers", None)),
+        config=_providerConfigDict(getattr(provider, "config", None)),
+        enabled=bool(getattr(provider, "enabled", True)),
+        priority=_providerInt(getattr(provider, "priority", 0)),
+        default_model=_providerEmbeddingModel(getattr(provider, "default_model", None)),
+        description=_providerStr(getattr(provider, "description", None), ""),
     )
 
 
@@ -451,16 +516,41 @@ async def create_provider(
     _assertProviderBaseUrlAllowed(body.base_url)
 
     try:
+        split = splitProviderConfigBag(body.config)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    effectiveAuth = (
+        body.auth_method
+        if body.auth_method is not None
+        else (split["auth_method"] if split["auth_present"] else None)
+    )
+    effectiveHeaders = (
+        body.headers
+        if body.headers is not None
+        else (split["headers"] if split["headers_present"] else None)
+    )
+    genParams = split["gen_params"] if split["gen_params_present"] else {}
+
+    try:
         if hasattr(provider_manager, "add_provider"):
             logger.info(f"Creating provider: name={body.name}, provider_type={body.provider_type}, base_url={body.base_url}")
-            provider = provider_manager.add_provider(
-                name=body.name,
-                provider=body.provider_type,
-                base_url=body.base_url or "",
-                api_key=body.api_key,
-                weight=body.weight,
-                embedding_model=body.embedding_model,
-            )
+            try:
+                provider = provider_manager.add_provider(
+                    name=body.name,
+                    provider=body.provider_type,
+                    base_url=body.base_url or "",
+                    api_key=body.api_key,
+                    weight=body.weight,
+                    embedding_model=body.embedding_model,
+                    auth_method=effectiveAuth,
+                    headers=effectiveHeaders if effectiveHeaders is not None else {},
+                    config=genParams,
+                )
+            except ValueError as e:
+                # P1-3：非法 auth_method/headers/生成参数是调用方错误 → 400 点名
+                # （只包住 manager 调用：响应模型的校验失败属于服务端故障，不许被吞成 400）
+                logger.warning("Create provider rejected: %s", e)
+                raise HTTPException(status_code=400, detail=str(e))
             logger.info(f"Provider created successfully: {provider.id}")
 
             # 读写同源：创建响应也走 _providerInfo（读面只回掩码，明文只进请求体）
@@ -495,9 +585,13 @@ async def update_provider(
     if body.base_url is not None:
         _assertProviderBaseUrlAllowed(body.base_url)
     try:
-        # 处理 config 中的特殊指令
-        config = body.config or {}
-        add_model_id = config.get("add_model")
+        # P1-3：config 是"指令/高级字段/生成参数"的历史混合容器，统一由单源拆分；
+        # 拆分失败（类型非法）属调用方错误，400 点名而非 500。
+        try:
+            split = splitProviderConfigBag(body.config)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        add_model_id = (split["commands"] or {}).get("add_model")
 
         if hasattr(provider_manager, "update_provider"):
             # 构建更新参数
@@ -529,6 +623,28 @@ async def update_provider(
                 update_kwargs["shared_globally"] = body.shared_globally
             if body.shared_models is not None:
                 update_kwargs["shared_models"] = body.shared_models
+            # P1-3/P3-5：manager 已支持字段转发（None=不改动）
+            if body.enabled is not None:
+                update_kwargs["enabled"] = body.enabled
+            if body.priority is not None:
+                update_kwargs["priority"] = body.priority
+            if body.default_model is not None:
+                update_kwargs["default_model"] = body.default_model
+            if body.models is not None:
+                update_kwargs["models"] = body.models
+            if body.description is not None:
+                update_kwargs["description"] = body.description
+            # P1-3：高级配置——顶层字段优先，其次兼容旧式 config 混合容器
+            if body.auth_method is not None:
+                update_kwargs["auth_method"] = body.auth_method
+            elif split["auth_present"]:
+                update_kwargs["auth_method"] = split["auth_method"]
+            if body.headers is not None:
+                update_kwargs["headers"] = body.headers
+            elif split["headers_present"]:
+                update_kwargs["headers"] = split["headers"]
+            if split["gen_params_present"]:
+                update_kwargs["config"] = split["gen_params"]
 
             # 如果有 add_model 指令，先获取当前 models 再合并
             if add_model_id:

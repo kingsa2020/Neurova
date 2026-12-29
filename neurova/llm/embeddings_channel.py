@@ -56,9 +56,10 @@ def getEmbeddingChannelTarget() -> Optional[Tuple[str, str]]:
     return None
 
 
-def _resolveProvider(provider_id: str) -> Tuple[str, str]:
-    """解析服务商凭据（管理面 ProviderConfig 单源），返回 (api_key, base_url)。"""
+def _resolveProvider(provider_id: str) -> Tuple[str, str, dict]:
+    """解析服务商凭据/请求头（ProviderConfig 单源），返回 (api_key, base_url, headers)。"""
     from neurova.llm.provider_manager import get_provider_manager
+    from neurova.llm.provider_advanced_config import buildAuthHeaders
 
     pm = get_provider_manager()
     if pm is None:
@@ -70,7 +71,16 @@ def _resolveProvider(provider_id: str) -> Tuple[str, str]:
     base_url = (getattr(provider, "base_url", "") or "").rstrip("/")
     if not base_url:
         raise EmbeddingChannelError(f"嵌入服务商缺 base_url: {provider_id}")
-    return str(api_key or ""), base_url
+    rawHeaders = getattr(provider, "headers", None)
+    headers = buildAuthHeaders(
+        {"Content-Type": "application/json"},
+        str(api_key or ""),
+        getattr(provider, "auth_method", None),
+        str(getattr(provider, "provider", "") or ""),
+        apiKeyHeader="x-api-key",
+        customHeaders=rawHeaders if isinstance(rawHeaders, dict) else {},
+    )
+    return str(api_key or ""), base_url, headers
 
 
 def embedTexts(
@@ -86,12 +96,9 @@ def embedTexts(
     """
     if not texts:
         return []
-    api_key, base_url = _resolveProvider(provider_id)
+    _, base_url, headers = _resolveProvider(provider_id)
     import httpx
 
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
     body = {"model": model, "input": list(texts)}
     started = time.time()
     try:

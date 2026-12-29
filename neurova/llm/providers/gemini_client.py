@@ -182,10 +182,18 @@ class GeminiNativeClient(NativeBodyMixin):
         self.logger = logger
 
     def _headers(self) -> dict:
-        return {
-            "x-goog-api-key": self.config.api_key or "",
-            "Content-Type": "application/json",
-        }
+        """P1-3：provider 级 auth_method/custom headers 进入 Gemini 原生请求。"""
+        from neurova.llm.provider_advanced_config import buildAuthHeaders
+
+        rawHeaders = getattr(self.config, "headers", None)
+        return buildAuthHeaders(
+            {"Content-Type": "application/json"},
+            getattr(self.config, "api_key", None),
+            getattr(self.config, "auth_method", None),
+            "gemini",
+            apiKeyHeader="x-goog-api-key",
+            customHeaders=rawHeaders if isinstance(rawHeaders, dict) else {},
+        )
 
     # ── HTTP 薄层（测试可注入覆盖） ─────────────────────────────
 

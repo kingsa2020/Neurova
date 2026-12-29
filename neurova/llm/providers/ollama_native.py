@@ -138,11 +138,18 @@ class OllamaNativeClient:
     # ── HTTP 薄层（测试可注入覆盖） ─────────────────────────────
 
     def _headers(self) -> Dict[str, str]:
-        headers = {"Content-Type": "application/json"}
-        api_key = getattr(self.config, "api_key", "")
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-        return headers
+        """P1-3：provider 级 auth_method/custom headers 进入 Ollama 原生请求。"""
+        from neurova.llm.provider_advanced_config import buildAuthHeaders
+
+        rawHeaders = getattr(self.config, "headers", None)
+        return buildAuthHeaders(
+            {"Content-Type": "application/json"},
+            getattr(self.config, "api_key", ""),
+            getattr(self.config, "auth_method", None),
+            "ollama",
+            apiKeyHeader="x-api-key",
+            customHeaders=rawHeaders if isinstance(rawHeaders, dict) else {},
+        )
 
     async def _post_json(self, body: dict) -> dict:
         import aiohttp

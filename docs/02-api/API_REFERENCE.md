@@ -56,6 +56,7 @@
 - CRUD: `GET` 列表 | `POST` 创建 | `GET/PUT/DELETE /{provider_id}`
 - 模型操作: `POST /activate-model` 激活模型 | `GET /active-model` 当前激活 | `GET /scopes` 作用域 | `GET /{provider_id}/models/discover` 发现模型 | `GET /{provider_id}/models/series` 系列 | `POST /{provider_id}/models/filter` 过滤 | `POST /{provider_id}/models/discover/merge` 合并发现结果 | `POST /{provider_id}/check-connection` 连通性检查
 - 配置写面（provider/凭据/模型/元数据/导入/重置/发现合并）由 `LLMProviderManager` 单点失效实例缓存与所有 scope 的运行态客户端；删除默认模型时自动回落首个剩余模型。
+- 高级配置读写同源：`ProviderInfo` 回带 `auth_method`/`headers`/`config`（生成参数）及 `enabled/priority/default_model/description`；`POST/PUT` 接受顶层高级字段与旧式混合 `config` 容器（`add_model*` 指令与生成参数分离，完整保存时省略 `headers` 即清空）。
 
 ### 9. `/api/v1/skills` — `skill.py` | 需认证（路由级）
 - `GET` 列表 | `GET /{skill_id}` 详情 | `POST /{skill_id}/execute` 执行 | `PUT /{skill_id}/enable` 启用 | `PUT /{skill_id}/disable` 停用 | `GET /stats` 统计 | `POST /learn` 学习 | `GET /tips` 提示

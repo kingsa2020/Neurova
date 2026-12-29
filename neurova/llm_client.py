@@ -139,6 +139,14 @@ class LLMConfig:
     # 请求构造按开关表消费（如 include_stream_usage 决定是否携带 stream_options），
     # 不再按 provider 写 if 分支。
     compat: "ProviderCompat" = field(default_factory=lambda: _default_compat())
+    # P1-3：Provider 高级配置（headers/auth_method/generation_params）
+    # - headers：附加到每次出站请求的自定义请求头
+    # - auth_method：bearer（Authorization: Bearer）或 api_key（协议原生 API Key 头）
+    # - generation_params：provider 级默认生成参数（已知键进请求默认值，其余键展开进请求体）
+    headers: Dict[str, str] = field(default_factory=dict)
+    # None=按协议默认（anthropic/gemini→api_key，其余→bearer），与 provider 配置口径一致
+    auth_method: Optional[str] = None
+    generation_params: Dict[str, Any] = field(default_factory=dict)
 
 
 def _pick_reasoning(obj, *attrs):
@@ -283,8 +291,13 @@ class LLMClient:
 
         _providerId = str(getattr(self, "provider_id", "") or "")
         messages = normalizeSystemMessagesForModel(messages, _providerId, self.config.model)
+        _genParams = getattr(self.config, "generation_params", None)
+        if not isinstance(_genParams, dict):
+            _genParams = {}
         if "max_tokens" in kwargs:
             _requestedMaxTokens = kwargs.get("max_tokens")
+        elif "max_tokens" in _genParams:
+            _requestedMaxTokens = _genParams.get("max_tokens")
         else:
             _requestedMaxTokens = resolve_config_output_budget(
                 self.config, getattr(self, "provider_id", "")
@@ -292,15 +305,23 @@ class LLMClient:
         params: Dict[str, Any] = {
             "model": self.config.model,
             "messages": messages,
-            "temperature": kwargs.get("temperature", self.config.temperature),
+            "temperature": kwargs.get(
+                "temperature", _genParams.get("temperature", self.config.temperature)
+            ),
             "max_tokens": resolve_request_max_tokens(
                 self.config.model,
                 getattr(self, "provider_id", ""),
                 _requestedMaxTokens,
             ),
-            "top_p": kwargs.get("top_p", self.config.top_p),
-            "frequency_penalty": kwargs.get("frequency_penalty", self.config.frequency_penalty),
-            "presence_penalty": kwargs.get("presence_penalty", self.config.presence_penalty),
+            "top_p": kwargs.get("top_p", _genParams.get("top_p", self.config.top_p)),
+            "frequency_penalty": kwargs.get(
+                "frequency_penalty",
+                _genParams.get("frequency_penalty", self.config.frequency_penalty),
+            ),
+            "presence_penalty": kwargs.get(
+                "presence_penalty",
+                _genParams.get("presence_penalty", self.config.presence_penalty),
+            ),
         }
         if stream:
             params["stream"] = True
@@ -384,6 +405,12 @@ class LLMClient:
         # 与 compat 声明面是互补两轴：声明是运维已知的事实，这里是实测学到的事实；
         # 按 per-model 生效，同 provider 下别的模型照发（A2 实测 5/6 受理 0.7，
         # 一刀切按 provider 摘会把这些模型的旋钮白白拆掉）。
+        # P1-3：provider 级生成参数的其余键展开进请求体（不覆盖上面已组装的
+        # 协议关键键；显式 kwargs/能力门/推理映射优先级更高）。
+        from neurova.llm.provider_advanced_config import expandGenerationParams
+
+        expandGenerationParams(params, _genParams)
+
         from neurova.llm.sampling_receipt import dropLearnedSamplingParams
 
         dropLearnedSamplingParams(
@@ -456,20 +483,62 @@ class LLMClient:
                 pass
 
         try:
-            self.client = OpenAI(
-                api_key=self.config.api_key,
-                base_url=self.config.base_url,
-                timeout=self._httpx_timeout(),
-                max_retries=self.config.max_retries,
+            from neurova.llm.provider_advanced_config import buildOpenAICompatibleHeaderPlan
+
+            sdkHeaders, stripSdkBearer = buildOpenAICompatibleHeaderPlan(
+                getattr(self.config, "api_key", None),
+                getattr(self.config, "auth_method", None),
+                getattr(self.config, "headers", None) or {},
             )
+            openai_kwargs: Dict[str, Any] = {
+                "api_key": self.config.api_key,
+                "base_url": self.config.base_url,
+                "timeout": self._httpx_timeout(),
+                "max_retries": self.config.max_retries,
+            }
+            if sdkHeaders:
+                openai_kwargs["default_headers"] = sdkHeaders
+            if stripSdkBearer:
+                # OpenAI SDK 恒发 Authorization: Bearer；api_key 认证模式需在
+                # 出站前摘掉 SDK 生成的那一条（自定义 Authorization 原样保留），
+                # 否则两种认证头同时发出。httpx2 事件钩子为 SDK 3.x 的官方口子。
+                import httpx2
+
+                _apiKey = str(self.config.api_key or "")
+
+                def _stripSdkBearer(request) -> None:
+                    if request.headers.get("authorization") == f"Bearer {_apiKey}":
+                        del request.headers["authorization"]
+
+                async def _stripSdkBearerAsync(request) -> None:
+                    if request.headers.get("authorization") == f"Bearer {_apiKey}":
+                        del request.headers["authorization"]
+
+                _timeout = httpx2.Timeout(
+                    self.config.timeout, connect=self.config.connect_timeout
+                )
+                openai_kwargs["http_client"] = httpx2.Client(
+                    timeout=_timeout,
+                    event_hooks={"request": [_stripSdkBearer]},
+                )
+                if ASYNC_OPENAI_AVAILABLE:
+                    asyncHttpClient = httpx2.AsyncClient(
+                        timeout=_timeout,
+                        event_hooks={"request": [_stripSdkBearerAsync]},
+                    )
+                else:
+                    asyncHttpClient = None
+            else:
+                asyncHttpClient = None
+
+            self.client = OpenAI(**openai_kwargs)
 
             if ASYNC_OPENAI_AVAILABLE:
-                self.async_client = AsyncOpenAI(
-                    api_key=self.config.api_key,
-                    base_url=self.config.base_url,
-                    timeout=self._httpx_timeout(),
-                    max_retries=self.config.max_retries,
-                )
+                async_kwargs = dict(openai_kwargs)
+                async_kwargs.pop("http_client", None)
+                if asyncHttpClient is not None:
+                    async_kwargs["http_client"] = asyncHttpClient
+                self.async_client = AsyncOpenAI(**async_kwargs)
 
             self.logger.info("LLM 客户端初始化成功: model=%s", self.config.model)
         except Exception as e:

@@ -4978,6 +4978,18 @@
               "description": "API Key",
               "title": "Api Key"
             },
+            "auth_method": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "认证方式：bearer 或 api_key",
+              "title": "Auth Method"
+            },
             "base_url": {
               "anyOf": [
                 {
@@ -4992,7 +5004,7 @@
             },
             "config": {
               "additionalProperties": true,
-              "description": "额外配置",
+              "description": "生成参数/额外配置",
               "title": "Config",
               "type": "object"
             },
@@ -5007,6 +5019,21 @@
               ],
               "description": "服务商级嵌入模型声明",
               "title": "Embedding Model"
+            },
+            "headers": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "自定义请求头",
+              "title": "Headers"
             },
             "name": {
               "description": "服务商名称",
@@ -12397,9 +12424,35 @@
               "title": "Api Key Masked",
               "type": "string"
             },
+            "auth_method": {
+              "default": "bearer",
+              "title": "Auth Method",
+              "type": "string"
+            },
             "base_url": {
               "default": "",
               "title": "Base Url",
+              "type": "string"
+            },
+            "config": {
+              "additionalProperties": true,
+              "title": "Config",
+              "type": "object"
+            },
+            "default_model": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Default Model"
+            },
+            "description": {
+              "default": "",
+              "title": "Description",
               "type": "string"
             },
             "embedding_model": {
@@ -12412,6 +12465,18 @@
                 }
               ],
               "title": "Embedding Model"
+            },
+            "enabled": {
+              "default": true,
+              "title": "Enabled",
+              "type": "boolean"
+            },
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "title": "Headers",
+              "type": "object"
             },
             "health": {
               "default": "unknown",
@@ -12436,6 +12501,11 @@
               "default": "admin",
               "title": "Owner Scope",
               "type": "string"
+            },
+            "priority": {
+              "default": 0,
+              "title": "Priority",
+              "type": "integer"
             },
             "provider_id": {
               "title": "Provider Id",
@@ -18679,6 +18749,18 @@
               "description": "API Key",
               "title": "Api Key"
             },
+            "auth_method": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "认证方式：bearer 或 api_key",
+              "title": "Auth Method"
+            },
             "base_url": {
               "anyOf": [
                 {
@@ -18705,10 +18787,41 @@
               "title": "Compat"
             },
             "config": {
-              "additionalProperties": true,
-              "description": "额外配置",
-              "title": "Config",
-              "type": "object"
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "额外配置/生成参数",
+              "title": "Config"
+            },
+            "default_model": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "默认模型",
+              "title": "Default Model"
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "服务商描述",
+              "title": "Description"
             },
             "embedding_model": {
               "anyOf": [
@@ -18722,6 +18835,48 @@
               "description": "服务商级嵌入模型声明",
               "title": "Embedding Model"
             },
+            "enabled": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "是否启用",
+              "title": "Enabled"
+            },
+            "headers": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "自定义请求头（{} 清空）",
+              "title": "Headers"
+            },
+            "models": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "模型 ID 列表（整表替换）",
+              "title": "Models"
+            },
             "name": {
               "anyOf": [
                 {
@@ -18733,6 +18888,18 @@
               ],
               "description": "服务商名称",
               "title": "Name"
+            },
+            "priority": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "服务商优先级",
+              "title": "Priority"
             },
             "provider_type": {
               "anyOf": [
