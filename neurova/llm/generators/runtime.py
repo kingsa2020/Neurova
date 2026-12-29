@@ -40,9 +40,9 @@ logger = get_logger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 GENERATION_OUTPUT_DIR = get_data_root() / "generations"
 
-# 产物下载体积上限（256MB）：生成媒体（图/短视频/音频）的宽松上界，防异常
-# 回包把内存吃穿；safe_fetch 超限诚实报错，不静默截断。
-_MAX_MEDIA_DOWNLOAD_BYTES = 256 * 1024 * 1024
+# 产物下载体积/超时上限单源在 protocols（与参考媒体下载共用同一上限）：
+# 生成媒体（图/短视频/音频）的宽松上界，防异常回包把内存吃穿；safe_fetch
+# 超限诚实报错，不静默截断。
 
 DEFAULT_OPENAI_BASE = "https://api.openai.com/v1"
 DEFAULT_WAN_BASE = "https://dashscope.aliyuncs.com/api/v1"
@@ -301,7 +301,8 @@ async def persist_media(
 
         resp = await asyncio.to_thread(
             safe_fetch, url_or_data,
-            timeout=120.0, max_bytes=_MAX_MEDIA_DOWNLOAD_BYTES,
+            timeout=protocols.MAX_MEDIA_DOWNLOAD_TIMEOUT,
+            max_bytes=protocols.MAX_MEDIA_DOWNLOAD_BYTES,
             headers={"User-Agent": "Neurova-Generation/1.0"},
         )
         content_type = resp.headers.get("content-type", "")

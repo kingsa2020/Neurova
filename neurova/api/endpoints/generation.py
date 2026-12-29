@@ -56,13 +56,20 @@ _safe_task_name = safe_task_name
 
 
 def _validate_ref_images(refs: list) -> None:
-    """P1-6：参考图只接受 http(s)/data URI，或允许根内的本地文件。
+    """P1-6：参考媒体只接受安全 http(s)/data URI，或允许根内的本地文件。
 
     原实现接受任意本地路径并被服务端读取后随请求发往 base_url——
     攻击者自建端点即可外泄任意本地文件。允许根：生成产物目录 + agent 工作区
     + 用户上传目录（批次3：/files/upload 落盘于此，上传→参考图引用闭环）。
+    http(s) 统一经 ``assertSafeMediaUrl`` 过 SSRF 单源；data/本地文件受统一
+    体积上限约束（直接协议调用同样由 protocols 层兜底）。
     """
     from neurova.core.agent_workspaces import discover_agent_ids, get_agent_workspace_dir
+    from neurova.llm.generators.protocols import (
+        MAX_MEDIA_REFERENCE_BYTES,
+        assertSafeMediaUrl,
+        media_to_data_url,
+    )
 
     allowed_roots = (
         GENERATION_OUTPUT_DIR.resolve(),
@@ -76,7 +83,21 @@ def _validate_ref_images(refs: list) -> None:
         r = str(ref or "").strip()
         if not r:
             continue
-        if r.lower().startswith(("http://", "https://", "data:")):
+        lowered = r.lower()
+        if lowered.startswith(("http://", "https://")):
+            try:
+                assertSafeMediaUrl(r)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"ref_images URL 不允许（SSRF 防护）: {exc}",
+                ) from exc
+            continue
+        if lowered.startswith("data:"):
+            try:
+                media_to_data_url(r)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             continue
         p = Path(r)
         if not p.is_absolute():
@@ -89,6 +110,15 @@ def _validate_ref_images(refs: list) -> None:
             )
         if not resolved.is_file():
             raise HTTPException(status_code=400, detail=f"ref_images 文件不存在: {r}")
+        try:
+            size = resolved.stat().st_size
+        except OSError as exc:
+            raise HTTPException(status_code=400, detail=f"ref_images 文件不可读: {r}") from exc
+        if size > MAX_MEDIA_REFERENCE_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"ref_images 文件超过大小上限（{MAX_MEDIA_REFERENCE_BYTES} 字节）: {r}",
+            )
 
 
 def _route_selection(request_type: str, scope: Optional[str] = None):
@@ -642,9 +672,13 @@ async def generate_video(
     _gen_scope = _scopeForGenerationUser(current_user)
     provider_id, protocol = _derive_selection("video", effective_model, provider_id,
                                               body.protocol, body.base_url, scope=_gen_scope)
-    # M2：源视频与参考图同一白名单纪律（http(s)/data 直传，本地路径限允许目录）
+    # M2：源视频/尾帧与参考图同一白名单纪律（http(s)/data 直传并过 SSRF 校验，
+    # 本地路径限允许目录，超大媒体在入协议前拒绝）
     _validate_ref_images(
-        list(body.ref_images or []) + ([body.video_url] if body.video_url else []))
+        list(body.ref_images or [])
+        + ([body.video_url] if body.video_url else [])
+        + ([body.last_frame] if body.last_frame else [])
+    )
     creds = _resolve_generation_creds(
         protocol.value, effective_model or None, provider_id, body.api_key, body.base_url,
         default_base="https://dashscope.aliyuncs.com/api/v1", scope=_gen_scope,

@@ -44,12 +44,19 @@ import asyncio
 import aiohttp
 
 from neurova.core.logger import get_logger
+from neurova.llm.model_limits import MULTIMODAL_ATTACHMENT_MAX_UPLOAD_BYTES
 
 logger = get_logger(__name__)
 
 DEFAULT_DASHSCOPE_API_ROOT = "https://dashscope.aliyuncs.com/api/v1"
 DEFAULT_ARK_BASE = "https://ark.cn-beijing.volces.com"
 DEFAULT_GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+# P1-6：参考媒体（本地/data URL）与远程二进制下载的统一上限与总超时。
+# 参考媒体上限复用附件上传口径；远程下载与 runtime 产物落盘共用同一上限。
+MAX_MEDIA_REFERENCE_BYTES = MULTIMODAL_ATTACHMENT_MAX_UPLOAD_BYTES
+MAX_MEDIA_DOWNLOAD_BYTES = 256 * 1024 * 1024
+MAX_MEDIA_DOWNLOAD_TIMEOUT = 120.0
 
 
 class ImageProtocol(str, Enum):
@@ -334,22 +341,81 @@ class ProtocolCredentials:
     protocol: str = ""
 
 
+def assertSafeMediaUrl(url: str) -> None:
+    """参考媒体 URL 统一安全校验：仅 http/https，过 url_guard 单源判定。
+
+    私网/环回/link-local/云元数据地址与未授权 localhost 直接拒绝；
+    可信内网主机仍可经 ``NEUROVA_SSRF_ALLOWLIST`` 放行。DNS 解析失败的
+    单标签占位域名（离线/单测）不在此阶段判死——真正服务端下载由
+    ``safe_fetch`` 在连接前 fail-closed 并对每一跳 redirect 复检。
+    """
+    raw = str(url or "").strip()
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"仅支持 http/https 参考媒体 URL（收到 {parsed.scheme or '空'}）")
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ValueError("参考媒体 URL 缺少主机名")
+    from neurova.security.url_guard import resolvePublicUrl
+
+    try:
+        resolvePublicUrl(raw)
+    except ValueError as exc:
+        if "无法解析主机名" in str(exc) and "." not in host:
+            return
+        raise
+
+
+def _assertDataUrlWithinLimit(dataUrl: str) -> None:
+    """data URL 解码后体积上限校验（防超大内联媒体放大内存）。"""
+    header, sep, payload = str(dataUrl or "").partition(",")
+    if not sep:
+        raise ValueError("参考媒体 data URL 缺少数据段")
+    if ";base64" in header.lower():
+        approxBytes = (len(payload.rstrip("=")) * 3) // 4
+    else:
+        approxBytes = len(payload)
+    if approxBytes > MAX_MEDIA_REFERENCE_BYTES:
+        raise ValueError(f"参考媒体超过大小上限（{MAX_MEDIA_REFERENCE_BYTES} 字节）")
+
+
+def _readMediaReferenceBytes(path: Path) -> bytes:
+    """读取本地参考媒体字节，超上限立即拒绝（不把超大文件整读入内存）。"""
+    with path.open("rb") as fh:
+        data = fh.read(MAX_MEDIA_REFERENCE_BYTES + 1)
+    if len(data) > MAX_MEDIA_REFERENCE_BYTES:
+        raise ValueError(f"参考媒体超过大小上限（{MAX_MEDIA_REFERENCE_BYTES} 字节）: {path}")
+    return data
+
+
 def media_to_data_url(path_or_url: str) -> str:
-    """本地文件 → data URL；http(s) 原样返回。"""
-    if path_or_url.startswith("http://") or path_or_url.startswith("https://"):
-        return path_or_url
-    if path_or_url.startswith("data:"):
-        return path_or_url
-    path = Path(path_or_url)
+    """本地文件 → data URL；http(s)/data 校验收口后返回。
+
+    http(s) 走 ``assertSafeMediaUrl`` 统一出站校验；本地文件与 data URL
+    均受 ``MAX_MEDIA_REFERENCE_BYTES`` 上限约束（不把超大媒体读入内存）。
+    """
+    raw = str(path_or_url or "")
+    lowered = raw.lower()
+    if lowered.startswith("http://") or lowered.startswith("https://"):
+        assertSafeMediaUrl(raw)
+        return raw
+    if lowered.startswith("data:"):
+        _assertDataUrlWithinLimit(raw)
+        return raw
+    if "://" in raw:
+        raise ValueError(f"不支持的参考媒体 URL 协议: {raw.split('://', 1)[0]}")
+    path = Path(raw)
     if not path.is_file():
-        raise FileNotFoundError(f"参考媒体不存在: {path_or_url}")
+        raise FileNotFoundError(f"参考媒体不存在: {raw}")
+    data = _readMediaReferenceBytes(path)
     suffix = path.suffix.lstrip(".").lower() or "png"
     mime = {
         "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
         "webp": "image/webp", "gif": "image/gif", "mp4": "video/mp4",
     }.get(suffix, "application/octet-stream")
-    data = base64.b64encode(path.read_bytes()).decode()
-    return f"data:{mime};base64,{data}"
+    encoded = base64.b64encode(data).decode()
+    return f"data:{mime};base64,{encoded}"
 
 
 # ── HTTP 基元 ──
@@ -403,14 +469,26 @@ async def _post_form(
 
 
 async def _get_binary(
-    url: str, headers: Optional[Dict[str, str]] = None, timeout: float = 300.0,
+    url: str,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: float = MAX_MEDIA_DOWNLOAD_TIMEOUT,
 ) -> bytes:
-    """GET 二进制字节（Sora 产物 content 端点等无公开 URL 的下载）。"""
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
-        async with session.get(url, headers=headers or {}) as resp:
-            if resp.status >= 400:
-                raise RuntimeError(f"产物下载失败 HTTP {resp.status}: {url[:120]}")
-            return await resp.read()
+    """GET 二进制字节：safe_fetch 逐跳 SSRF 安全门 + 体积/总超时上限。"""
+    from neurova.security.safe_fetch import safe_fetch
+
+    try:
+        requested = float(timeout) if timeout is not None else MAX_MEDIA_DOWNLOAD_TIMEOUT
+    except (TypeError, ValueError):
+        requested = MAX_MEDIA_DOWNLOAD_TIMEOUT
+    effectiveTimeout = min(max(requested, 1.0), MAX_MEDIA_DOWNLOAD_TIMEOUT)
+    resp = await asyncio.to_thread(
+        safe_fetch,
+        url,
+        headers=headers or {},
+        timeout=effectiveTimeout,
+        max_bytes=MAX_MEDIA_DOWNLOAD_BYTES,
+    )
+    return resp.content
 
 
 # ── 图片协议：统一 generate（同步返回，异步型内部轮询） ──
@@ -533,7 +611,8 @@ async def _ark_image_generate(
 
 
 def _data_url_bytes(data_url: str) -> Tuple[bytes, str, str]:
-    """data URL → (原始字节, mime, 文件扩展名)。"""
+    """data URL → (原始字节, mime, 文件扩展名)；解码前先过体积上限。"""
+    _assertDataUrlWithinLimit(data_url)
     header, _, payload = data_url.partition(",")
     mime = header[5:].split(";")[0] if header.startswith("data:") else "image/png"
     ext = (mime.split("/")[-1] or "png").replace("+xml", "")
@@ -636,6 +715,8 @@ async def dashscope_upload_file(
     path = Path(local_path)
     if not path.is_file():
         raise FileNotFoundError(f"参考文件不存在: {local_path}")
+    if path.stat().st_size > MAX_MEDIA_REFERENCE_BYTES:
+        raise ValueError(f"参考文件超过大小上限（{MAX_MEDIA_REFERENCE_BYTES} 字节）: {local_path}")
     cert_url = (f"{wan_tasks_root(base_url)}/uploads"
                 f"?action=getPolicy&model={quote(model or 'wan2.2-i2v-plus')}")
     status, data = await _get_json(cert_url, {"Authorization": f"Bearer {api_key}"},
@@ -657,7 +738,7 @@ async def dashscope_upload_file(
         "x-oss-content-type": mime,
     }
     st, resp = await _post_form(output["upload_host"], {}, fields,
-                                [("file", path.name, path.read_bytes(), mime)],
+                                [("file", path.name, _readMediaReferenceBytes(path), mime)],
                                 timeout=600.0)
     if st != 200:
         raise RuntimeError(f"百炼 OSS 直传失败 HTTP {st}: {str(resp)[:200]}")
