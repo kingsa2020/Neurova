@@ -375,7 +375,7 @@ class UnifiedVectorStore:
         """
         return self.encode_batch([text])[0]
 
-    def encode_batch(self, texts: List[str]) -> List[float]:
+    def encode_batch(self, texts: List[str]) -> List[List[float]]:
         """批量编码（**唯一入口**：单条 `encode` 由本方法派生，不是第二份实现）。
 
         B6-6 根因：`UnifiedVectorStore` 此前没有批量入口，于是
@@ -390,7 +390,8 @@ class UnifiedVectorStore:
         if not texts:
             return []
         entries = self._cacheEntries()
-        pending: List[str] = []      # 需要真编码的文本（保插入序、批内去重）
+        # 保序字典做批内去重：首次出现定序，重复键 O(1) 命中，不再线性扫描 pending。
+        pending: Dict[str, None] = {}
         vectors: Dict[str, List[float]] = {}
 
         for text in texts:
@@ -399,12 +400,13 @@ class UnifiedVectorStore:
             cached = self._cacheGet(entries, text)
             if cached is not None:
                 vectors[text] = cached
-            elif text not in pending:
-                pending.append(text)
+            else:
+                pending[text] = None
 
         if pending:
-            computed = self._encodeManyUncached(pending)
-            for text, vec in zip(pending, computed):
+            pending_texts = list(pending)
+            computed = self._encodeManyUncached(pending_texts)
+            for text, vec in zip(pending_texts, computed):
                 if vec is None:
                     # 模型失败项退回 TF-IDF 向量（维度同 `_tfidf_encode`：空词表 100），
                     # 不写入模型缓存命名空间；下次调用继续重试模型，恢复后覆盖。
