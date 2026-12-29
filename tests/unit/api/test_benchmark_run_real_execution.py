@@ -142,11 +142,8 @@ def testNoLlmChannelHonest503(monkeypatch):
     client = _make_client()
     resp = client.post("/api/v1/benchmark/run", json={"suite_id": "reasoning-v1", "agent_id": "agent-n3"})
     assert resp.status_code == 503, resp.text
-    # 拒绝后不得留下半截运行记录
-    assert benchmark_module._USER_RUNS.get("anonymous", []) == [] or all(
-        benchmark_module._RUNS_STORE[rid].get("status") != "running"
-        for rid in benchmark_module._USER_RUNS.get("anonymous", [])
-    )
+    # 拒绝后不得留下半截运行记录（身份取认证用户，不再落 anonymous）
+    assert benchmark_module._USER_RUNS.get("n3user", []) == []
 
 
 # ── simulated 语义保留 ─────────────────────────────────────────────

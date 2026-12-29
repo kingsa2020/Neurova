@@ -6,7 +6,6 @@ None 必炸。修复判据：过滤 None，无可聚合值时如实返回 None�
 """
 
 import asyncio
-import types
 
 import pytest
 
@@ -14,7 +13,7 @@ from neurova.api.endpoints import benchmark as benchmark_module
 
 
 def _makeRequest(user_id: str = "s5-user"):
-    return types.SimpleNamespace(state=types.SimpleNamespace(user_id=user_id))
+    return {"user_id": user_id}
 
 
 def _seedRun(agent_id: str, user_id: str = "s5-user", score=None, latency_ms=None, suite_id="reasoning-v1"):

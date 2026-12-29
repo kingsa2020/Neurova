@@ -167,8 +167,12 @@ _USER_RUNS: typing.Dict[str, list] = {}  # user_id -> [run_ids]
 _RUNS_LOCK = threading.RLock()
 
 
-def _get_user_id(request: Request) -> str:
-    return getattr(request.state, "user_id", "anonymous")
+def _userIdFromIdentity(current_user: typing.Dict[str, typing.Any]) -> str:
+    """从认证依赖返回的身份取唯一用户键；空身份显式 401，禁止回落 anonymous。"""
+    userId = str((current_user or {}).get("user_id") or "").strip()
+    if not userId:
+        raise HTTPException(status_code=401, detail="No authenticated user identity")
+    return userId
 
 
 def _persistSuiteRun(runData: dict) -> None:
@@ -243,7 +247,10 @@ def _executeBenchmarkRun(runId: str, suiteId: str, answerFn, limit: typing.Optio
 
 
 @router.post("/run")
-async def run_benchmark(body: BenchmarkRunRequest, request: Request):
+async def run_benchmark(
+    body: BenchmarkRunRequest,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
+):
     """执行基准测试（N3 真执行器，2026-11-17）。
 
     历史：原实现用 random.randint 伪造分数/延迟并谎称 completed——P6 诚实化后
@@ -272,7 +279,7 @@ async def run_benchmark(body: BenchmarkRunRequest, request: Request):
     limit = limit if isinstance(limit, int) and not isinstance(limit, bool) and limit >= 1 else None
     simulated = bool(config.get("simulated")) or not tasks
 
-    user_id = _get_user_id(request)
+    user_id = _userIdFromIdentity(current_user)
     run_id = str(uuid.uuid4())
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
@@ -489,7 +496,7 @@ def _mergedUserRuns(user_id: str) -> typing.List[dict]:
 
 @router.get("/runs")
 async def list_runs(
-    request: Request,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
     agent_id: typing.Optional[str] = None,
     suite_id: typing.Optional[str] = None,
     page: int = 1,
@@ -500,7 +507,7 @@ async def list_runs(
     ),
 ):
     """查询测试运行历史（P1-0：内存+盘合并，重启后历史仍可查）。"""
-    user_id = _get_user_id(request)
+    user_id = _userIdFromIdentity(current_user)
     runs = _mergedUserRuns(user_id)
 
     if agent_id:
@@ -520,7 +527,7 @@ async def list_runs(
 
 @router.get("/results")
 async def list_results(
-    request: Request,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
     agent_id: typing.Optional[str] = None,
     suite_id: typing.Optional[str] = None,
     page: int = 1,
@@ -528,15 +535,18 @@ async def list_results(
     limit: typing.Optional[int] = Query(default=None, ge=1),
 ):
     """查询测试结果（别名）"""
-    return await list_runs(request, agent_id, suite_id, page, size, limit)
+    return await list_runs(current_user, agent_id, suite_id, page, size, limit)
 
 
 @router.get("/runs/{run_id}")
-async def get_run(run_id: str, request: Request):
+async def get_run(
+    run_id: str,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
+):
     """查看某次运行详情（P1-0：内存未命中读盘，重启后历史仍可查）。"""
     from neurova.benchmark.suite_run_store import loadSuiteRun
 
-    user_id = _get_user_id(request)
+    user_id = _userIdFromIdentity(current_user)
     with _RUNS_LOCK:
         run = _RUNS_STORE.get(run_id)
         run = dict(run) if run is not None else None
@@ -550,9 +560,14 @@ async def get_run(run_id: str, request: Request):
 
 
 @router.get("/agents/{agent_id}")
-async def get_agent_benchmarks(agent_id: str, request: Request, page: int = 1, size: int = 20):
+async def get_agent_benchmarks(
+    agent_id: str,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
+    page: int = 1,
+    size: int = 20,
+):
     """查看某 Agent 的评测历史"""
-    user_id = _get_user_id(request)
+    user_id = _userIdFromIdentity(current_user)
     run_ids = _USER_RUNS.get(user_id, [])
     runs = [_RUNS_STORE[rid] for rid in run_ids if rid in _RUNS_STORE and _RUNS_STORE[rid].get("agent_id") == agent_id]
 
@@ -588,11 +603,14 @@ async def get_agent_benchmarks(agent_id: str, request: Request, page: int = 1, s
 
 
 @router.post("/compare")
-async def compare_agents(request_body: dict, request: Request):
+async def compare_agents(
+    request_body: dict,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
+):
     """多 Agent 对比"""
     agent_ids = request_body.get("agent_ids", [])
     suite_id = request_body.get("suite_id")
-    user_id = _get_user_id(request)
+    user_id = _userIdFromIdentity(current_user)
 
     if len(agent_ids) < 2:
         raise HTTPException(status_code=400, detail="Need at least 2 agent_ids to compare")
@@ -730,7 +748,10 @@ def _executeMultiAgentRun(runId: str, body: MultiAgentRunRequest) -> None:
 
 
 @router.post("/multi-agent/run", dependencies=[Depends(_benchmark_admin_dep)])
-async def run_multi_agent_benchmark(body: MultiAgentRunRequest, request: Request):
+async def run_multi_agent_benchmark(
+    body: MultiAgentRunRequest,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
+):
     """触发 multi_agent 评测跑批（R3 生产入口，admin 门）。
 
     - body 圈定范围：task_ids / suites 子集（缺省=全部注册任务）、modes
@@ -749,7 +770,7 @@ async def run_multi_agent_benchmark(body: MultiAgentRunRequest, request: Request
         "task_ids": body.task_ids,
         "suites": body.suites,
         "agent_id": body.agent_id or "",
-        "user_id": _get_user_id(request),
+        "user_id": _userIdFromIdentity(current_user),
         "task_isolated_memory": body.task_isolated_memory,
         "started_at": now,
         "completed_at": None,

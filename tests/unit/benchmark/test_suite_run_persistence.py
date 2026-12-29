@@ -29,6 +29,8 @@ def _isolatedEnv(tmp_path, monkeypatch):
     monkeypatch.setenv("NEUROVA_DATA_DIR", str(tmp_path))
     savedRuns = dict(benchmark_api._RUNS_STORE)
     savedUserRuns = {k: list(v) for k, v in benchmark_api._USER_RUNS.items()}
+    benchmark_api._RUNS_STORE.clear()
+    benchmark_api._USER_RUNS.clear()
     yield tmp_path
     benchmark_api._RUNS_STORE.clear()
     benchmark_api._RUNS_STORE.update(savedRuns)
@@ -47,10 +49,9 @@ def _make_client(userId: str = "tuser") -> TestClient:
     return TestClient(app)
 
 
-# 本文件用裸 FastAPI 挂路由（沿既有 benchmark 端点测试同款）：身份门已被覆写，
-# 但 `_get_user_id` 读的是 `request.state.user_id`——无人写入时回落 "anonymous"。
-# 台账种子必须用这个**实际生效身份**，否则内存/盘上的 run 对请求不可见。
-_REQ_USER = "anonymous"
+# 本文件用裸 FastAPI 挂路由（沿既有 benchmark 端点测试同款）：身份门覆写为 tuser，
+# 台账种子与运行归属都必须使用该认证身份；`anonymous` 遗留记录按封存处理。
+_REQ_USER = "tuser"
 
 
 def _runsDir() -> Path:
