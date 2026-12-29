@@ -12,7 +12,7 @@
  * 归一只允许发生在 API 模块边界（本文件 + 各 Api 模块内）；
  * 页面层一律消费 `ApiResponse<T>`，不再自行解包（P1-28/29 根因修复点）。
  */
-import { ApiResponse } from '../types';
+import type { ApiResponse } from '../types';
 
 /** 裸数组判定：HttpClient 透传的响应体本身就是数组 */
 export function isBareArray(res: Object): boolean {

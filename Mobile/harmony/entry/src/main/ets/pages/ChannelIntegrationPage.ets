@@ -387,7 +387,13 @@ export struct ChannelIntegrationPage {
    */
   private async deleteIntegration(channelType: string): Promise<void> {
     try {
-      await this.api.channelIntegration.removeConfig(DEFAULT_AGENT_ID, channelType);
+      const res = await this.api.channelIntegration.removeConfig(DEFAULT_AGENT_ID, channelType);
+      if (res.code !== 0) {
+        const reason = res.message.length > 0 ? res.message : '删除渠道集成失败';
+        this.logger.warn(TAG, `删除渠道集成失败: ${reason}`);
+        this.msg.error(reason);
+        return;
+      }
       this.msg.success('删除成功');
       this.loadIntegrations();
     } catch (e) {

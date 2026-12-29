@@ -127,6 +127,16 @@ export default function channelIntegrationApiTest() {
       expect(backend.requests[0].url).assertEqual('https://api.example.com/channel-configs/feishu?agent_id=default');
     });
 
+    it('removeConfig_success_false_normalizes_non_zero_code', 0, async () => {
+      const dict: Record<string, Object> = {
+        'success': false, 'message': '渠道配置不存在', 'agent_id': 'a1',
+      };
+      backend.responseBody = dict as Object;
+      const res = await api.removeConfig('a1', 'feishu');
+      expect(res.code !== 0).assertTrue();
+      expect(res.message).assertEqual('渠道配置不存在');
+    });
+
     it('testConfig_posts_to_channel_test_with_agent_query', 0, () => {
       const body: ChannelConfigUpsertBody = {
         channel_type: 'feishu', enabled: true, app_id: '', app_secret: '',

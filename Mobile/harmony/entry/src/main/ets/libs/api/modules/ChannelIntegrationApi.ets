@@ -17,7 +17,7 @@
 
 import { HttpClient } from '../HttpClient';
 import { asEnvelope, asEnvelopeList } from '../envelope';
-import {
+import type {
   ApiResponse,
   PageParams,
   PageResult,
@@ -116,11 +116,20 @@ export class ChannelIntegrationApi {
     return { code: res.code, message: res.message, data: result } as ApiResponse<ChannelSaveResultDto>;
   }
 
-  /** 删除渠道配置（DELETE /channel-configs/{channel_type}?agent_id=，{success,...} 裸 dict 边界归一） */
+  /** 删除渠道配置（DELETE /channel-configs/{channel_type}?agent_id=，{success,...} 裸 dict 边界归一；success=false → 非零 code） */
   async removeConfig(agentId: string, channelType: string): Promise<ApiResponse<Object>> {
-    const query: Record<string, Object> = { 'agent_id': agentId };
     const res = await this.client.delete<Object>(`/channel-configs/${channelType}?agent_id=${encodeURIComponent(agentId)}`);
-    return asEnvelope<Object>(res, ['success']) as ApiResponse<Object>;
+    const envelope = asEnvelope<Object>(res, ['success']) as ApiResponse<Object>;
+    const payload = (envelope.data ?? {}) as Record<string, Object>;
+    if (payload['success'] === false) {
+      const message = String(payload['message'] ?? '');
+      return {
+        code: envelope.code === 0 ? 1 : envelope.code,
+        message: message.length > 0 ? message : (envelope.message || '删除渠道配置失败'),
+        data: envelope.data,
+      };
+    }
+    return envelope;
   }
 
   /** 测试渠道连接（POST /channel-configs/{channel_type}/test?agent_id=，ChannelTestResult 裸对象边界归一） */

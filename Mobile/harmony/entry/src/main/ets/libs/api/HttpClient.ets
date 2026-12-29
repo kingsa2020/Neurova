@@ -13,9 +13,15 @@
 
 import { Logger } from '../logger/Logger';
 import { EventBus } from '../bus/EventBus';
-import { ErrorManager, ErrorCategory, AppError } from '../error/ErrorManager';
-import { ApiResponse } from '../types';
+import { ErrorManager, ErrorCategory } from '../error/ErrorManager';
+import type { AppError } from '../error/ErrorManager';
+import type { ApiResponse } from '../types';
 import { util } from '@kit.ArkTS';
+import {
+  isHttpSuccessStatus,
+  summarizeHttpBody,
+  buildHttpErrorMessage,
+} from './httpFailure';
 
 /** 后端响应封装：HTTP 状态码 + 已解析响应体 */
 export interface HttpBackendResponse {
@@ -46,9 +52,11 @@ export interface HttpInterceptor {
   after?(response: HttpBackendResponse): void;
 }
 
-/** HTTP 客户端事件负载（auth:unauthorized / api:rate-limited / network:error） */
-interface HttpEventPayload {
+/** HTTP 客户端事件负载（auth:unauthorized / api:rate-limited / http:error / network:error） */
+export interface HttpEventPayload {
   url: string;
+  /** HTTP 状态码（HTTP 错误事件携带；网络层异常无状态码） */
+  status?: number;
   error?: string;
 }
 
@@ -58,11 +66,17 @@ export class HttpError extends Error {
   code: string;
   /** 错误分类 */
   category: ErrorCategory;
+  /** HTTP 状态码（非 HTTP 错误为 0） */
+  status: number;
+  /** 响应体摘要（最多 200 字符；无响应体时为空串） */
+  bodySummary: string;
 
-  constructor(err: AppError) {
+  constructor(err: AppError, status: number = 0, bodySummary: string = '') {
     super(err.message);
     this.code = err.code;
     this.category = err.category;
+    this.status = status;
+    this.bodySummary = bodySummary;
   }
 }
 
@@ -187,20 +201,43 @@ export class HttpClient {
     }
     const fullUrl = this.buildUrl(url, params);
     this.logger.debug('HttpClient', `POST(multipart) ${fullUrl}`);
-    const response = await backend.requestRaw('POST', fullUrl, body.buffer as ArrayBuffer, headers);
-    for (const i of this.interceptors) {
-      if (i.after) i.after(response);
+    try {
+      const response = await backend.requestRaw('POST', fullUrl, body.buffer as ArrayBuffer, headers);
+      for (const i of this.interceptors) {
+        if (i.after) i.after(response);
+      }
+      return this.resolveResponse<T>(response, url);
+    } catch (e) {
+      this.logger.error('HttpClient', `POST(multipart) ${url} 失败`, e as Error);
+      if (e instanceof HttpError) {
+        throw e;
+      }
+      const payload: HttpEventPayload = { url, error: (e as Error).message };
+      this.bus.emit('network:error', payload);
+      throw new HttpError(this.errors.fromError(e as Error, ErrorCategory.NETWORK));
     }
+  }
+
+  /**
+   * 统一非 2xx 处理：2xx 透传信封；其余状态构造带 status/bodySummary 的 HttpError，
+   * 并按状态分发事件（401→auth:unauthorized、429→api:rate-limited、全部→http:error）。
+   */
+  private resolveResponse<T>(response: HttpBackendResponse, url: string): ApiResponse<T> {
+    if (isHttpSuccessStatus(response.status)) {
+      return response.data as ApiResponse<T>;
+    }
+    const summary = summarizeHttpBody(response.data as Object);
+    const message = buildHttpErrorMessage(response.status, summary);
+    const payload: HttpEventPayload = { url, status: response.status, error: message };
     if (response.status === 401) {
-      const payload: HttpEventPayload = { url };
       this.bus.emit('auth:unauthorized', payload);
-      throw new HttpError(this.errors.fromHttpStatus(401, '未授权'));
     }
     if (response.status === 429) {
-      const payload: HttpEventPayload = { url };
       this.bus.emit('api:rate-limited', payload);
     }
-    return response.data as ApiResponse<T>;
+    this.bus.emit('http:error', payload);
+    const appErr = this.errors.fromHttpStatus(response.status, message);
+    throw new HttpError(appErr, response.status, summary);
   }
 
   /** 核心请求方法 */
@@ -231,21 +268,7 @@ export class HttpClient {
         if (i.after) i.after(response);
       }
 
-      // 401：分发事件，抛错
-      if (response.status === 401) {
-        const payload: HttpEventPayload = { url };
-        this.bus.emit('auth:unauthorized', payload);
-        const err = this.errors.fromHttpStatus(401, '未授权');
-        throw new HttpError(err);
-      }
-
-      // 429：分发限流事件
-      if (response.status === 429) {
-        const payload: HttpEventPayload = { url };
-        this.bus.emit('api:rate-limited', payload);
-      }
-
-      return response.data as ApiResponse<T>;
+      return this.resolveResponse<T>(response, url);
     } catch (e) {
       this.logger.error('HttpClient', `${method} ${url} 失败`, e as Error);
       // 已是本客户端抛出的业务错误：原样上抛，不重复包装

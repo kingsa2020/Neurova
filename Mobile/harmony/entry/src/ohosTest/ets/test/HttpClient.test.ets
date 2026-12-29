@@ -1,7 +1,7 @@
 // HttpClient 单元测试 - TDD 垂直切片
 // 通过 HttpBackend 接口注入 mock，验证 HttpClient 行为而非真实网络
 import { describe, it, expect, beforeEach } from '@ohos/hypium';
-import { HttpClient } from '../../../main/ets/libs/api/HttpClient';
+import { HttpClient, HttpError } from '../../../main/ets/libs/api/HttpClient';
 import { ApiResponse } from '../../../main/ets/libs/types';
 
 // Mock 后端实现
@@ -172,6 +172,74 @@ export default function httpClientTest() {
       setTimeout(() => {
         expect(eventFired).assertTrue();
       }, 20);
+    });
+
+    // ========== 行为 8: 非 2xx 统一抛错并保留状态/摘要 ==========
+
+    it('http_403_rejects_with_status_and_body_summary', 0, async () => {
+      backend.statusCode = 403;
+      backend.response = { code: 403, message: '无权限访问', data: {} };
+      let caught: HttpError | null = null;
+      try {
+        await client.get('/admin');
+      } catch (e) {
+        caught = e as HttpError;
+      }
+      expect(caught !== null).assertTrue();
+      expect(caught!.status).assertEqual(403);
+      expect(caught!.code).assertEqual('http_403');
+      expect(caught!.bodySummary).assertEqual('无权限访问');
+      expect(caught!.message.indexOf('无权限访问') >= 0).assertTrue();
+    });
+
+    it('http_404_rejects_instead_of_resolving_data', 0, async () => {
+      backend.statusCode = 404;
+      backend.response = { code: 404, message: 'not found', data: { ok: false } };
+      let resolved: ApiResponse<Object> | null = null;
+      let caught: HttpError | null = null;
+      try {
+        resolved = await client.get('/missing');
+      } catch (e) {
+        caught = e as HttpError;
+      }
+      expect(resolved === null).assertTrue();
+      expect(caught !== null).assertTrue();
+      expect(caught!.status).assertEqual(404);
+    });
+
+    it('http_500_non_json_wrapper_keeps_raw_body_summary', 0, async () => {
+      backend.statusCode = 500;
+      backend.response = {
+        code: -1,
+        message: '响应体非 JSON 格式',
+        data: 'Bad Gateway upstream' as Object,
+      };
+      let caught: HttpError | null = null;
+      try {
+        await client.get('/boom');
+      } catch (e) {
+        caught = e as HttpError;
+      }
+      expect(caught !== null).assertTrue();
+      expect(caught!.status).assertEqual(500);
+      expect(caught!.bodySummary.indexOf('Bad Gateway upstream') >= 0).assertTrue();
+    });
+
+    it('http_429_rejects_and_emits_rate_limited', 0, async () => {
+      const bus = client.getEventBusForTest();
+      let rateLimited = false;
+      bus.on('api:rate-limited', () => { rateLimited = true; });
+      backend.statusCode = 429;
+      backend.response = { code: 429, message: 'too many requests', data: {} };
+      let caught: HttpError | null = null;
+      try {
+        await client.get('/models');
+      } catch (e) {
+        caught = e as HttpError;
+      }
+      expect(caught !== null).assertTrue();
+      expect(caught!.status).assertEqual(429);
+      expect(rateLimited).assertTrue();
     });
   });
 }
