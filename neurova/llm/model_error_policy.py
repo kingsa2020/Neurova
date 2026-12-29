@@ -238,7 +238,12 @@ def classify_model_error(error: Union[BaseException, str]) -> ModelErrorDecision
         kind = "unknown"
 
     retryable = kind in {"rate_limited", "transient"}
-    if rate_limit_reason in ("throttle", "concurrent_cap", "quota_exhausted", "billing_cap", "capacity"):
+    if rate_limit_reason in ("quota_exhausted", "billing_cap"):
+        # 配额墙/余额耗尽不会靠等待恢复：保留 rate_limited 粗粒度 kind 供存量
+        # 消费方（控制台配额横幅等），但不得进入同模型等待重试循环；路由层由
+        # ROTATE_CREDENTIAL 处理「先换凭据，再回退/失败」。
+        retryable = False
+    elif rate_limit_reason in ("throttle", "concurrent_cap", "capacity"):
         retryable = True
     # 回退资格语义表单源在 neurova.llm.routing.error_policy（R1）；此处延迟
     # 导入（打破包初始化环），保证两条消费路径读到同一张表（教义第 6 条）。

@@ -913,6 +913,24 @@ class MultiModelLLMClient:
         return classify_model_error(error).kind
 
     @staticmethod
+    def _classifyQuotaLimitReason(errorText: str, result: Dict[str, Any]) -> str:
+        """配额/余额耗尽子原因（quota_exhausted/billing_cap），否则空串。
+
+        优先用单次尝试已归类的 envelope.rate_limit_reason；缺失时按错误文本
+        回退同一 classifier（兼容测试桩/结构化异常只带状态码的形态）。
+        """
+        reason = str((result or {}).get("rate_limit_reason") or "")
+        if reason in ("quota_exhausted", "billing_cap"):
+            return reason
+        try:
+            from neurova.llm.model_error_policy import classify_model_error
+
+            decided = classify_model_error(errorText or "").rate_limit_reason
+        except Exception:  # noqa: BLE001 — 分类失败按非配额类处理
+            return ""
+        return decided if decided in ("quota_exhausted", "billing_cap") else ""
+
+    @staticmethod
     def _recordNativeCost(client: ModelClient, usage: Dict[str, int]) -> None:
         """原生协议客户端没有 OpenAI 装饰器；在其统一响应出口补一次成本结算。"""
         if isinstance(client.client, LLMClient) or not usage:
@@ -1155,6 +1173,19 @@ class MultiModelLLMClient:
     # 可重试集合：限流/连接/超时/服务不可用；认证错误不重试（换 key 才有意义）
     _RETRYABLE = (LLMRateLimitError, LLMConnectionError, LLMServiceUnavailableError, ConnectionError, TimeoutError)
 
+    @staticmethod
+    def _shouldRetryProviderException(exc: BaseException) -> bool:
+        """内层快速重试准入：配额/余额耗尽不可重试（与 model_error_policy 同源）。"""
+        try:
+            from neurova.llm.model_error_policy import classify_model_error
+
+            return classify_model_error(exc).rate_limit_reason not in (
+                "quota_exhausted",
+                "billing_cap",
+            )
+        except Exception:  # noqa: BLE001 — 分类失败保留原按类型重试语义
+            return True
+
     def _get_retry_guard(self, client) -> tuple:
         """按 provider 取 (RetryConfig, CircuitBreaker)——实例级熔断（scope 隔离，
         2026-09-07 根因修复：类级共享使某用户失败熔断全部用户的请求）。"""
@@ -1171,6 +1202,7 @@ class MultiModelLLMClient:
                     retryable_exceptions=MultiModelLLMClient._RETRYABLE,
                     # P2-9：进程级重试预算（防失败风暴的重试雪崩）
                     retry_budget=getSharedRetryBudget(),
+                    retry_predicate=MultiModelLLMClient._shouldRetryProviderException,
                 ),
                 CircuitBreaker(failure_threshold=5, recovery_timeout=30.0, name=f"llm:{pid}"),
             )
@@ -1333,8 +1365,10 @@ class MultiModelLLMClient:
             # （rate_limited/transient〔含 408/409/423/425 网关态〕/
             # model_not_found/authentication 可切；参数/上下文溢出/内容安全/
             # 余额不足就此打住）。2026-11-22 契约变更：auth 由不切改可切。
-            error_kind = self._classify_error(result.get("error") or "")
-            if result.get("rate_limit_reason") in ("quota_exhausted", "billing_cap"):
+            errorText = result.get("error") or ""
+            error_kind = self._classify_error(errorText)
+            quotaReason = self._classifyQuotaLimitReason(errorText, result)
+            if quotaReason:
                 rotated = self._rotate_credential_client(client)
                 if rotated is not None:
                     logger.warning("auto 换凭据：%s/%s 配额耗尽，切换同模型凭据 %s", client.provider.id, client.model, getattr(rotated, "credential_id", "") or "?")
@@ -1343,8 +1377,9 @@ class MultiModelLLMClient:
 # 429 先同模型等待重试（默认 ≤10 次、间隔
 # 20s、单次封顶 120s、整条请求累计封顶 wait_budget；非流式信封不携带 Retry-After 头，
 # 按间隔等待），耗尽才走跨模型回退。重试直调绕过熔断（见 _chat_with_retry），
-# 每次重试前清除自身 429 暂停
-            if error_kind == "rate_limited":
+# 每次重试前清除自身 429 暂停。配额/余额耗尽（quotaReason 非空）不可靠等待恢复：
+# 换凭据无果后跳过等待，直接回退/失败。
+            if error_kind == "rate_limited" and not quotaReason:
                 cfg = retry_cfg
                 from neurova.llm.model_rate_limiter import get_shared_limiter
 
@@ -1368,22 +1403,29 @@ class MultiModelLLMClient:
                     if result.get("success"):
                         return result
                     last_result = result
-                    if self._classify_error(result.get("error") or "") != "rate_limited":
+                    retryErrorText = result.get("error") or ""
+                    if self._classify_error(retryErrorText) != "rate_limited":
                         break
-                error_kind = self._classify_error(last_result.get("error") or "")
+                    if self._classifyQuotaLimitReason(retryErrorText, result):
+                        break
+            finalErrorText = last_result.get("error") or ""
+            error_kind = self._classify_error(finalErrorText)
+            finalQuotaReason = self._classifyQuotaLimitReason(finalErrorText, last_result)
             # R1（参照系 ad 追平）：回退资格读路由语义表单源
             # （neurova.llm.routing.error_policy）——auth/408/409/423/425 的
             # 契约变更见该模块 docstring；429 先同模型等待重试（下方分支），
-            # 预算耗尽后同样放行切换。
+            # 预算耗尽后同样放行切换。配额/余额耗尽按路由表 ROTATE_CREDENTIAL
+            # 语义放行回退（即使错误文本因包装丢失状态码，envelope 子原因已定）。
             from neurova.llm.routing.error_policy import is_fallback_eligible
 
             fail_count += 1
+            fallbackEligible = bool(finalQuotaReason) or is_fallback_eligible(finalErrorText)
             if (
                 not auto_failover
-                or not is_fallback_eligible(result.get("error") or "")
+                or not fallbackEligible
                 or fail_count >= max_switches
             ):
-                return result
+                return last_result
             logger.warning(
                 "auto 切换：%s/%s 失败（%s），尝试下一可用候选",
                 client.provider.id, client.model, error_kind,

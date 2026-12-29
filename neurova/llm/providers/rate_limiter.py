@@ -40,6 +40,8 @@ class RetryConfig:
     # P2-9：进程级重试预算（可选）。提供时每次「重试」前消耗一个名额，
     # 预算耗尽立即停止重试（防失败风暴的重试雪崩）。None=不设预算。
     retry_budget: Optional[Any] = None
+    # P2-2：按错误分类进一步否决重试（如配额/余额耗尽不可重试）；None=只看类型。
+    retry_predicate: Optional[Callable[[BaseException], bool]] = None
 
 
 class ExponentialBackoff:
@@ -52,6 +54,7 @@ class ExponentialBackoff:
         jitter: float = 0.1,
         retryable_exceptions: tuple = (Exception,),
         retry_budget: Optional[Any] = None,
+        retry_predicate: Optional[Callable[[BaseException], bool]] = None,
     ) -> None:
         self.max_attempts = max_attempts
         self.initial_delay = initial_delay
@@ -60,6 +63,7 @@ class ExponentialBackoff:
         self.jitter = jitter
         self.retryable_exceptions = retryable_exceptions
         self.retry_budget = retry_budget
+        self.retry_predicate = retry_predicate
         self._lock = threading.RLock()
         self._attempt = 0
 
@@ -80,7 +84,11 @@ class ExponentialBackoff:
 
     def should_retry_exception(self, exc: BaseException) -> bool:
         with self._lock:
-            return isinstance(exc, self.retryable_exceptions)
+            if not isinstance(exc, self.retryable_exceptions):
+                return False
+            if self.retry_predicate is None:
+                return True
+            return bool(self.retry_predicate(exc))
 
     def retry(self, func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         last_exc: Optional[BaseException] = None
@@ -388,7 +396,19 @@ def with_retry_and_circuit_breaker(
         jitter=rc.jitter,
         retryable_exceptions=rc.retryable_exceptions,
         retry_budget=getattr(rc, "retry_budget", None),
+        retry_predicate=getattr(rc, "retry_predicate", None),
     )
+    retryPredicate = getattr(rc, "retry_predicate", None)
+
+    def _isRetryableException(exc: BaseException) -> bool:
+        if not isinstance(exc, rc.retryable_exceptions):
+            return False
+        if retryPredicate is None:
+            return True
+        try:
+            return bool(retryPredicate(exc))
+        except Exception:
+            return True
 
     def _decorator(target: Callable[..., Any]) -> Callable[..., Any]:
         if asyncio.iscoroutinefunction(target):
@@ -401,7 +421,7 @@ def with_retry_and_circuit_breaker(
                 try:
                     result = await backoff.aretry(target, *args, **kwargs)
                 except BaseException as exc:
-                    if isinstance(exc, rc.retryable_exceptions):
+                    if _isRetryableException(exc):
                         cb.record_failure()
                     raise
                 else:
@@ -418,7 +438,7 @@ def with_retry_and_circuit_breaker(
             try:
                 result = backoff.retry(target, *args, **kwargs)
             except BaseException as exc:
-                if isinstance(exc, rc.retryable_exceptions):
+                if _isRetryableException(exc):
                     cb.record_failure()
                 raise
             else:
