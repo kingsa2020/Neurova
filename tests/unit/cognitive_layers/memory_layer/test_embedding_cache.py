@@ -42,7 +42,7 @@ class FakeEncoder:
         return self.initialize_sync()
 
     def initialize_sync(self):
-        """模拟初始化失败（不置 is_initialized）→ _encode_uncached 走 tfidf 降级"""
+        """模拟初始化失败（不置 is_initialized）→ encode_batch 走 tfidf 降级"""
         return False
 
 

@@ -107,6 +107,19 @@ def _b64_to_vec(b64: str) -> Optional[List[float]]:
         return None
 
 
+def _isUsableVector(vec: Any) -> bool:
+    """统一逐项有效向量判据：非空、有限且非零范数（零向量＝没算出来）。"""
+    if vec is None:
+        return False
+    try:
+        values = [float(x) for x in vec]
+    except (TypeError, ValueError):
+        return False
+    if not values or not all(math.isfinite(x) for x in values):
+        return False
+    return not vector_math.isZeroVector(values)
+
+
 def _flushEmbeddingCacheIfDirty() -> None:
     """累积到阈值即写穿（调用方持锁语义由 `_persist_embedding_cache` 自己保证）。"""
     global _embedding_cache_dirty
@@ -392,9 +405,14 @@ class UnifiedVectorStore:
         if pending:
             computed = self._encodeManyUncached(pending)
             for text, vec in zip(pending, computed):
-                vec = list(vec)
-                vectors[text] = vec
-                self._cachePut(entries, text, vec)
+                if vec is None:
+                    # 模型失败项退回 TF-IDF 向量（维度同 `_tfidf_encode`：空词表 100），
+                    # 不写入模型缓存命名空间；下次调用继续重试模型，恢复后覆盖。
+                    vectors[text] = self._tfidf_encode(text)
+                    continue
+                normalized = [float(x) for x in vec]
+                vectors[text] = normalized
+                self._cachePut(entries, text, normalized)
 
         return [vectors[text] for text in texts]
 
@@ -434,26 +452,34 @@ class UnifiedVectorStore:
             cached_b64 = entries.get(cache_key)
         if cached_b64 is None:
             return None
-        return _b64_to_vec(cached_b64)
+        cached_vec = _b64_to_vec(cached_b64)
+        if not _isUsableVector(cached_vec):
+            return None
+        return cached_vec
 
     @staticmethod
     def _cachePut(entries: Optional[Dict[str, str]], text: str, vec: List[float]) -> None:
         global _embedding_cache_dirty
-        if entries is None:
+        if entries is None or not _isUsableVector(vec):
             return
         cache_key = hashlib.sha256(text.encode("utf-8")).hexdigest()
         b64 = _vec_to_b64(vec)
         if b64 is None:
             return
         with _embedding_cache_lock:
-            if cache_key in entries:
+            existing = entries.get(cache_key)
+            if existing is not None and _isUsableVector(_b64_to_vec(existing)):
                 return
             entries[cache_key] = b64
             _embedding_cache_dirty += 1
         _flushEmbeddingCacheIfDirty()
 
-    def _encodeManyUncached(self, texts: List[str]) -> List[List[float]]:
-        """批内真编码（不含缓存逻辑）：能走编码器批量 API 就走一次调用。"""
+    def _encodeManyUncached(self, texts: List[str]) -> List[Optional[List[float]]]:
+        """批内真编码（不含缓存逻辑）：批量 API 一次调用，逐项校验有效性。
+
+        返回与 texts 对齐的列表；None 表示该条模型未产出有效向量，由调用方
+        降到 TF-IDF 且不写入模型缓存。
+        """
         if self.backend in ("faiss", "fastembed", "onnx") and self._encoder:
             if self.backend == "onnx" and not self._encoder.is_initialized:
                 # 同步懒初始化：initialize_sync 可在事件循环内直接调用
@@ -462,56 +488,52 @@ class UnifiedVectorStore:
                 # 每轮全量 TF-IDF 重算打满 CPU）
                 if not self._encoder.initialize_sync():
                     logger.warning("ONNX 编码器初始化失败，降级到 TF-IDF")
-                    return [self._tfidf_encode(text) for text in texts]
-            batch = self._encoderBatch(texts)
-            if batch is not None:
-                return batch
+                    return [None] * len(texts)
+            return self._encoderBatch(texts)
         return [self._tfidf_encode(text) for text in texts]
 
-    def _encoderBatch(self, texts: List[str]) -> Optional[List[List[float]]]:
-        """编码器批量 API 的契约归一（形状不一致一律返回 None，退回逐条）。"""
+    def _encoderBatch(self, texts: List[str]) -> List[Optional[List[float]]]:
+        """编码器批量 API 的逐项有效性归一；失败项逐条重试（优先 encodeOrNone）。"""
         encoder = self._encoder
         if self.backend == "faiss":
-            encoded = encoder.encode(texts, normalize_embeddings=True)
-            return [list(vec) for vec in encoded]
-        if self.backend == "fastembed":
-            return [list(vec) for vec in encoder.embed(texts)]
-        batch = getattr(encoder, "encode_batch", None)
-        if batch is None:
-            return [list(encoder.encode(text)) for text in texts]
-        result = batch(texts)
-        vectors = getattr(result, "vectors", result)
-        if not isinstance(vectors, list) or len(vectors) != len(texts):
-            return [list(encoder.encode(text)) for text in texts]
-        # 引擎没就绪时批量 API 照样交一批零向量：那不是"不相似"，是"没算出来"。
-        # 整批退回逐条，让下面 `_encode_uncached` 按条落到 TF-IDF 兜底。
-        if hasattr(encoder, "encodeOrNone") and any(not any(vec) for vec in vectors):
-            return [list(encoder.encode(text)) for text in texts]
-        return [list(vec) for vec in vectors]
+            rawVectors = [list(vec) for vec in encoder.encode(texts, normalize_embeddings=True)]
+        elif self.backend == "fastembed":
+            rawVectors = [list(vec) for vec in encoder.embed(texts)]
+        else:
+            batch = getattr(encoder, "encode_batch", None)
+            if batch is None:
+                return [self._encodeSingleValid(text) for text in texts]
+            result = batch(texts)
+            vectors = getattr(result, "vectors", result)
+            if not isinstance(vectors, list) or len(vectors) != len(texts):
+                return [self._encodeSingleValid(text) for text in texts]
+            rawVectors = vectors
+        if len(rawVectors) != len(texts):
+            return [self._encodeSingleValid(text) for text in texts]
+        return [
+            [float(x) for x in vec] if _isUsableVector(vec)
+            else self._encodeSingleValid(text)
+            for text, vec in zip(texts, rawVectors)
+        ]
 
-    def _encode_uncached(self, text: str) -> List[float]:
-        """真实编码路径（原 encode 主体，无缓存逻辑）"""
-        if self.backend in ("faiss", "fastembed", "onnx") and self._encoder:
-            # 使用预训练模型
-            if self.backend == "faiss":
-                vec = self._encoder.encode(text, normalize_embeddings=True)
-            elif self.backend == "onnx":
-                # 同步懒初始化：initialize_sync 可在事件循环内直接调用
-                # （2026-09-10 CPU 事故修复——原"检测到运行中事件循环即放弃
-                # 初始化降级 TF-IDF"分支导致编码器永远无法就绪，请求路径
-                # 每轮全量 TF-IDF 重算打满 CPU）
-                if not self._encoder.is_initialized:
-                    if not self._encoder.initialize_sync():
-                        logger.warning("ONNX 编码器初始化失败，降级到 TF-IDF")
-                        return self._tfidf_encode(text)
-
-                return self._encoder.encodeOrNone(text) or self._tfidf_encode(text)
+    def _encodeSingleValid(self, text: str) -> Optional[List[float]]:
+        """逐条编码并按统一判据校验；失败返回 None（调用方降级 TF-IDF 且不缓存）。"""
+        encoder = self._encoder
+        if encoder is None:
+            return None
+        if self.backend == "faiss":
+            vec = encoder.encode(text, normalize_embeddings=True)
+        elif self.backend == "fastembed":
+            vec = list(encoder.embed([text]))[0]
+        else:
+            encodeOrNone = getattr(encoder, "encodeOrNone", None)
+            if callable(encodeOrNone):
+                vec = encodeOrNone(text)
             else:
-                vec = list(self._encoder.embed([text]))[0]
-            return list(vec)
-
-        # TF-IDF 编码
-        return self._tfidf_encode(text)
+                vec = encoder.encode(text)
+        if not _isUsableVector(vec):
+            return None
+        return [float(x) for x in vec]
 
     def _tfidf_encode(self, text: str) -> List[float]:
         """TF-IDF 编码，词汇表为空时使用 hash 编码兜底"""

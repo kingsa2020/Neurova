@@ -60,7 +60,7 @@ def _countingStore(backend: str = "tfidf"):
     store = UnifiedVectorStore(backend=backend)
     counter = {"n": 0}
 
-    for name in ("_encode_uncached", "_tfidf_encode"):
+    for name in ("_tfidf_encode",):
         original = getattr(store, name)
 
         def counting(text, _original=original):

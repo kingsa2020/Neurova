@@ -48,7 +48,7 @@ def countingStore():
     uvs.reset_embedding_cache()
     store = UnifiedVectorStore(backend="tfidf")
     counter = {"n": 0}
-    for name in ("_encode_uncached", "_tfidf_encode"):
+    for name in ("_tfidf_encode",):
         original = getattr(store, name)
 
         def counting(text, _original=original):
