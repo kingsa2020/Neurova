@@ -21,8 +21,10 @@ CONTENT = "仓库温湿度传感器型号是 SHT31"
 @pytest.fixture()
 def engine_with_corpus(tmp_path):
     from neurova.core.cancel_token import clearTurnCancelToken
+    from neurova.cognitive_layers.memory_layer.semantic_search import reset_semantic_search
 
     clearTurnCancelToken()
+    reset_semantic_search()
     manager = MemoryManager(
         db_path=str(tmp_path / "kw.db"), agent_id="kw", enable_buffer=False
     )
@@ -31,6 +33,7 @@ def engine_with_corpus(tmp_path):
     )
     engine = NeurovaRecallEngine(memory_manager=manager, use_plugins=False)
     yield manager, engine, mem_id
+    reset_semantic_search()
     clearTurnCancelToken()
 
 

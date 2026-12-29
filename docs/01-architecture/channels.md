@@ -393,7 +393,7 @@ WebSocket 历史重放帧带 `replayed` 标记，重放最后一条带 `replay_l
 取最近 500 条并只续写未收口尾轮，历史已落盘轮次不再追加；只读会话接口的磁盘解析在
 工作线程执行，渠道会话写盘同步维护摘要索引。
 
-本地验证可运行 `.venv/Scripts/python.exe -m pytest -q tests/unit/channels/test_outbound_streaming.py tests/integration/channels/test_outbound_streaming.py`。
+本地验证可运行 `.venv/Scripts/python.exe -m pytest -q tests/unit/channels/test_outbound_streaming.py tests/integration/channels/test_outbound_streaming_live.py`。
 集成测试只监听本机回环地址，使用本地 HTTP 接收端和 MQTT 协议对端，无需平台凭据。
 
 ```

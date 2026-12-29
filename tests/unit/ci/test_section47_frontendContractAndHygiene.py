@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -168,14 +169,23 @@ def testTauriSingleStartAndDeadAssetsRetired():
     assert not (NEURUI / "src-tauri" / ".cargo" / "config.toml").exists()
     assert not (NEURUI / "src-tauri" / "nsis" / "assets" / "header.bmp").exists()
     assert not (NEURUI / "src-tauri" / "nsis" / "assets" / "sidebar.bmp").exists()
-    for relative in (
+    artifacts = (
         "NeurUI/src-tauri/installer-wpf/bin/Neurova-kernel-setup.exe",
         "NeurUI/src-tauri/installer-wpf/bin/version.txt",
         "NeurUI/src-tauri/installer-wpf/single-file",
-    ):
-        assert not (PROJECT_ROOT / relative).exists(), f"跟踪构建产物仍在：{relative}"
+    )
+    for relative in artifacts:
+        tracked = subprocess.run(
+            ["git", "ls-files", "--error-unmatch", "--", relative],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        assert tracked.returncode != 0, f"跟踪构建产物仍在：{relative}"
     gitignore = _read(".gitignore")
-    assert "installer-wpf/bin/version.txt" in gitignore
+    for relative in artifacts:
+        assert relative in gitignore, f"构建产物缺少忽略项：{relative}"
 
 
 def testQaScriptsAndChatPlaceholderReplaced():

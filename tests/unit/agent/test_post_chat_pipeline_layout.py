@@ -184,8 +184,10 @@ def testTask5MechanicalMigrationKeepsAst():
         # 投影）；补录当前 AST 摘要，布局守卫此前因此预存红灯。
         "_step_save_memory": "00a3730db2fdfc36ae8a4eaa8e620abfd5535c53f69215685da16af621a53ff3",
         "_save_emotion_to_memory": "e6230eae1b40814a3b737f9419325a8986423b215db61677ea9828d464279a6f",
-        "_step_conflict_detection": "0ad6e382e8df60ac1a11d6bd5fa155c290158008714f0a4bf4ef1c8d3b7b42af",
-        "_step_version_snapshot": "2c106875db7f07077b9dc67d6387c2932f7f78001f29b4273e2c16278b2c4f2c",
+        # 2026-12-27 更新：43a2d9c89 将同步 recall 移至 asyncio.to_thread
+        # （done 收尾延迟），两方法语句形状变化；归属与语义未变，补录摘要。
+        "_step_conflict_detection": "0a79991da5e62628fc864fdda7fc09aa1aaacb9e49481a31156fb06be8919be1",
+        "_step_version_snapshot": "8309f5bddbf6634d41a170e54456468ad3cb91ac70a2c238bcb978c3111d69a2",
         "_step_memory_distill": "b15937013c43be75e627005eb10c6c6c87cbacc8e3e2027765b715a6033321de",
     }
     definitions = {**session, **memory}
@@ -221,7 +223,9 @@ def testTask8MechanicalMigrationKeepsAst():
         "_infer_reflection_type": "226cc6924547321045610ff935644b89fba49927c732fa417076a6ce15e196cd",
         "_get_reflection_trigger_reason": "14070de9a6ecc7fb9171918546a5f2e70ade37344bc598a9ac8ae80c33e5f78a",
         "_turn_structure_key": "9f6ccfd5b70c7318df533af9334de23e0324c5ce5749c55e7453d21a6ca5013d",
-        "_step_record_experience": "30de4891194b3d5967e6851700d0b92f10fc2196208ccef403c0c97a2df57e60",
+        # 2026-12-27 更新：43a2d9c89 将 record_experience 移出事件循环，
+        # _step_record_experience 的 AST 形状随之变化；补录摘要。
+        "_step_record_experience": "0823530e0b881b0bfa9c0638f110aeba096c806e0057bd8e23a437f90cbfd630",
         "_step_skill_funnel_flush": "995a57dfc4f1b985d254ce8033578339ad97cf709cbb00fb8832c0105e29155a",
         "_step_proactive_question": "cea959bb6eb3bcbd83292f0e7427fabbb3fa72378ad1bc5242481846744dc45a",
         "_step_motivation_observations": "56b22147e54b1c7db62964fc72466059fd8235b4cb4e210407c2b96ed65bc854",
@@ -327,8 +331,10 @@ def testTask9MechanicalMigrationKeepsAst():
         # 改写了该步的语句形状（import 语句移除），归一 AST 摘要随之更新；
         # 归属与步进语义未变，其余六格摘要不变。
         "_step_lifecycle_evaluate": "00cb648ba9d75d455d1afc9f9654c804c698f3ea10849a13a1780d8228e5e917",
-        "_step_pattern_mining": "bf74364068e18ccbbeb53747c52d857875370ef0334daa9eb5f63fad2aabb3ab",
-        "_step_genetic_evolution": "a1fc179cd9b82408595faa1ee5b576e38bc57445fd9b108344e56506d0437f7d",
+        # 2026-12-27 更新：43a2d9c89 将 mine()/get_top_patterns() 移出事件循环，
+        # 两步 AST 形状随之变化；归属与步进语义未变，补录当前摘要。
+        "_step_pattern_mining": "27e5f5b980a3b31c763d6891d4638f86e3aaebe79d03a13cb503caecb2a7c6de",
+        "_step_genetic_evolution": "cbe5f3bddcda4195bb5826867cc7861386b367465f212a3e0d7045a4596623fe",
         "_step_marketplace_publish": "28b504eb4aba5fcd2bd412219f065003f0b92c4f86378b8103b8cf0a3d403c30",
     }
     definitions = {**evolution, **rsi}

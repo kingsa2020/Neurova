@@ -134,8 +134,11 @@ def testStaleForesightExpiresToMissAndLeavesIndex(manager):
         if item["cue_kind"] == "foresight"
     )
 
+    from datetime import datetime, timedelta, timezone
+
+    future = (datetime.now(timezone.utc) + timedelta(days=15)).isoformat()
     expired = manager._associationCues.expireStaleForesightCues(
-        scope, now="2026-12-30T00:00:00+00:00", maxAgeDays=14,
+        scope, now=future, maxAgeDays=14,
     )
 
     assert expired == 1
