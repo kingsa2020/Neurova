@@ -69,6 +69,7 @@ def updateModelMetadata(
             entry["capabilities"] = capabilitiesFromInputTypes(
                 entry.get("capabilities") or [], types
             )
+            entry["capabilities_source"] = "user_config"
         if "reasoning_levels" in norm:
             levels = norm["reasoning_levels"]
             entry["reasoning_levels"] = levels

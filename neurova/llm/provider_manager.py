@@ -1229,6 +1229,7 @@ class LLMProviderManager(Module):
         if name:
             meta = metadata.get(new_id) or {"id": new_id}
             meta["name"] = name
+            meta["name_source"] = "user_config"
             metadata[new_id] = meta
 
         provider.model_metadata = metadata
@@ -1954,26 +1955,49 @@ class LLMProviderManager(Module):
             detect_model_capabilities,
         )
         from neurova.llm.model_limits import resolve_max_output_length
+        from neurova.llm.model_metadata import (
+            isExplicitMetadataSource,
+            mergeDiscoveredMetadata,
+        )
 
         modelsAdded = False
         with self._config_lock:
             metadata = dict(provider.model_metadata or {})
             for model in models:
+                old_entry = metadata.get(model.id, {}) or {}
                 entry = model.to_dict()
                 entry["owned_by"] = provider_id
+                # P1-5：发现结果与既有元数据合并，保留用户显式配置与探测结果
+                entry = mergeDiscoveredMetadata(old_entry, entry)
                 # 自动检测能力标记:发现链路写入时缺 capabilities 则推断补齐并持久化
                 if not (entry.get("capabilities") or []):
-                    old_entry = metadata.get(model.id, {}) or {}
                     entry["capabilities"] = detect_model_capabilities(
                         model.id,
                         existing=old_entry.get("capabilities") or [],
-                        display_name=str(model.name or ""),
+                        display_name=str(model.name or old_entry.get("name") or ""),
                     )
+                # 用户显式限额：apply_preset_defaults 把 4096 当占位，成功后须还原
+                oldContextSource = str(old_entry.get("context_window_source") or "").strip().lower()
+                lockedContext = (
+                    old_entry.get("context_window")
+                    if isExplicitMetadataSource(oldContextSource)
+                    else None
+                )
+                oldOutSource = str(old_entry.get("max_output_tokens_source") or "").strip().lower()
+                lockedMaxTokens = (
+                    old_entry.get("max_tokens")
+                    if oldOutSource in ("user_config", "user_override", "manual")
+                    else None
+                )
                 # 限额三元组兜底:服务商返回的真实值首选,缺省(或 4096 占位)才按预埋补
                 entry = apply_preset_defaults(model.id, entry)
+                if lockedContext is not None:
+                    entry["context_window"] = lockedContext
+                if lockedMaxTokens is not None:
+                    entry["max_tokens"] = lockedMaxTokens
                 # B1-6（#7337）：输出能力上限与来源落元数据——用户显式覆盖
                 # (source=user_override) 不被发现值覆盖；未知模型诚实不写
-                if not entry.get("max_output_length_source"):
+                if not isExplicitMetadataSource(entry.get("max_output_length_source")):
                     out_cap, out_source = resolve_max_output_length(
                         model.id, entry.get("max_output_length"),
                     )
@@ -2325,6 +2349,7 @@ class LLMProviderManager(Module):
             metadata = dict(provider.model_metadata or {})
             entry = dict(metadata.get(model_id, {}) or {})
             entry["capabilities"] = canonical
+            entry["capabilities_source"] = "user_config"
             entry = apply_preset_defaults(model_id, entry)
             metadata[model_id] = entry
             provider.model_metadata = metadata

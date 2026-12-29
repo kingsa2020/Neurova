@@ -160,6 +160,151 @@ def normalizeMetadataPatch(
     return out
 
 
+#: 用户显式配置来源（发现批处理不得覆盖这些来源的字段）。
+METADATA_EXPLICIT_SOURCES = frozenset({"user_config", "user_override", "manual"})
+
+
+def isExplicitMetadataSource(source: Any) -> bool:
+    """来源是否为用户显式配置或本机探测结论（发现值不得覆盖）。"""
+    text = str(source or "").strip().lower()
+    return text in METADATA_EXPLICIT_SOURCES or text.startswith("probed")
+
+
+def _positiveLimit(value: Any) -> Optional[int]:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        parsed = int(value)
+    elif isinstance(value, str):
+        text = value.strip().lstrip("+")
+        if not text.isdigit():
+            return None
+        parsed = int(text)
+    else:
+        return None
+    return parsed if parsed > 0 else None
+
+
+def mergeDiscoveredMetadata(
+    existing: Optional[Dict[str, Any]],
+    discovered: Dict[str, Any],
+) -> Dict[str, Any]:
+    """把发现条目合并进既有模型元数据：上游字段刷新，显式配置保留。
+
+    以既有元数据为底（保留 probe_source/availability/推理配置/输入类型等
+    发现链路不产出的键），仅按字段规则刷新上游发现值：
+    - 上游身份/价格/原始 metadata 非空时刷新；
+    - name/context_window/max_output_tokens/max_tokens/capabilities：既有
+      来源为 ``user_config``/``user_override``/``manual``/``probed*``，或存在
+      显式 ``input_types``/``probe_source=probed`` 时保留既有值；
+    - 占位值（None/0/4096）不覆盖既有非占位值；
+    - 既有缺失或未被显式覆盖时才采用发现值。
+    """
+    oldMeta = dict(existing) if isinstance(existing, dict) else {}
+    newMeta = dict(discovered) if isinstance(discovered, dict) else {}
+    merged = dict(oldMeta)
+
+    for key in ("id", "provider", "provider_type", "owned_by"):
+        value = newMeta.get(key)
+        if value not in (None, ""):
+            merged[key] = value
+    if isinstance(newMeta.get("is_free"), bool):
+        merged["is_free"] = newMeta["is_free"]
+    if isinstance(newMeta.get("pricing"), dict) and newMeta["pricing"]:
+        merged["pricing"] = dict(newMeta["pricing"])
+    if isinstance(newMeta.get("metadata"), dict) and newMeta["metadata"]:
+        merged["metadata"] = newMeta["metadata"]
+
+    oldNameSource = str(oldMeta.get("name_source") or "").strip().lower()
+    if oldNameSource not in METADATA_EXPLICIT_SOURCES:
+        newName = newMeta.get("name")
+        if newName:
+            merged["name"] = newName
+        elif "name" not in merged:
+            merged["name"] = newName or ""
+
+    oldContext = _positiveLimit(oldMeta.get("context_window"))
+    newContext = _positiveLimit(newMeta.get("context_window"))
+    oldContextLocked = oldContext is not None and isExplicitMetadataSource(
+        oldMeta.get("context_window_source")
+    )
+    if not oldContextLocked:
+        if newContext is not None and newContext != 4096:
+            merged["context_window"] = newContext
+            if not isExplicitMetadataSource(oldMeta.get("context_window_source")):
+                merged.pop("context_window_source", None)
+        elif oldContext is not None and oldContext != 4096:
+            merged["context_window"] = oldContext
+        elif newContext is not None:
+            merged["context_window"] = newContext
+
+    oldOutSource = str(oldMeta.get("max_output_tokens_source") or "").strip().lower()
+    oldOut = _positiveLimit(oldMeta.get("max_output_tokens"))
+    newOut = _positiveLimit(newMeta.get("max_output_tokens"))
+    oldMaxTokens = _positiveLimit(oldMeta.get("max_tokens"))
+    newMaxTokens = _positiveLimit(newMeta.get("max_tokens"))
+    oldOutLocked = oldOut is not None and isExplicitMetadataSource(oldOutSource)
+    if oldOutLocked:
+        merged["max_output_tokens"] = oldMeta.get("max_output_tokens")
+        merged["max_output_tokens_source"] = oldMeta.get("max_output_tokens_source")
+        if oldOutSource in METADATA_EXPLICIT_SOURCES:
+            if oldMaxTokens is not None:
+                merged["max_tokens"] = oldMeta.get("max_tokens")
+        elif newMaxTokens is not None and newMaxTokens != 4096:
+            merged["max_tokens"] = newMaxTokens
+        elif oldMaxTokens is not None and oldMaxTokens != 4096:
+            merged["max_tokens"] = oldMeta.get("max_tokens")
+    else:
+        if newOut is not None:
+            merged["max_output_tokens"] = newOut
+            if newMeta.get("max_output_tokens_source"):
+                merged["max_output_tokens_source"] = newMeta.get("max_output_tokens_source")
+        if newMaxTokens is not None and newMaxTokens != 4096:
+            merged["max_tokens"] = newMaxTokens
+        elif oldMaxTokens is not None and oldMaxTokens != 4096:
+            merged["max_tokens"] = oldMeta.get("max_tokens")
+        elif newMaxTokens is not None:
+            merged["max_tokens"] = newMaxTokens
+
+    oldCaps = oldMeta.get("capabilities")
+    oldCapsList = list(oldCaps) if isinstance(oldCaps, (list, tuple)) and oldCaps else []
+    newCaps = newMeta.get("capabilities")
+    newCapsList = list(newCaps) if isinstance(newCaps, (list, tuple)) and newCaps else []
+    oldCapsLocked = bool(oldCapsList) and (
+        isExplicitMetadataSource(oldMeta.get("capabilities_source"))
+        or str(oldMeta.get("probe_source") or "").strip().lower() == "probed"
+        or bool(oldMeta.get("input_types"))
+        or bool(oldMeta.get("input_modalities"))
+    )
+    if oldCapsLocked:
+        merged["capabilities"] = oldCapsList
+    elif newCapsList:
+        merged["capabilities"] = newCapsList
+    elif oldCapsList:
+        merged["capabilities"] = oldCapsList
+
+    oldTypes = oldMeta.get("input_types")
+    if isinstance(oldTypes, (list, tuple)) and oldTypes:
+        merged["input_types"] = list(oldTypes)
+    else:
+        newTypes = newMeta.get("input_types")
+        if isinstance(newTypes, (list, tuple)) and newTypes:
+            merged["input_types"] = list(newTypes)
+    if not merged.get("input_modalities"):
+        newModalities = newMeta.get("input_modalities")
+        if isinstance(newModalities, (list, tuple)) and newModalities:
+            merged["input_modalities"] = list(newModalities)
+
+    for key in ("reasoning_levels", "reasoning_param_map"):
+        if not oldMeta.get(key) and newMeta.get(key):
+            merged[key] = newMeta.get(key)
+    for flag in ("structured_output", "native_web_search", "system_messages", "smart_config"):
+        if not isinstance(oldMeta.get(flag), bool) and isinstance(newMeta.get(flag), bool):
+            merged[flag] = newMeta[flag]
+
+    return merged
+
+
 def metadataView(meta: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """模型元数据 → 读面视图（容错，不因历史脏值抛错）。"""
     data = meta if isinstance(meta, dict) else {}
