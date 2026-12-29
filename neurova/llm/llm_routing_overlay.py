@@ -108,9 +108,11 @@ def resolve_vision_capable_model(
                     return None
                 break  # 找到属主但无能力 → 继续找候选
 
+    from neurova.llm.provider_manager import providerCanBuildClient
+
     candidates: List[Tuple[int, str, str]] = []
     for provider in pm.list_providers(enabled_only=True):
-        if not (getattr(provider, "api_key", None) or getattr(provider, "encrypted_api_key", None)):
+        if not providerCanBuildClient(provider):
             continue
         for model_id in (getattr(provider, "models", None) or []):
             if current and model_id == current:

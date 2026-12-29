@@ -130,15 +130,47 @@ def _decryptProviderSecret(
                 pass
         raise primaryError
 
-# 免 API Key 的服务商(免费网关内置定义):无 key 时发现/筛选仍须放行
-KEYLESS_PROVIDER_IDS: frozenset = frozenset({"opencode", "kilo-code"})
-
-# 无需填 API 即可发现真实模型列表的服务商白名单(2026-09-14):
-# openrouter 的 /models 是公开端点;openai 常指向免 key OpenAI 兼容网关。
-# 其余服务商无 key 时获取模型/测试连接必须提示先配置 API,不得触上游拿假数据。
-NO_API_REQUIRED_PROVIDER_IDS: frozenset = (
-    KEYLESS_PROVIDER_IDS | frozenset({"openrouter", "openai"})
+# 免 API Key 的服务商（本地免鉴权服务 + 免 key 免费网关）：发现、可联通标记、
+# 运行面客户端构造统一放行。id 覆盖前端本地种子 lm-studio 这一存量形态。
+KEYLESS_PROVIDER_IDS: frozenset = frozenset(
+    {"opencode", "kilo-code", "lm-studio", "lm_studio", "ollama"}
 )
+KEYLESS_PROVIDER_TYPES: frozenset = frozenset(
+    {"ollama", "lm_studio", "opencode", "kilo"}
+)
+
+# 仅模型发现可免 key 的服务商：openrouter 的 /models 是公开端点；
+# openai 常指向免 key OpenAI 兼容网关。运行面仍需 key。
+PUBLIC_MODELS_DISCOVERY_PROVIDER_IDS: frozenset = frozenset({"openrouter", "openai"})
+NO_API_REQUIRED_PROVIDER_IDS: frozenset = (
+    KEYLESS_PROVIDER_IDS | PUBLIC_MODELS_DISCOVERY_PROVIDER_IDS
+)
+
+
+def providerRequiresApiKey(provider: Any) -> bool:
+    """该服务商运行面/配置面是否要求 API Key（全仓单一事实源）。
+
+    免 key：本地服务（ollama / lm_studio）与免 key 免费网关（opencode / kilo-code）。
+    openrouter / openai 仅发现模型可走公开端点，运行面仍需 key。
+    """
+    providerType = str(getattr(provider, "provider", "") or "").strip().lower()
+    if providerType in KEYLESS_PROVIDER_TYPES:
+        return False
+    providerId = str(getattr(provider, "id", "") or "").strip().lower()
+    return providerId not in KEYLESS_PROVIDER_IDS
+
+
+def providerAllowsKeylessDiscovery(provider: Any) -> bool:
+    """发现/连通预检是否允许无 key 触达上游（公开模型端点为例外）。"""
+    if not providerRequiresApiKey(provider):
+        return True
+    providerId = str(getattr(provider, "id", "") or "").strip().lower()
+    return providerId in PUBLIC_MODELS_DISCOVERY_PROVIDER_IDS
+
+
+def providerCanBuildClient(provider: Any) -> bool:
+    """服务商是否具备运行面建客户端的凭证条件（与 providerRequiresApiKey 同源）。"""
+    return bool(getattr(provider, "api_key", None)) or not providerRequiresApiKey(provider)
 
 # 内置服务商模板（P1-5 数据驱动化）：单一事实源 = config/llm_provider_templates.json。
 # 与前端 ModelPage 种子卡片对齐；缺失时才补入，绝不覆盖用户配置。
@@ -1797,29 +1829,20 @@ class LLMProviderManager(Module):
     def _requires_api_key_missing(self, provider: ProviderConfig) -> bool:
         """需 API Key 却未配置的服务商(发现/测试连接统一预检,单一事实源)。
 
-        豁免:本地服务(ollama/lm_studio 免 key)、免 key 白名单
-        (openrouter/openai/opencode/kilo-code)。命中者不得触上游 —
-        否则会拿静态兜底列表当真数据/把"连上 base_url"当连接成功。
+        判定委托 `providerRequiresApiKey` / `providerAllowsKeylessDiscovery`：
+        本地服务与免 key 网关放行，openrouter/openai 允许公开端点发现。
         """
         if provider.api_key:
             return False
-        if provider.provider in ("ollama", "lm_studio"):
-            return False
-        return provider.id not in NO_API_REQUIRED_PROVIDER_IDS
+        return not providerAllowsKeylessDiscovery(provider)
 
     def _is_provider_connectable(self, provider: ProviderConfig) -> bool:
-        """服务商级可联通判定（与前端聊天切换器过滤口径一致，单一事实源）。"""
+        """服务商级可联通判定（与运行面凭证条件同源，单一事实源）。"""
         if not provider.enabled:
             return False
         if provider.health_status == "unhealthy":
             return False
-        if provider.api_key:
-            return True
-        if provider.provider in ("ollama", "lm_studio"):
-            return True
-        if provider.id in KEYLESS_PROVIDER_IDS:
-            return True
-        return False
+        return providerCanBuildClient(provider)
 
     def _resolve_provider(
         self,
@@ -2840,9 +2863,10 @@ class LLMProviderManager(Module):
             )
             ctor_kwargs: Dict[str, Any] = {
                 "provider_id": provider.id,
-                "api_key": effective_key or "",
                 "base_url": provider.base_url or "",
             }
+            if effective_key:
+                ctor_kwargs["api_key"] = effective_key
             # 各具体 Provider 的 __init__ 签名为硬编码 provider_type
             # (OpenAI/OpenRouter 等不接收该 kwarg,传入会落入 **kwargs 与
             # super() 调用重复,抛 "multiple values for provider_type")。

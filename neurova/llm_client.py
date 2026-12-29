@@ -147,6 +147,9 @@ class LLMConfig:
     # None=按协议默认（anthropic/gemini→api_key，其余→bearer），与 provider 配置口径一致
     auth_method: Optional[str] = None
     generation_params: Dict[str, Any] = field(default_factory=dict)
+    # P2-1：免 key 服务商（opencode/kilo-code/lm_studio/ollama）无 key 时以内部占位
+    # 满足 OpenAI SDK 非空凭证校验，同时摘掉 SDK 默认 Authorization 头，不向网关发虚拟凭证
+    omit_authorization: bool = False
 
 
 def _pick_reasoning(obj, *attrs):
@@ -490,21 +493,27 @@ class LLMClient:
                 getattr(self.config, "auth_method", None),
                 getattr(self.config, "headers", None) or {},
             )
+            sdkApiKey = str(self.config.api_key or "")
+            omitAuthorization = bool(getattr(self.config, "omit_authorization", False))
+            if not sdkApiKey and omitAuthorization:
+                # OpenAI SDK 3.x 对空 api_key 直接抛 Missing credentials；免 key 服务商
+                # 以内部占位过校验，随后由出站钩子摘掉 SDK 默认 Bearer（自定义头保留）
+                sdkApiKey = "no-api-key-required"
             openai_kwargs: Dict[str, Any] = {
-                "api_key": self.config.api_key,
+                "api_key": sdkApiKey,
                 "base_url": self.config.base_url,
                 "timeout": self._httpx_timeout(),
                 "max_retries": self.config.max_retries,
             }
             if sdkHeaders:
                 openai_kwargs["default_headers"] = sdkHeaders
-            if stripSdkBearer:
+            if stripSdkBearer or omitAuthorization:
                 # OpenAI SDK 恒发 Authorization: Bearer；api_key 认证模式需在
                 # 出站前摘掉 SDK 生成的那一条（自定义 Authorization 原样保留），
                 # 否则两种认证头同时发出。httpx2 事件钩子为 SDK 3.x 的官方口子。
                 import httpx2
 
-                _apiKey = str(self.config.api_key or "")
+                _apiKey = sdkApiKey
 
                 def _stripSdkBearer(request) -> None:
                     if request.headers.get("authorization") == f"Bearer {_apiKey}":

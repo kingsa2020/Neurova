@@ -25,7 +25,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request
 from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user
-from neurova.llm.provider_manager import KEYLESS_PROVIDER_IDS
+from neurova.llm.provider_manager import providerRequiresApiKey
 from neurova.llm.provider_advanced_config import (
     resolveAuthMethod,
     splitProviderConfigBag,
@@ -863,7 +863,7 @@ async def discover_models(
                 and not result.get("models")
                 and provider is not None
                 and not provider.api_key
-                and provider.id not in KEYLESS_PROVIDER_IDS
+                and providerRequiresApiKey(provider)
             ):
                 message = "该服务商尚未配置 API Key,请先配置后再发现"
             return {
@@ -946,9 +946,9 @@ async def filter_provider_models(
         )
         if provider is None:
             return {"code": 0, "data": {"provider_id": provider_id, "models": [], "total_count": 0}}
-        if not provider.api_key and provider.id not in KEYLESS_PROVIDER_IDS:
-            # 与 discover 一致:未配置 key 时给可行动提示,而非静默空结果
-            # (opencode/kilo-code 等免 key 网关不受此限)
+        if not provider.api_key and providerRequiresApiKey(provider):
+            # 与运行面同源：未配置 key 且服务商要求 key 时给可行动提示；
+            # 本地服务与免 key 网关不受此限
             return {
                 "code": 0,
                 "data": {

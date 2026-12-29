@@ -36,6 +36,8 @@ from neurova.llm.provider_manager import (
     LoadBalancingStrategy,
     ProviderConfig,
     get_provider_manager,
+    providerCanBuildClient,
+    providerRequiresApiKey,
 )
 from neurova.llm_client import (
     LLMClient,
@@ -69,25 +71,6 @@ def _usageAgentId() -> str:
     from neurova.models.cost_tracking import get_llm_cost_context
 
     return str(get_llm_cost_context().get("agent_id") or "")
-
-
-def _providerRequiresKey(provider) -> bool:
-    """该服务商是否必须具备 api_key 才建运行面客户端。
-
-    R9 收尾：ollama 本地部署通常免鉴权（原生客户端空 key 不带
-    Authorization 头），key 门对其豁免；其余服务商维持
-    “无 key 不建客户端”。key 门的唯一判据（init/建客户端/懒建候选同源）。
-    """
-    return str(getattr(provider, "provider", "")).lower() != "ollama"
-
-
-def _providerCanBuildClient(provider) -> bool:
-    """服务商是否具备建客户端/进入候选的凭证条件（与 _providerRequiresKey 同源）。
-
-    需 key 的服务商必须有 api_key；ollama 免 key 放行（懒加载/refresh/failover/
-    兼容候选共用这一判据，避免只修一处漏三处）。
-    """
-    return bool(getattr(provider, "api_key", None)) or not _providerRequiresKey(provider)
 
 
 # 已知模型版本后缀（L-20）：匹配请求模型时剥掉任一方的这类后缀再比较，
@@ -398,11 +381,11 @@ class MultiModelLLMClient:
         if not default_provider.enabled:
             logger.warning("Skip init default clients: default provider %s is disabled", default_provider.id)
             return
-        if not default_provider.api_key and _providerRequiresKey(default_provider):
+        if not default_provider.api_key and providerRequiresApiKey(default_provider):
             # 默认服务商无 key（常见于 api_key 解密失败/未配置）时，
             # 不应因此阻塞整个多模型客户端，回退到任意 enabled 且有 key 的服务商，
             # 否则 _clients 恒为空 → "[LLM Error] No client available"。
-            # （ollama 免 key：见 _providerRequiresKey，无 key 也直接初始化。）
+            # （免 key 本地服务/免费网关：见 providerRequiresApiKey，无 key 也直接初始化。）
             logger.warning(
                 "Default provider %s has empty api_key; falling back to a keyed provider",
                 default_provider.id,
@@ -421,13 +404,17 @@ class MultiModelLLMClient:
             logger.info("Initialized default client: %s/%s", default_provider.id, default_provider.default_model)
 
     def _find_kvable_provider(self) -> Optional[ProviderConfig]:
-        """在所有 enabled provider 中返回第一个具有有效 api_key 的服务商。
+        """在所有 enabled provider 中返回第一个可建客户端且有模型的候选。
 
         list_providers() 已按 (-priority, name) 排序，因此首个命中即为优先级最高者，
         保证降级选择确定性。用于默认服务商无 key 时的兜底。
         """
         for provider in self._provider_manager.list_providers(enabled_only=True):
-            if _providerCanBuildClient(provider):
+            hasModel = bool(
+                getattr(provider, "default_model", None)
+                or getattr(provider, "models", None)
+            )
+            if providerCanBuildClient(provider) and hasModel:
                 return provider
         return None
 
@@ -558,12 +545,12 @@ class MultiModelLLMClient:
             return self._clients[legacy_key]
 
         try:
-            # R9 收尾：ollama 本地部署通常免鉴权——key 门对 ollama 豁免
-            # （原生客户端空 key 不带 Authorization 头；compat 路径缺 key
-            # 仍在调用期诚实失败）。其余服务商维持“无 key 不建客户端”。
-            if not effective_key and _providerRequiresKey(provider):
+            # 凭证门与 provider_manager 共用单源：ollama/lm_studio/opencode/kilo-code
+            # 无 key 放行；其余无 key 不建客户端（openrouter/openai 运行面仍需 key）
+            if not effective_key and providerRequiresApiKey(provider):
                 logger.warning("No API key for provider %s", provider.id)
                 return None
+            keylessWithoutKey = not effective_key and not providerRequiresApiKey(provider)
 
             # R8：出站域名策略（默认不启用；设 NEUROVA_LLM_EGRESS_ALLOWLIST
             # 后对 base_url fail-closed，名单外/解析不出 host 一律拒绝）
@@ -624,6 +611,7 @@ class MultiModelLLMClient:
                 auth_method=resolveAuthMethod(
                     getattr(provider, "auth_method", None), str(provider.provider)
                 ),
+                omit_authorization=keylessWithoutKey,
                 generation_params=_genParams,
                 **_genKwargs,
                 **_timeout_kwargs,
@@ -832,7 +820,7 @@ class MultiModelLLMClient:
             self._dropProviderClients(provider_id)
             refreshed = False
             # 重新初始化
-            if provider and provider.enabled and _providerCanBuildClient(provider):
+            if provider and provider.enabled and providerCanBuildClient(provider):
                 self._initialize_provider_clients(provider)
                 logger.info("Refreshed provider %s", provider_id)
                 refreshed = True
@@ -1290,7 +1278,7 @@ class MultiModelLLMClient:
             configured_pairs = sum(
                 max(1, len(p.models or []))
                 for p in self._provider_manager.list_providers(enabled_only=True)
-                if _providerCanBuildClient(p)
+                if providerCanBuildClient(p)
             )
         except Exception:  # noqa: BLE001 — 目录不可用退回 _clients 口径
             configured_pairs = 0
@@ -2292,7 +2280,7 @@ class MultiModelLLMClient:
                 providers = []
             for provider in providers:
                 if not (getattr(provider, "api_key", None) or getattr(provider, "encrypted_api_key", None)):
-                    if _providerRequiresKey(provider):
+                    if providerRequiresApiKey(provider):
                         continue
                 candidates = [getattr(provider, "default_model", None)] + list(
                     getattr(provider, "models", None) or []
@@ -2371,7 +2359,7 @@ class MultiModelLLMClient:
         if not provider.enabled:
             logger.warning("Provider %s is disabled", provider_id)
             return None
-        if not _providerCanBuildClient(provider):
+        if not providerCanBuildClient(provider):
             logger.warning("Provider %s has no API key, cannot create client", provider_id)
             return None
         client = self._create_model_client(provider, model)
@@ -2400,13 +2388,13 @@ class MultiModelLLMClient:
 
         usable = [
             p for p in self._provider_manager.list_providers(enabled_only=True)
-            if _providerCanBuildClient(p)
+            if providerCanBuildClient(p)
         ]
 
         rows: List[Any] = []
         if provider_id:
             pinned = self._provider_manager.get_provider(provider_id)
-            if pinned is not None and pinned.enabled and _providerCanBuildClient(pinned):
+            if pinned is not None and pinned.enabled and providerCanBuildClient(pinned):
                 rows = [pinned]
         if not rows and model:
             rows = [p for p in usable if model in (p.models or [])]
