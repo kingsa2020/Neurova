@@ -14,6 +14,7 @@
  * TDD：AigcApi.test.ets（MockBackend 记录请求断言 URL/body 形状）。
  */
 import { HttpClient } from '../HttpClient';
+import { resolveMediaUrl } from '../mediaUrl';
 import {
   ApiResponse,
   AigcTextPayload,
@@ -108,8 +109,9 @@ export class AigcApi {
 
   /**
    * 产物资源 URL（<img>/<video> src 用）。
-   * 服务端 url 为相对路径（/api/v1/generation/files/x.png）且资源标签无法带
-   * Authorization 头 → 换 60s 单文件 ticket 后拼 ?ticket=（不再拼登录 JWT）。
+   * 服务端 url 为相对路径（/api/v1/generation/files/x.png），而 HttpClient baseUrl
+   * 已含 /api/v1（getActiveApiBase）→ 经 resolveMediaUrl 去重成单前缀绝对地址，
+   * 再换 60s 单文件 ticket 拼 ?ticket=（不再拼登录 JWT）。
    * 已是绝对 http(s)（远端临时 URL）原样返回。
    */
   async fileUrl(url: string): Promise<string> {
@@ -119,10 +121,9 @@ export class AigcApi {
     if (url.startsWith('http://') || url.startsWith('https://')) {
       return url;
     }
-    const base = this.client.getBaseUrl();
     const path = url.split('?')[0];
     const name = path.substring(path.lastIndexOf('/') + 1);
-    const joined = `${base}${url}`;
+    const joined = resolveMediaUrl(this.client.getBaseUrl(), url);
     if (name.length === 0) {
       return joined;
     }
