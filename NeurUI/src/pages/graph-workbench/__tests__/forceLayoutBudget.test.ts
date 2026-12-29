@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 import {
   forceLayoutFull,
   LAYOUT_NODE_BUDGET,
-  LAYOUT_COLLIDE_DIAMETER,
   type LayoutNode,
   type LayoutEdge,
 } from '../forceLayout'

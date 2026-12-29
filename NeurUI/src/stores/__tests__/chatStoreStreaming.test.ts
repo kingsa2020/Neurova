@@ -11,9 +11,9 @@
  *   addMessage 返回 store 中持有的 proxy 引用，调用方（ChatPage）必须用
  *   返回值继续更新消息，保证流式写入命中响应式代理。
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
-import { effect, nextTick, watch } from 'vue'
+import { effect, nextTick } from 'vue'
 import { useChatStore } from '@/stores/chat'
 
 describe('useChatStore 流式消息响应式契约', () => {

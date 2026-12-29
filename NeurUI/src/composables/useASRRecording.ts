@@ -168,7 +168,6 @@ function tryStartStreaming(): boolean {
   }
   const chatStore = useChatStore()
   const appStore = useAppStore()
-  const { inputText } = storeToRefs(chatStore)
   // 识别语言随界面语言（服务端仅支持 zh/en，其余 locale 归到 en）
   const language = (appStore.locale || 'zh-CN').startsWith('zh') ? 'zh' : 'en'
   const session = new StreamingAsrSession(

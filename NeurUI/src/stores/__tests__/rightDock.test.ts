@@ -7,7 +7,7 @@
  * - closeTab 关激活 tab 时右邻优先补位；关光 tab dock 收起；
  * - width clamp + localStorage 持久化 + resetWidth。
  */
-import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { describe, expect, it, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { useRightDockStore } from '../rightDock'

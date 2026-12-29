@@ -765,7 +765,6 @@
 <script setup lang="ts">
 import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { request } from '@/api'
 import { listProviders, getActiveModel, activateModel as apiActivateModel, updateProvider, createProvider as apiCreateProvider, deleteProvider as apiDeleteProvider, discoverModelsStructured, mergeDiscoveredModels, filterProviderModels, getProviderSeries, testConnection, listCredentials, createCredential, updateCredential, deleteCredential } from '@/api/modules/providers'
 import type { FilteredProviderModel, ProviderCredential } from '@/api/modules/providers'
 import { listModels, updateModel, deleteModel as apiDeleteModel, detectCapabilities as apiDetectCapabilities } from '@/api/modules/models'
@@ -773,7 +772,7 @@ import { useAuthStore } from '@/stores/auth'
 import GlassCard from '@/components/GlassCard.vue'
 import GlassButton from '@/components/GlassButton.vue'
 import { message } from 'ant-design-vue'
-import type { Provider, ModelItem, DefaultLLMConfig, GenerationParams } from '@/types/model'
+import type { Provider, ModelItem, DefaultLLMConfig } from '@/types/model'
 import { extractApiDetail } from '@/utils/error'
 import { overlayContainerToBody } from '@/utils/overlay'
 

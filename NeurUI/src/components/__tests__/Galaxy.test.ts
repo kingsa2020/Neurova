@@ -27,7 +27,7 @@ vi.mock('ogl', () => {
     gl: any
     setSize = vi.fn()
     render = vi.fn()
-    constructor(opts: any = {}) {
+    constructor(_opts: any = {}) {
       const canvas = document.createElement('canvas')
       this.gl = {
         canvas,

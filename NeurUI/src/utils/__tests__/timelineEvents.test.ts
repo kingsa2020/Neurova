@@ -16,9 +16,7 @@ import {
 } from '@/utils/timelineEvents'
 import type { ChatMessage } from '@/types/chat'
 
-const ts = (i: number) => `2026-09-26T06:1${i}:00Z`
-
-function chunk(content: string, i = 0) {
+function chunk(content: string, _i = 0) {
   return { type: 'chunk', content }
 }
 

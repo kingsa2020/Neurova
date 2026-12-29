@@ -91,7 +91,7 @@ describe.each([
 // openCodeBlockTab 的 svg 走 kind:'image' 但只带 content——旧实现三分支
 // 都不命中，视口恒空白。根修：面板自建 SVG blob URL（所有权归面板）。
 describe('ImagePreviewPanel svg content 分支（N5）', () => {
-  const createMock = vi.fn((blob: Blob) => `blob:svg-${createMock.mock.calls.length}`)
+  const createMock = vi.fn((_blob: Blob) => `blob:svg-${createMock.mock.calls.length}`)
   ;(URL as unknown as Record<string, unknown>).createObjectURL = createMock
 
   beforeEach(() => {

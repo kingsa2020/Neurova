@@ -150,7 +150,7 @@ describe('ChannelIntegrationPage — 渠道启用/禁用点击即落库（fe-P2-
   })
 
   it('未配置渠道点「启用」：直接 POST 创建配置（enabled:true）', async () => {
-    const wrapper = mountPage()
+    mountPage()
     await flushPromises()
 
     const enableBtn = chipEnableBtn('钉钉')

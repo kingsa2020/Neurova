@@ -194,7 +194,6 @@ export function isErrorReporterEnabled(): boolean {
 export function initErrorReporter(opts: ReporterOptions = {}): ReporterInstance {
   const version = opts.version ?? (import.meta.env.VITE_APP_VERSION || '')
   const force = opts.force === true
-  const enabled = force || isErrorReporterEnabled()
 
   const clientId = getClientId()
   const platform = detectPlatform()

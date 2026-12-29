@@ -96,12 +96,6 @@ function mountPage() {
   return mount(ModelPage, { global: { plugins: [i18n], stubs: globalStubs }, attachTo: document.body })
 }
 
-function findBtn(text: string): HTMLButtonElement | undefined {
-  return [...document.body.querySelectorAll('button')].find(
-    (b) => (b.textContent || '').trim() === text,
-  ) as HTMLButtonElement | undefined
-}
-
 async function addModelViaUi(modelId: string) {
   // 服务商卡「模型」按钮打开管理弹窗（modelTarget 指向列表元素本体）
   const cards = [...document.querySelectorAll('.nr-pv-card')]
@@ -144,7 +138,7 @@ describe('ModelPage — addNewModel 单次入列（P1-24）', () => {
   })
 
   it('新增模型后卡片计数与弹窗列表各只出现一次', async () => {
-    const wrapper = mountPage()
+    mountPage()
     await flushPromises()
 
     await addModelViaUi('brand-new-model')
@@ -180,7 +174,7 @@ describe('ModelPage — addNewModel 单次入列（P1-24）', () => {
       },
     } as never)
 
-    const wrapper = mountPage()
+    mountPage()
     await flushPromises()
 
     await addModelViaUi('should-not-land')

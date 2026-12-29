@@ -17,7 +17,7 @@
 import type { Component } from 'vue'
 import {
   CloudServerOutlined, ToolOutlined, CodeOutlined,
-  MonitorOutlined, HeartOutlined, FileTextOutlined, BarChartOutlined,
+  MonitorOutlined, HeartOutlined, FileTextOutlined,
   SettingOutlined, AudioOutlined, UserOutlined, TeamOutlined,
   AlertOutlined, HistoryOutlined, ControlOutlined,
   ShopOutlined, DashboardOutlined,

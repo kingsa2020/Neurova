@@ -110,10 +110,6 @@ function bodyButtons(): HTMLButtonElement[] {
   return [...document.body.querySelectorAll('button')] as HTMLButtonElement[]
 }
 
-function findBtn(text: string): HTMLButtonElement | undefined {
-  return bodyButtons().find((b) => (b.textContent || '').trim() === text)
-}
-
 /** 在指定 provider 卡片（.nr-pv-card，含 provider 名文本）内找设置按钮 */
 function findSettingsBtnForProvider(providerName: string): HTMLButtonElement | undefined {
   const cards = [...document.querySelectorAll('.nr-pv-card')]
@@ -140,7 +136,7 @@ describe('ModelPage — 测试连接信封解包（回归 2026-09-05）', () => 
       message: 'ok',
       data: { connected: true, success: true, latency_ms: 1900, message: '' },
     })
-    const wrapper = mountPage()
+    mountPage()
     await flushPromises()
 
     const settingsBtn = findSettingsBtnForProvider('OpenRouter')
@@ -166,7 +162,7 @@ describe('ModelPage — 测试连接信封解包（回归 2026-09-05）', () => 
       message: 'ok',
       data: { connected: false, success: false, error: 'invalid api key' },
     })
-    const wrapper = mountPage()
+    mountPage()
     await flushPromises()
 
     findSettingsBtnForProvider('OpenRouter')!.click()

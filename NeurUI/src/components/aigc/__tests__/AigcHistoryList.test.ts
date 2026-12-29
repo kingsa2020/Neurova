@@ -84,7 +84,7 @@ describe('AigcHistoryList', () => {
   })
 
   it('kind prop 决定初始过滤', async () => {
-    const wrapper = mountList('image')
+    mountList('image')
     await flushPromises()
     expect(listTasksMock).toHaveBeenLastCalledWith({ kind: 'image' })
   })

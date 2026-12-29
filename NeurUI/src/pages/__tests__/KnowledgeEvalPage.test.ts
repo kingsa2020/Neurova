@@ -132,7 +132,7 @@ describe('KnowledgeEvalPage 信封解包与诚实态', () => {
 
   it('读取失败 → message.error（不静默吞）', async () => {
     baselineMock.mockRejectedValue(new Error('boom'))
-    const wrapper = mountPage()
+    mountPage()
     await flushPromises()
     expect(message.error).toHaveBeenCalled()
   })

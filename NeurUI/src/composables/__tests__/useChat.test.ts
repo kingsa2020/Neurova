@@ -141,7 +141,7 @@ describe('useChat', () => {
       vi.mocked(api.get).mockRejectedValueOnce(new Error('history 404'))
 
       const onError = vi.fn()
-      const errorMessage = vi.fn((k: string, f: string) => f)
+      const errorMessage = vi.fn((_k: string, f: string) => f)
 
       const { loadSessions, store } = useChat({ onError, errorMessage })
       await loadSessions('agent-1')
@@ -190,7 +190,7 @@ describe('useChat', () => {
     it('returns null and calls onError on API failure', async () => {
       vi.mocked(api.post).mockRejectedValueOnce(new Error('server'))
       const onError = vi.fn()
-      const errorMessage = vi.fn((k: string, f: string) => f)
+      const errorMessage = vi.fn((_k: string, f: string) => f)
 
       const { createSession } = useChat({ onError, errorMessage })
       const result = await createSession('agent-1')
@@ -209,7 +209,7 @@ describe('useChat', () => {
       // 后端返回 200 但 data 里没有 session_id (异常响应, 例如旧版本后端)
       vi.mocked(api.post).mockResolvedValueOnce({ data: {} } as any)
       const onError = vi.fn()
-      const errorMessage = vi.fn((k: string, f: string) => f)
+      const errorMessage = vi.fn((_k: string, f: string) => f)
 
       const { createSession, store } = useChat({ onError, errorMessage })
       const result = await createSession('agent-1')
@@ -235,7 +235,7 @@ describe('useChat', () => {
       vi.mocked(api.get).mockRejectedValueOnce(new Error('history 404'))
 
       const onError = vi.fn()
-      const errorMessage = vi.fn((k: string, f: string) => f)
+      const errorMessage = vi.fn((_k: string, f: string) => f)
 
       const { createSession, store } = useChat({ onError, errorMessage })
       const newId = await createSession('agent-1')
@@ -413,7 +413,7 @@ describe('useChat', () => {
     it('returns { ok: false, error } and clears messages on API error (does NOT call onError — caller decides)', async () => {
       vi.mocked(api.get).mockRejectedValueOnce(new Error('server'))
       const onError = vi.fn()
-      const errorMessage = vi.fn((k: string, f: string) => f)
+      const errorMessage = vi.fn((_k: string, f: string) => f)
 
       const { switchSession, store } = useChat({ onError, errorMessage })
       const result = await switchSession('s1')
@@ -539,7 +539,7 @@ describe('useChat', () => {
 
     it('does NOT call onError when result is ok', () => {
       const onError = vi.fn()
-      const errorMessage = vi.fn((k: string, f: string) => f)
+      const errorMessage = vi.fn((_k: string, f: string) => f)
       const { notifySwitchFailure } = useChat({ onError, errorMessage })
 
       notifySwitchFailure({ ok: true })
@@ -549,7 +549,7 @@ describe('useChat', () => {
 
     it('does NOT call onError for ghost-404（预期自愈：会话已被归档/删除，非真错误）', () => {
       const onError = vi.fn()
-      const errorMessage = vi.fn((k: string, f: string) => f)
+      const errorMessage = vi.fn((_k: string, f: string) => f)
       const { notifySwitchFailure } = useChat({ onError, errorMessage })
 
       notifySwitchFailure({ ok: false, error: new Error('history 404'), code: 'ghost-404' })
@@ -630,7 +630,7 @@ describe('useChat', () => {
     it('returns { ok: false, error } on API failure and does NOT call onError (caller decides)', async () => {
       vi.mocked(deleteConsoleSession).mockRejectedValueOnce(new Error('403 Forbidden'))
       const onError = vi.fn()
-      const errorMessage = vi.fn((k: string, f: string) => f)
+      const errorMessage = vi.fn((_k: string, f: string) => f)
 
       const { deleteSession, store } = useChat({ onError, errorMessage })
       store.setSessions([{ id: 's1', title: 'A' }])
@@ -656,7 +656,7 @@ describe('useChat', () => {
       vi.mocked(api.get).mockRejectedValueOnce(new Error('history 404'))
 
       const onError = vi.fn()
-      const errorMessage = vi.fn((k: string, f: string) => f)
+      const errorMessage = vi.fn((_k: string, f: string) => f)
 
       const { deleteSession, store } = useChat({ onError, errorMessage })
       store.setSessions([
@@ -738,7 +738,7 @@ describe('useChat', () => {
 
     it('does NOT call onError when result is ok', () => {
       const onError = vi.fn()
-      const errorMessage = vi.fn((k: string, f: string) => f)
+      const errorMessage = vi.fn((_k: string, f: string) => f)
       const { notifyDeleteFailure } = useChat({ onError, errorMessage })
 
       notifyDeleteFailure({ ok: true })
@@ -798,7 +798,7 @@ describe('useChat', () => {
     it('returns false and calls onError on API failure', async () => {
       vi.mocked(api.put).mockRejectedValueOnce(new Error('server'))
       const onError = vi.fn()
-      const errorMessage = vi.fn((k: string, f: string) => f)
+      const errorMessage = vi.fn((_k: string, f: string) => f)
 
       const { renameSession } = useChat({ onError, errorMessage })
       const result = await renameSession('s1', 'New')
@@ -969,7 +969,7 @@ describe('useChat', () => {
       it('returns false and calls onError on failure', async () => {
         vi.mocked(api.post).mockRejectedValueOnce(new Error('server'))
         const onError = vi.fn()
-        const errorMessage = vi.fn((k: string, f: string) => f)
+        const errorMessage = vi.fn((_k: string, f: string) => f)
         const { sendFeedback } = useChat({ onError, errorMessage })
 
         const ok = await sendFeedback('s1', 't0', 'dislike')

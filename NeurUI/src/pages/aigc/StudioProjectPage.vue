@@ -60,8 +60,6 @@ let videoRefreshTimer: ReturnType<typeof setInterval> | null = null
 
 const episodes = computed(() => detail.value?.episodes ?? [])
 const characters = computed(() => detail.value?.characters ?? [])
-const currentEpisode = computed(
-  () => episodes.value.find((e) => e.id === currentEid.value) ?? null)
 
 async function loadDetail() {
   try {

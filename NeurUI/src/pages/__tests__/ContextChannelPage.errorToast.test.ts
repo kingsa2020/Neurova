@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { createPinia, setActivePinia } from 'pinia'
-import { nextTick, ref } from 'vue'
+import { ref } from 'vue'
 
 vi.mock('@/composables/useAgentPage', () => ({
   useAgentPage: () => ({ agentId: ref('agent-1'), currentAgent: ref({ name: 'A' }), agentLoading: ref(false) }),

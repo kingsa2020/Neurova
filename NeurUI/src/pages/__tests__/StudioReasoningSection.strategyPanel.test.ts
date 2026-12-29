@@ -6,7 +6,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { ref } from 'vue'
 
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ user: { id: 'u1', username: 'a', role: 'admin' } }),

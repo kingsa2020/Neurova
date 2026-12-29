@@ -696,14 +696,12 @@ const setupBloom = async (graph: any, three: any) => {
 }
 
 // ── 相机缓慢巡航：让星云视差可见；拖拽时暂停，6s 后恢复 ──────────
-let cruiseControls: any = null
 let cruiseResumeTimer: any = null
 let cruiseCleanup: (() => void) | null = null
 const setupCruise = (graph: any) => {
   if (reducedMotion || typeof graph?.controls !== 'function') return
   const controls = graph.controls()
   if (!controls) return
-  cruiseControls = controls
   controls.autoRotate = true
   controls.autoRotateSpeed = 0.35
   controls.enableDamping = true
@@ -730,7 +728,6 @@ const setupCruise = (graph: any) => {
 const disposePostFx = () => {
   cruiseCleanup?.()
   cruiseCleanup = null
-  cruiseControls = null
   try {
     composer?.dispose?.()
     bloomPass?.dispose?.()

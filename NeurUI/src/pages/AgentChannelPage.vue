@@ -389,7 +389,7 @@ async function saveConfig() {
   saving.value = true
   const extra: Record<string, any> = { ...form.values }
   try {
-    const res: any = await createChannelConfig({
+    await createChannelConfig({
       channel_type: current.value.backendType,
       enabled: form.enabled,
       app_id: typeof extra.app_id === 'string' ? extra.app_id : '',

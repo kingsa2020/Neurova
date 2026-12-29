@@ -367,13 +367,13 @@ import {
   LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined,
   CoffeeOutlined, BarChartOutlined, SmileOutlined, IdcardOutlined,
   BookOutlined, AppstoreOutlined, RocketOutlined, NodeIndexOutlined,
-  TeamOutlined, ProjectOutlined, BranchesOutlined, BgColorsOutlined,
+  TeamOutlined, ProjectOutlined, BgColorsOutlined,
   ShopOutlined, DeploymentUnitOutlined,
 } from '@ant-design/icons-vue'
 
 const router = useRouter()
 const route = useRoute()
-const { t, te, locale } = useI18n()
+const { t, te } = useI18n()
 const appStore = useAppStore()
 const authStore = useAuthStore()
 const agentStore = useAgentStore()

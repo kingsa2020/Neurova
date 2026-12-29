@@ -499,13 +499,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
 import { useAgentPage } from '@/composables/useAgentPage'
-import { useASRRestartGuard } from '@/composables/useASRRestartGuard'
 import { useAppStore } from '@/stores/app'
-import { useAgentStore } from '@/stores/agents'
 import { useAuthStore } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
 import { useMessageQueueStore } from '@/stores/messageQueue'
@@ -524,9 +522,8 @@ import { useTtsAudioGate } from '@/composables/useTtsAudioGate'
 import { isDefaultChatTitle } from '@/utils/sessionTitle'
 import { useRouter } from 'vue-router'
 import { useChat } from '@/composables/useChat'
-import { reorderConsoleSessions } from '@/api/modules/console'
 import { useHumanTakeover } from '@/composables/useHumanTakeover'
-import type { ChatMessage, Session } from '@/types/chat'
+import type { ChatMessage } from '@/types/chat'
 import { api } from '@/api'
 import {
   AUDIO_SYNTHESIZE_STREAM_PATH,
@@ -542,7 +539,6 @@ import type { SwarmGraphResult } from '@/types/swarmGraph'
 import { extractUploadedFileId } from '@/api/modules/files'
 import { useGovernanceApproval } from '@/composables/useGovernanceApproval'
 import { readAccessToken } from '@/utils/authSession'
-import { renderMarkdown } from '@/utils/markdown'
 import { openArtifactTab, openCodeBlockTab, openFileTab, openImageTab, openToolResultArtifacts, artifactFromEvent, artifactsFromToolResult, mergeMessageArtifacts, openMessageArtifact, type ArtifactEventPayload, type MessageArtifact } from '@/utils/artifacts'
 import ArtifactCard from '@/components/chat/ArtifactCard.vue'
 import MessageCitationFeedback from '@/components/chat/MessageCitationFeedback.vue'
@@ -569,20 +565,17 @@ import { useComputerPanel, isComputerTool, } from '@/composables/useComputerPane
 import { parseParkedEnvelope, pollParkedResult } from '@/utils/toolPark'
 import { consumeSseChunk } from '@/utils/sse'
 import { useRightDockStore } from '@/stores/rightDock'
-import { useSessionOps } from '@/composables/useSessionOps'
 import { registerRateLimitSwitchHook, useChatModels } from '@/composables/useChatModels'
 import { usePendingFiles } from '@/composables/usePendingFiles'
 import { formatFileSize, getFileCategory, getFileIcon } from '@/utils/fileKind'
 import { useASRRecording } from '@/composables/useASRRecording'
 import { useAutoVoice } from '@/composables/useAutoVoice'
-import { useSlashCommands, setupSlashCommands } from '@/composables/useSlashCommands'
+import { useSlashCommands } from '@/composables/useSlashCommands'
 import { useSubAgentWindows, restoreSubAgentWindows } from '@/composables/useSubAgentWindows'
-import { toolCardVariant, variantIcon, variantColor } from '@/utils/toolCardVariant'
 import { useThinkingEffort } from '@/composables/useThinkingEffort'
 import { useMermaidRenderer } from '@/composables/useMermaidRenderer'
 import { useChatDraft } from '@/composables/useChatDraft'
 import { useInputHistory } from '@/composables/useInputHistory'
-import { isBackgroundResult, isToolFailureResult } from '@/utils/toolCallStatus'
 import { findMessageMatches } from '@/utils/messageSearch'
 import {
   appendPlanStep,
@@ -590,18 +583,12 @@ import {
   appendToolStep,
   attachToolResult,
   finishAllSteps,
-  buildStepsFromHistory,
-  toggleStep,
   deriveStreamPhase,
   followActiveReasoningScroll,
 } from '@/utils/chatSteps'
 import { createQueueDrainer } from '@/utils/queueDrain'
-import type { ThinkingEffort } from '@/composables/useThinkingEffort'
 import { useSessionSync, type SessionSyncEvent } from '@/composables/useSessionSync'
 import { MainAgentSyncProjector, isMainAgentSyncEvent, tailReplayEvents } from '@/utils/mainAgentSync'
-import { listModels } from '@/api/modules/models'
-import { listProviders } from '@/api/modules/providers'
-import { normalizeModel } from '@/types/model'
 
 // 顶入卡片编辑态（queued edit）→ 已收敛进 ChatComposerArea（2026-09-08）
 
@@ -626,17 +613,13 @@ const router = useRouter()
 const {
   messages,
   sessions,
-  archivedSessions,
   currentSessionId,
   inputText,
-  searchQuery,
   isStreaming,
   currentSessionTitle,
-  filteredSessions,
 } = storeToRefs(chatStore)
 
 const messagesRef = ref<HTMLElement | null>(null)
-const sidebarCollapsed = computed(() => appStore.sidebarCollapsed)
 
 // ── Composer 玻璃渗透量（2026-09-16）──────────────────────
 // 输入区高度动态（textarea 自增高/顶入卡/横幅），ResizeObserver 把实际高度
@@ -1042,34 +1025,18 @@ const { closeSlashPanel } = useSlashCommands()
 
 // ── 模型切换器 / 429 横幅 / 待传附件（共享单例 composables）──────
 const {
-  chatModelOptions,
   selectedModel,
-  rateLimitBanner,
   handleRateLimit,
   loadChatModels,
   noModelsHint,
 } = useChatModels()
 const { pendingFiles, addFiles, discardPendingFiles } = usePendingFiles()
 
-// ── 会话操作共享层（侧栏与 dock 历史/存档 tab 共用）─────────────
-const {
-  renameModal,
-  onSessionDragStart,
-  onSessionDrop,
-  togglePin,
-  archiveSession,
-  createSession,
-  renameSession,
-} = useSessionOps()
-
 // ── ASR（共享单例：composer 录音 UI 与本页 sendMessage 共享）──────
-const { asrAvailable, isRecording, initASR, stopRecording, syncLocale } = useASRRecording()
+const { isRecording, initASR, stopRecording, syncLocale } = useASRRecording()
 
 // ── 流式实时 TTS（live 播放器接线；autoVoice 开关为共享单例）──────
-const { autoVoice, toggleAutoVoice: _toggleAutoVoice } = useAutoVoice()
-function toggleAutoVoice(): void {
-  _toggleAutoVoice(() => streamTTSRunner?.abort())
-}
+const { autoVoice } = useAutoVoice()
 let streamTTSRunner: StreamTTSRunner | null = null
 // live 播放：专用 audio 元素顺序播句子块；结束后由模板 onended 推进
 const liveTtsUrl = ref('')
@@ -1110,7 +1077,6 @@ const {
   //  副作用调用方如 loadSessions/createSession 不调).
   notifySwitchFailure: _notifySwitchFailure,
   notifyDeleteFailure: _notifyDeleteFailure,
-  loadingSessions,
   switchingSession,
 } = useChat({
   // 修复 chat.loadHistoryFailed toast 异常显示 bug:
@@ -2673,16 +2639,16 @@ function formatAudioTime(seconds: number): string {
 // File Handling：页面只保留拖放（投递到共享属主 usePendingFiles.addFiles）
 // ---------------------------------------------------------------------------
 // Drag & Drop
-function onDragEnter(e: DragEvent) {
+function onDragEnter(_e: DragEvent) {
   dragCounter++
   isDragOver.value = true
 }
 
-function onDragOver(e: DragEvent) {
+function onDragOver(_e: DragEvent) {
   // needed for drop to work
 }
 
-function onDragLeave(e: DragEvent) {
+function onDragLeave(_e: DragEvent) {
   dragCounter--
   if (dragCounter <= 0) {
     dragCounter = 0

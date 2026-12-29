@@ -97,7 +97,6 @@ import { listFiles, uploadFile, getFileContent, getFileVersions, getFilePreview,
 import GlassCard from '@/components/GlassCard.vue'
 import GlassButton from '@/components/GlassButton.vue'
 import { message, Modal } from 'ant-design-vue'
-import type { UploadFile } from 'ant-design-vue'
 import { formatEpochSecondText } from '@/utils/displayText'
 import { getFileEmoji } from '@/utils/fileKind'
 

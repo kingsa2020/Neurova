@@ -33,7 +33,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { message } from 'ant-design-vue'
-import { Map as MaplibreMap, Marker, Popup, AttributionControl } from 'maplibre-gl'
+import { Map as MaplibreMap, Marker, Popup } from 'maplibre-gl'
 import GlassButton from '@/components/GlassButton.vue'
 import { getKnowledgeGeo } from '@/api/modules/knowledge'
 import { getKnowledgeGraphSpatialNodes } from '@/api/modules/knowledge-graph'

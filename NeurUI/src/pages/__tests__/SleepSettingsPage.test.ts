@@ -231,7 +231,6 @@ describe('SleepSettingsPage 睡眠节奏卡（阶段推进参数）', () => {
     await select.setValue('time')
     await flushPromises()
 
-    const labels = visibleLabels(wrapper)
     // 空闲阈值同样带分钟后缀；叠加恒显示的每阶段最长停留 4 项，见下方计数
     const addons = wrapper.findAll('.ant-input-number-group-addon').map((a: any) => a.text())
     // 4 空闲阈值 + 触发阈值 + 每阶段最长停留 4 项（新增，模式无关恒显示）= 9

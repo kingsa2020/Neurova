@@ -204,7 +204,6 @@ import GlassPanel from '@/components/GlassPanel.vue'
 import GlassButton from '@/components/GlassButton.vue'
 import KnowledgeLineageDrawer from '@/components/KnowledgeLineageDrawer.vue'
 import { useAgentPage } from '@/composables/useAgentPage'
-import { useAuthStore } from '@/stores/auth'
 import {
   accessAnalyze,
   accessQuery,
@@ -226,13 +225,6 @@ type VerbKey = 'query' | 'analyze' | 'validate' | 'use'
 
 const { t } = useI18n()
 const { agentId } = useAgentPage()
-const authStore = useAuthStore()
-
-const isAdmin = computed(() => {
-  const user = authStore.user as { role?: string } | null | undefined
-  return user?.role === 'admin'
-})
-
 const activeVerb = ref<VerbKey>('query')
 
 // query

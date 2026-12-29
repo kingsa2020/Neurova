@@ -16,7 +16,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
-import { useSessionSync, type SessionSyncEvent } from '@/composables/useSessionSync'
+import { useSessionSync } from '@/composables/useSessionSync'
 
 vi.mock('@/api/auth', () => ({
   authAPI: {

@@ -1,5 +1,5 @@
 import api from '@/api'
-import type { ApiResponse, PaginatedData } from '@/types/response'
+import type { ApiResponse } from '@/types/response'
 
 // ---------------------------------------------------------------------------
 // Core Types

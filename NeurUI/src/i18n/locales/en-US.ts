@@ -1,6 +1,6 @@
 import { STORE_CANVAS } from './_canvasStores'
 
-import { knowledgeEvalSection, knowledgeEvalNavLabel } from './_knowledgeEvalSection'
+import { knowledgeEvalSection } from './_knowledgeEvalSection'
 import { ontologySection } from './_ontologySection'
 export default {
   common: {

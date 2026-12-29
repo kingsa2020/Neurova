@@ -487,8 +487,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowLeftOutlined, DownOutlined, BgColorsOutlined,
-  ApartmentOutlined, RobotOutlined, BulbOutlined,
-  ClockCircleOutlined, DatabaseOutlined, FileOutlined, ShopOutlined, ShoppingOutlined,
+  ApartmentOutlined, BulbOutlined,
+  DatabaseOutlined, FileOutlined, ShopOutlined, ShoppingOutlined,
   FullscreenOutlined, FullscreenExitOutlined,
 } from '@ant-design/icons-vue'
 import GlassButton from '@/components/GlassButton.vue'
@@ -569,7 +569,7 @@ interface PaletteNode {
 
 // ── 统一通过 composable 访问 store ──
 // saveCanvas / runCanvas / loadCanvas 已封装 uiMessage 与错误处理
-const { saveCanvas, runCanvas, loadCanvas, listSavedCanvases } = useCollaboration()
+const { saveCanvas, loadCanvas, listSavedCanvases } = useCollaboration()
 
 // ── 我的画布：已保存画布列表（下拉懒加载） ──
 const savedCanvases = ref<{ id: string; name: string; node_count: number; updated_at?: number }[]>([])
@@ -774,7 +774,6 @@ const previewPath = computed(() =>
 // ── 调试集成（P0 遗留⑤）──
 const debugController: DebugController = createDebugController('')
 const showDebugPanel = ref(false)
-const selectedMockDraft = ref<unknown>(null)
 const versionsOpen = ref(false)
 const triggersOpen = ref(false)
 
@@ -1825,7 +1824,7 @@ function getPortCenter(nodeId: string, portId: string): { x: number; y: number }
   }
 }
 
-function startConnect(event: MouseEvent, nodeId: string, portId: string) {
+function startConnect(_event: MouseEvent, nodeId: string, portId: string) {
   const p = getPortCenter(nodeId, portId)
   if (!p) return
   connecting.value = {
@@ -1935,8 +1934,6 @@ function onKeyDown(e: KeyboardEvent) {
 }
 
 // ── 遗留 D — 剪贴板（Ctrl+C/V 复制粘贴节点）──
-/** 多选暂以「单选 + 上一批粘贴集」近似；框选为后续 Vue Flow 升级项 */
-const multiSelectedNodeIds = ref<string[]>([])
 let clipboardNodes: CanvasNodeSnapshot[] = []
 let clipboardEdges: CanvasEdgeSnapshot[] = []
 let clipboardAnchor: { x: number; y: number } | null = null
@@ -2125,7 +2122,6 @@ async function handleRun() {
  * runSource='definition'（B3）：轮询走定义读取校验。
  */
 async function waitForRunCompletion(canvasId: string, runId: string, runSource?: 'definition') {
-  const terminalTypes = ['workflow_completed', 'workflow_failed']
   let streamEnded = false
   let sawTerminal = false
 

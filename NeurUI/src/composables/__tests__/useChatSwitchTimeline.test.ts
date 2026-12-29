@@ -13,7 +13,6 @@ vi.mock('@/api/modules/console', async () => ({
 
 import { getConsoleChatHistory, getConsoleSessionTimeline } from '@/api/modules/console'
 import { useChat } from '@/composables/useChat'
-import { useChatStore } from '@/stores/chat'
 
 const historyMock = vi.mocked(getConsoleChatHistory)
 const timelineMock = vi.mocked(getConsoleSessionTimeline)

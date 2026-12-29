@@ -14,7 +14,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia } from 'pinia'
 import { Modal } from 'ant-design-vue'
 
 const listGroups = vi.fn()

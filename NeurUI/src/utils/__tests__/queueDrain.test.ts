@@ -53,7 +53,7 @@ describe('queueDrain（审计① P0 续发死锁）', () => {
     const { deps, sent } = makeDeps()
     const drainer = createQueueDrainer(deps)
     // 模拟生产形态：send 内部（sendMessage finally）再次调 drain
-    const sendWithRecursion = async (text: string): Promise<boolean> => {
+    const sendWithRecursion = async (_text: string): Promise<boolean> => {
       await drainer.drain()
       return true
     }

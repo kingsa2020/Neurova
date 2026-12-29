@@ -205,7 +205,6 @@ import {
   cascadeReasoning,
   detectAbsence,
   getNeuronStats,
-  neuronHealth,
   type Entity,
   type CascadeResult,
   type AbsenceResult,

@@ -333,7 +333,7 @@ import GlassInput from '@/components/GlassInput.vue'
 import { useAgentStore } from '@/stores/agents'
 import {
   buildChannelCatalog, buildChannelFieldsMap, buildCommonFields,
-  pluginSchemaToFields, COMMON_FIELD_KEYS, QRCODE_CHANNELS,
+  pluginSchemaToFields, QRCODE_CHANNELS,
   type FieldSchema, type ChannelCatalogItem,
 } from '@/config/channelFields'
 import QrcodeAuthBlock from '@/components/QrcodeAuthBlock.vue'
@@ -624,8 +624,7 @@ async function saveConfig() {
       extra,
     }
 
-    await createChannelConfig(payload as any, agentId.value).then(async (res: any) => {
-      const data = res?.data ?? res
+    await createChannelConfig(payload as any, agentId.value).then(async () => {
       savedExtras.value[ch.backendType] = { ...extra }
       // 扫码已由弹窗内 QrcodeAuthBlock 承担（取码→轮询→回填 bot_token→再保存）；
       // needs_scan 仅表示"未带 token 保存"，配置照常持久化，适配器待扫码后重存注册。

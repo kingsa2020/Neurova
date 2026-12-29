@@ -29,7 +29,6 @@ vi.mock('@/api/modules/console', async () => ({
 
 import api from '@/api'
 import { useChat } from '@/composables/useChat'
-import { useChatStore } from '@/stores/chat'
 
 describe('useChat.switchSession — reasoning 历史回放', () => {
   beforeEach(() => {

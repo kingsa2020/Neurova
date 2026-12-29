@@ -32,11 +32,6 @@ import { request } from '@/api'
 import { useAgentStore } from '@/stores/agents'
 import ContextChannelPage from '../ContextChannelPage.vue'
 
-const AGENTS = [
-  { id: '216fb777', name: '凯蒂', status: 'active' },
-  { id: 'kai', name: '凯', status: 'active' },
-]
-
 const messages = {
   'zh-CN': {
     common: { save: '保存', cancel: '取消', success: '成功', error: '错误' },

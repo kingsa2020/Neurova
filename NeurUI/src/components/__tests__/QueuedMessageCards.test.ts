@@ -11,7 +11,7 @@
  * 6. 把手拖拽 → store.reorder 生效（拖动项落到目标位）；
  * 7. editingQueuedId 哪一项，哪一项带 is-editing 态。
  */
-import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { describe, expect, it, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'

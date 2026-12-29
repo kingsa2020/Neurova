@@ -84,7 +84,6 @@ async function handleRetryDue() {
 }
 
 // ── 新建表单 ──
-const creating = ref(false)
 const newType = ref<'webhook' | 'cron'>('webhook')
 const newCron = ref('0 9 * * 1-5')
 const newRateLimit = ref<number | null>(null)

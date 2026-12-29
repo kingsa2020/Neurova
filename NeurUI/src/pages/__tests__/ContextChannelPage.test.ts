@@ -12,7 +12,7 @@
  * 3. 开关 = POST /channel-sharing/channels 携带 {channels, shared_context}
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 
 vi.mock('@/api', () => {

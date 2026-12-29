@@ -12,7 +12,6 @@
       <div class="upload-row">
         <label class="pick-file">
           <input
-            ref="fileInput"
             type="file"
             accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.webm"
             @change="onFileChange"
@@ -59,7 +58,6 @@ import { createVoiceMinutes, getVoiceMinutesStatus } from '@/api/modules/asr'
 
 const { t } = useI18n()
 
-const fileInput = ref<HTMLInputElement | null>(null)
 const pickedFile = ref<File | null>(null)
 const pickedName = ref('')
 const submitting = ref(false)

@@ -11,7 +11,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import StudioReasoningSection from '../StudioReasoningSection.vue'
-import { proveGoal, explainFact, runOntologySparql, runOntologyAbduce } from '@/api/modules/ontology'
+import { proveGoal, explainFact } from '@/api/modules/ontology'
 import { ontologySection } from '@/i18n/locales/_ontologySection'
 import type { OntologySchemaData } from '@/types/ontology'
 

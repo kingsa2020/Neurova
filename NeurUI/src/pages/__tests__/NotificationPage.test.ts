@@ -56,7 +56,7 @@ import NotificationPage from '@/pages/NotificationPage.vue'
 import { useNotificationStore } from '@/stores/notifications'
 import { markRead } from '@/api/modules/notifications'
 import { reviewKnowledgePublic } from '@/api/modules/knowledge'
-import { reviewSkillSubmission, acceptSkillTransfer, rejectSkillTransfer } from '@/api/modules/skill-pool'
+import { reviewSkillSubmission, acceptSkillTransfer } from '@/api/modules/skill-pool'
 
 const messages = {
   common: { all: 'All', refresh: '刷新', confirm: '确认', delete: '删除', noData: '暂无数据', success: '成功', error: '失败', markAllRead: '全部标记已读', markRead: '标记已读' },

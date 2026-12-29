@@ -18,12 +18,12 @@ export function isFullscreen(doc: FullscreenDoc): boolean {
 }
 
 /** 标准 API 或 webkit 前缀任一可用即可 */
-export function canFullscreen(doc: FullscreenDoc, el: FullscreenEl): boolean {
+export function canFullscreen(_doc: FullscreenDoc, el: FullscreenEl): boolean {
   return Boolean(el.requestFullscreen || el.webkitRequestFullscreen)
 }
 
 /** 优先标准 requestFullscreen，回退 webkit 前缀（Safari 旧版） */
-export function requestFullscreenCompat(el: FullscreenEl, doc: FullscreenDoc): void {
+export function requestFullscreenCompat(el: FullscreenEl, _doc: FullscreenDoc): void {
   if (typeof el.requestFullscreen === 'function') {
     void el.requestFullscreen()
     return

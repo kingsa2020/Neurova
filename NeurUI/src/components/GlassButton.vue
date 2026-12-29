@@ -1,6 +1,5 @@
 <template>
   <button
-    ref="btnRef"
     class="nr-glass-btn"
     :class="[`nr-glass-btn--${variant}`, `nr-glass-btn--${size}`, { 'is-loading': loading, 'is-disabled': disabled }]"
     :disabled="disabled || loading"
@@ -18,8 +17,6 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-
 const props = withDefaults(defineProps<{
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger'
   size?: 'sm' | 'md' | 'lg'
@@ -34,8 +31,6 @@ const props = withDefaults(defineProps<{
 })
 
 defineEmits<{ click: [e: MouseEvent] }>()
-
-const btnRef = ref<HTMLElement | null>(null)
 </script>
 
 <style scoped>

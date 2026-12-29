@@ -339,13 +339,6 @@ function projectNameOf(projectId: string): string {
   return projects.value.find((p) => p.project_id === projectId)?.name ?? projectId
 }
 
-interface WorkflowNodeRow {
-  id: string
-  name?: string
-  type: string
-  status?: string
-}
-
 const workflows = ref<WorkflowDefinition[]>([])
 const loading = ref(false)
 const executingId = ref<string | null>(null)

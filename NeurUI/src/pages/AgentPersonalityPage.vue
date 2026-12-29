@@ -68,7 +68,7 @@
                   <g v-for="(level, i) in [0.2, 0.4, 0.6, 0.8, 1.0]" :key="i">
                     <polygon :points="polygonPoints(level)" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="0.5" />
                   </g>
-                  <line v-for="(trait, i) in traitList" :key="'axis-' + i"
+                  <line v-for="(_trait, i) in traitList" :key="'axis-' + i"
                     x1="150" y1="150"
                     :x2="150 + 120 * Math.cos((2 * Math.PI * i) / traitList.length - Math.PI / 2)"
                     :y2="150 + 120 * Math.sin((2 * Math.PI * i) / traitList.length - Math.PI / 2)"

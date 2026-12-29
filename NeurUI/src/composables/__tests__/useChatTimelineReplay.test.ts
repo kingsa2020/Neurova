@@ -24,10 +24,8 @@ vi.mock('@/api/modules/console', () => ({
   getConsoleSessionTimeline: vi.fn(),
 }))
 
-import api from '@/api'
 import { getConsoleSessionTimeline } from '@/api/modules/console'
 import { useChat } from '@/composables/useChat'
-import { useChatStore } from '@/stores/chat'
 
 const mockTimeline = vi.mocked(getConsoleSessionTimeline)
 
