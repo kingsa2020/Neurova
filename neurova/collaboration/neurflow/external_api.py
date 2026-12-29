@@ -504,7 +504,7 @@ def _fail(error: str, provider: str = "") -> Dict[str, Any]:
 
 
 def _extract(data: Any, keys: List[str], default: Any = None) -> Any:
-    """从嵌套响应中提取第一个命中的键值（顶层优先）"""
+    """从嵌套响应中提取第一个命中的键值（顶层优先，其次 data 包装层）"""
     if isinstance(data, dict):
         for key in keys:
             if key in data:
@@ -517,18 +517,8 @@ def _extract(data: Any, keys: List[str], default: Any = None) -> Any:
     return default
 
 
-def _deep_extract(data: Any, keys: List[str], default: Any = None) -> Any:
-    """从嵌套响应中提取第一个命中的键值（跳过 data 包装层）"""
-    if isinstance(data, dict):
-        for key in keys:
-            if key in data:
-                return data[key]
-        inner = data.get("data")
-        if isinstance(inner, dict):
-            for key in keys:
-                if key in inner:
-                    return inner[key]
-    return default
+# 兼容旧私有调用名：实现统一在 `_extract`，不再保留第二份函数体。
+_deep_extract = _extract
 
 
 def _first_float(obj: Any, keys: tuple, default: Optional[float] = None) -> Optional[float]:
@@ -1087,7 +1077,7 @@ class CommercePlatformClient:
         url = f"{_base_url(platform, base_url)}/reviews"
         try:
             data = await _http_get(url, headers=self._headers(platform, key), params={"product_id": product_id})
-            items = _deep_extract(data, ["items", "reviews"])
+            items = _extract(data, ["items", "reviews"])
             return _ok({"items": items if isinstance(items, list) else [], "raw": data}, platform)
         except ExternalAPIError as exc:
             return _fail(str(exc), platform)
@@ -1211,7 +1201,7 @@ class CommercePlatformClient:
         url = f"{_base_url(platform, base_url)}/competitors"
         try:
             data = await _http_get(url, headers=self._headers(platform, key), params={"keyword": keyword})
-            items = _deep_extract(data, ["items"])
+            items = _extract(data, ["items"])
             return _ok({"items": items if isinstance(items, list) else [], "raw": data}, platform)
         except ExternalAPIError as exc:
             return _fail(str(exc), platform)
@@ -1270,7 +1260,7 @@ class CommercePlatformClient:
                 headers=self._headers(platform, key),
                 params={"ad_ids": ",".join(ad_ids), "metrics": ",".join(metrics)},
             )
-            items = _deep_extract(data, ["items", "metrics"])
+            items = _extract(data, ["items", "metrics"])
             return _ok({"items": items if isinstance(items, list) else [], "raw": data}, platform)
         except ExternalAPIError as exc:
             return _fail(str(exc), platform)
