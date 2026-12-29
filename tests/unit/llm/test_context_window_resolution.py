@@ -15,29 +15,45 @@ provider.model_metadata dict（服务商发现/文档维护）里从未被查询
 3. model_limits.MODEL_CONTEXT_WINDOWS（服务商文档精确表）
 4. 保守默认 16000
 """
-import sys
-from unittest.mock import MagicMock, patch
+import logging
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
 
+class _ListOnlyProviderManager:
+    """只暴露公开 list_providers() 的 provider_manager 替身（P2-4）。
+
+    旧替身同时挂 ``MagicMock.providers`` 与 ``list_providers.return_value``，
+    把「生产代码读不存在的 providers 属性 → 循环恒空转」的断链掩盖成假绿；
+    替身只保留真实业务对象有的公开读法。
+    """
+
+    def __init__(self, providers):
+        self._items = list(providers)
+        self.list_calls = 0
+
+    def list_providers(self):
+        self.list_calls += 1
+        return list(self._items)
+
+
 def _mk_pm(metadata_map):
-    """构造带 model_metadata 的 provider_manager 单例替身。
+    """构造只含公开读法的 provider_manager 替身。
 
     metadata_map: {model_id: context_window or None}
     """
-    pm = MagicMock()
-    provider = MagicMock()
-    provider.model_metadata = {
-        mid: ({} if w is None else {"context_window": w})
-        for mid, w in metadata_map.items()
-    }
-    provider.models = list(metadata_map.keys())
-    provider.discovered_models = []
-    provider.default_model = None
-    pm.providers = {"p1": provider}
-    pm.list_providers.return_value = [provider]
-    return pm
+    provider = SimpleNamespace(
+        model_metadata={
+            mid: ({} if w is None else {"context_window": w})
+            for mid, w in metadata_map.items()
+        },
+        models=list(metadata_map.keys()),
+        discovered_models=[],
+        default_model=None,
+    )
+    return _ListOnlyProviderManager([provider])
 
 
 class TestResolveModelContextWindow:
@@ -48,6 +64,7 @@ class TestResolveModelContextWindow:
         pm = _mk_pm({"my-custom-model": 200_000})
         with patch("neurova.llm.provider_manager.get_provider_manager", return_value=pm):
             assert resolve_model_context_window("my-custom-model") == 200_000
+        assert pm.list_calls == 1, "必须走公开 list_providers() 读取服务商"
 
     def test_metadata_placeholder_4096_treated_unknown(self):
         """元数据 4096 占位哨兵 → 视为未知，落 preset/model_limits。"""
@@ -86,9 +103,9 @@ class TestResolveModelContextWindow:
         """路由变体名（如 DeepSeek-V4-Flash）按子串命中元数据条目。"""
         from neurova.llm.llm_router import resolve_model_context_window
 
-        pm = _mk_pm({"DeepSeek-V4-Flash": 131_072})
+        pm = _mk_pm({"DeepSeek-V4-Flash": 222_000})
         with patch("neurova.llm.provider_manager.get_provider_manager", return_value=pm):
-            assert resolve_model_context_window("DeepSeek-V4-Flash") == 131_072
+            assert resolve_model_context_window("DeepSeek-V4-Flash") == 222_000
 
     def test_provider_manager_failure_falls_through(self):
         """provider_manager 异常 → 不崩，走静态源。"""
@@ -100,17 +117,59 @@ class TestResolveModelContextWindow:
         ):
             assert resolve_model_context_window("glm-4-flash") == 131_072  # 族级预埋 glm-4 命中（131072）
 
+    def test_provider_manager_failure_logs_debug(self, caplog):
+        """元数据源异常必须留 debug 记录（不得静默 pass）。"""
+        from neurova.llm.llm_router import resolve_model_context_window
+
+        with caplog.at_level(logging.DEBUG, logger="neurova.llm.llm_router"):
+            with patch(
+                "neurova.llm.provider_manager.get_provider_manager",
+                side_effect=RuntimeError("boom-p2-4"),
+            ):
+                assert resolve_model_context_window("glm-4-flash") == 131_072
+        assert any(
+            "上下文窗口元数据读取失败" in record.getMessage() and "boom-p2-4" in record.getMessage()
+            for record in caplog.records
+        ), "provider_manager 异常必须 debug 记录原因，不得静默吞掉"
+
+
+class TestRouterReadsCustomContextWindowFromRealManager:
+    def test_custom_context_window_reaches_router(self, tmp_path, monkeypatch):
+        """配置自定义 context_window 后，router 经公开 list_providers() 取到真实值。"""
+        from neurova.llm.llm_router import resolve_model_context_window
+        from neurova.llm.provider_manager import LLMProviderManager, reset_provider_manager
+
+        reset_provider_manager()
+        manager = LLMProviderManager(config={"config_path": str(tmp_path / "providers.json")})
+        provider = manager.add_provider(
+            name="RouterMeta",
+            provider="openai",
+            base_url="https://api.example.com/v1",
+            api_key="sk-test-router-meta",
+            models=["custom-window-model"],
+        )
+        manager.update_model_metadata(
+            provider.id, "custom-window-model", {"context_window": 200_000}
+        )
+        monkeypatch.setattr(
+            "neurova.llm.provider_manager.get_provider_manager", lambda *a, **k: manager
+        )
+        try:
+            assert resolve_model_context_window("custom-window-model") == 200_000
+        finally:
+            reset_provider_manager()
+
 
 class TestTokenBudgetViaUnifiedEntry:
     def test_pool_budget_uses_metadata_window(self):
         """ContextPool.get_token_budget_for_model 经统一入口吃真实元数据。"""
         from neurova.context_pool import ContextPool
 
-        pm = _mk_pm({"DeepSeek-V4-Flash": 131_072})
+        pm = _mk_pm({"DeepSeek-V4-Flash": 163_840})
         with patch("neurova.llm.provider_manager.get_provider_manager", return_value=pm):
             budget = ContextPool.get_token_budget_for_model("DeepSeek-V4-Flash")
-        # 131072 × 0.6 = 78643，钳位内
-        assert budget == int(131_072 * 0.6)
+        # 163840 × 0.6 = 98304（与静态兜底 131072×0.6 不同，可区分是否真查到元数据）
+        assert budget == int(163_840 * 0.6)
 
     def test_pool_budget_fallback_static_table_when_no_metadata(self):
         """无元数据时：静态源兜底（glm-4-flash → 精确表 128000 → ×0.6）。"""

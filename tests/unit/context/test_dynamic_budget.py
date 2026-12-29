@@ -13,13 +13,21 @@ from types import SimpleNamespace
 
 
 def _fake_manager(models_by_provider):
-    """构造带 discovered_models 的假 provider manager"""
+    """构造只含公开读法的假 provider manager（P2-4）。
+
+    旧替身暴露虚构的 ``providers`` 属性，把 router 只读 ``pm.providers`` 的
+    死分支喂成假绿；真实业务对象只有 ``list_providers()`` 公开读法。
+    """
 
     class _FakePM:
-        providers = {
-            pid: SimpleNamespace(discovered_models=models, models=[])
-            for pid, models in models_by_provider.items()
-        }
+        def __init__(self):
+            self._items = [
+                SimpleNamespace(discovered_models=models, models=[])
+                for models in models_by_provider.values()
+            ]
+
+        def list_providers(self):
+            return list(self._items)
 
     return _FakePM()
 

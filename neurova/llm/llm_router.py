@@ -387,7 +387,9 @@ def resolve_model_context_window(model_name: str) -> int:
         from neurova.llm.provider_manager import get_provider_manager
 
         pm = get_provider_manager()
-        for cfg in (getattr(pm, "providers", None) or {}).values():
+        # P2-4：经公开 list_providers() 读取（锁内快照）——原 getattr(pm, "providers", None)
+        # 读的是不存在的属性，循环恒空转，model_metadata 的真实窗口从未被消费。
+        for cfg in pm.list_providers():
             metadata = getattr(cfg, "model_metadata", None) or {}
             for mid, meta in metadata.items():
                 if not isinstance(meta, dict):
@@ -405,8 +407,8 @@ def resolve_model_context_window(model_name: str) -> int:
                 window = int(getattr(entry, "context_window", 0) or 0)
                 if mid and needle and mid.lower() in needle and window > 0 and window != _PLACEHOLDER_WINDOW:
                     return window
-    except Exception:
-        pass  # 元数据不可用 → 下一优先级
+    except Exception as exc:  # noqa: BLE001 — 元数据源失败不得阻断静态源回退
+        logger.debug("上下文窗口元数据读取失败，回退静态源: %s: %s", type(exc).__name__, exc)
 
     # 2) 族级预埋档案（capability_detector）
     try:
