@@ -85,6 +85,41 @@ def test_list_and_restore_roundtrip(authed_client, tmp_path):
     assert (tmp_path / "sessions" / "a.json").read_text(encoding="utf-8") == '{"k": 1}'
 
 
+def test_restoreRoundtripPreservesBinaryPayload(authed_client, tmp_path):
+    raw = b"\x89PNG\r\n\x1a\n\x00\xff\xfe\x80payload"
+    (tmp_path / "sessions").mkdir(exist_ok=True)
+    (tmp_path / "ws").mkdir(exist_ok=True)
+    (tmp_path / "sessions" / "blob.bin").write_bytes(raw)
+
+    created = authed_client.post("/v1/backups/create")
+    assert created.status_code == 200, created.text
+    zip_path = created.json()["data"]["zip_path"]
+    (tmp_path / "sessions" / "blob.bin").unlink()
+
+    restored = authed_client.post("/v1/backups/restore", json={"zip_path": zip_path})
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["data"]["write_back"]["written"] >= 1
+    assert (tmp_path / "sessions" / "blob.bin").read_bytes() == raw
+
+
+def test_restoreLegacyWithoutMetaWithTrust(authed_client, tmp_path):
+    raw = b"\x00\x01legacy-binary"
+    (tmp_path / "sessions").mkdir(exist_ok=True)
+    (tmp_path / "ws").mkdir(exist_ok=True)
+    legacy = tmp_path / "legacy-no-meta.zip"
+    with zipfile.ZipFile(legacy, "w") as zf:
+        zf.writestr("sessions/blob.bin", raw)
+
+    rejected = authed_client.post("/v1/backups/restore", json={"zip_path": str(legacy)})
+    assert rejected.status_code in (400, 409)
+
+    restored = authed_client.post(
+        "/v1/backups/restore", json={"zip_path": str(legacy), "trust": True}
+    )
+    assert restored.status_code == 200, restored.text
+    assert (tmp_path / "sessions" / "blob.bin").read_bytes() == raw
+
+
 def test_restore_rejects_foreign_signature(authed_client, tmp_path):
     from neurova.backup.trust import SigningKey, sign_backup
 

@@ -112,7 +112,7 @@ def _safe_write_back(payload: Dict[str, Any]) -> Dict[str, int]:
             skipped += 1  # Zip Slip：解析后越界
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        target.write_bytes(content)
         written += 1
     payload["write_back"] = {"written": written, "skipped": skipped}
     return payload["write_back"]

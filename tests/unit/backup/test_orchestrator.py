@@ -69,7 +69,7 @@ class TestRestoreBackup:
         applied = {}
         result = orch.restore_backup(out, apply_fn=lambda payload: applied.update(payload))
         assert result["mode"] == TrustMode.TRUSTED
-        assert applied["files"]["data/a.txt"] == "content-v1"
+        assert applied["files"]["data/a.txt"] == b"content-v1"
 
     def test_foreign_rejected_without_force(self, orch, tmp_path):
         src = tmp_path / "s"
@@ -103,7 +103,7 @@ class TestRestoreBackup:
         applied = {}
         result = orch.restore_backup(legacy, apply_fn=lambda p: applied.update(p), trust=True)
         assert result["mode"] == TrustMode.LEGACY
-        assert applied["files"]["data/a.txt"] == "legacy-content"
+        assert applied["files"]["data/a.txt"] == b"legacy-content"
 
     def test_apply_failure_rolls_back_via_checkpoint_semantics(self, orch, tmp_path):
         """apply_fn 失败 → TrustRequiredError 不吞（编排层不重复实现回滚，
@@ -118,6 +118,29 @@ class TestRestoreBackup:
 
         with pytest.raises(RuntimeError):
             orch.restore_backup(out, apply_fn=failing)
+
+    def test_restore_preserves_binary_payload(self, orch, tmp_path):
+        src = tmp_path / "s"
+        src.mkdir()
+        raw = b"\x89PNG\r\n\x1a\n\x00\xff\xfe\x80binary"
+        (src / "blob.bin").write_bytes(raw)
+        out = orch.create_backup({"data": src})
+
+        applied = {}
+        orch.restore_backup(out, apply_fn=applied.update)
+        assert applied["files"]["data/blob.bin"] == raw
+
+    def test_legacy_without_meta_restores_with_explicit_trust(self, orch, tmp_path):
+        legacy = tmp_path / "legacy-no-meta.zip"
+        raw = b"\x00\x01\x02\xfflegacy-binary"
+        with zipfile.ZipFile(legacy, "w") as zf:
+            zf.writestr("data/blob.bin", raw)
+
+        applied = {}
+        result = orch.restore_backup(legacy, apply_fn=applied.update, trust=True)
+        assert result["mode"] == TrustMode.LEGACY
+        assert result["meta"] == {}
+        assert applied["files"]["data/blob.bin"] == raw
 
 
 class TestImportBackup:
@@ -151,6 +174,23 @@ class TestImportBackup:
         from neurova.backup.trust import verify_backup
 
         assert verify_backup(imported, orch.key).mode == TrustMode.TRUSTED
+
+    def test_import_legacy_without_meta_with_trust(self, orch, tmp_path):
+        zp = tmp_path / "legacy-no-meta.zip"
+        with zipfile.ZipFile(zp, "w") as zf:
+            zf.writestr("a.txt", b"old-format")
+
+        with pytest.raises(TrustRequiredError):
+            orch.import_backup(zp)
+
+        imported = orch.import_backup(zp, trust=True)
+        from neurova.backup.trust import verify_backup
+
+        assert verify_backup(imported, orch.key).mode == TrustMode.TRUSTED
+        with zipfile.ZipFile(imported) as zf:
+            assert zf.read("a.txt") == b"old-format"
+            meta = json.loads(zf.read("meta.json"))
+            assert meta["signature"].startswith("hmac-sha256-v1:")
 
 
 def _mk_simple_zip(path, entries):

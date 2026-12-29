@@ -71,10 +71,12 @@ class SigningKey:
             if len(data) < 32:
                 raise BackupTrustError(f"签名 key 过短（{len(data)}B < 32B）: {self.path}")
             return data
-        # O_CREAT|O_EXCL 原子创建 + 0600
+        # O_CREAT|O_EXCL 原子创建 + 0600；Windows 必须带 O_BINARY，否则随机字节里的
+        # 0x0A 会被文本模式写成 0x0D 0x0A，落盘 key 从 32B 变长。
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
         fd = os.open(
             str(self.path),
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+            flags,
             stat.S_IRUSR | stat.S_IWUSR,
         )
         try:
@@ -93,38 +95,59 @@ def _canonical_meta_bytes(meta: Dict) -> bytes:
     return json.dumps(subset, ensure_ascii=False, sort_keys=True).encode("utf-8")
 
 
+def _hashEntry(h, name: str, payload: bytes) -> None:
+    """把单个非 meta 条目按确定性格式喂给摘要器。"""
+    h.update(b"ENTRY\x00")
+    h.update(name.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(str(len(payload)).encode("ascii"))
+    h.update(b"\x00")
+    h.update(payload)
+
+
+def _digestEntries(entries: Dict[str, bytes], meta: Dict) -> bytes:
+    """内存条目的备份指纹：meta 固定字段 + 全部条目（确定性排序）。"""
+    h = hashlib.sha256()
+    h.update(b"META\x00")
+    h.update(_canonical_meta_bytes(meta))
+    for name in sorted(entries):
+        _hashEntry(h, name, entries[name])
+    return h.digest()
+
+
 def _compute_backup_digest(zp: Path) -> bytes:
     """备份内容指纹：meta 固定字段 + 全部非 meta 条目（确定性排序、流式）。
+
+    无 `meta.json` 的 LEGACY 包按空 meta 计算，供重签路径使用。
 
 ENTRY\\0name\\0bytes\\0size(8B)\\0
     """
     h = hashlib.sha256()
     h.update(b"META\x00")
     with zipfile.ZipFile(zp, "r") as zf:
-        meta = json.loads(zf.read(_META_ENTRY))
+        names = zf.namelist()
+        meta = json.loads(zf.read(_META_ENTRY)) if _META_ENTRY in names else {}
         h.update(_canonical_meta_bytes(meta))
-        for name in sorted(zf.namelist()):
+        for name in sorted(names):
             if name == _META_ENTRY:
                 continue
-            payload = zf.read(name)
-            h.update(b"ENTRY\x00")
-            h.update(name.encode("utf-8"))
-            h.update(b"\x00")
-            h.update(str(len(payload)).encode("ascii"))
-            h.update(b"\x00")
-            h.update(payload)
+            _hashEntry(h, name, zf.read(name))
     return h.digest()
 
 
 def sign_backup(zip_path: Union[str, Path], key: SigningKey) -> None:
     """用本地 key 签名备份（重写 meta.json 插入 signature 字段，tmp+replace）。"""
     zp = Path(zip_path)
-    digest = _compute_backup_digest(zp)
-    signature = f"{SIGNATURE_SCHEME}:{key.sign(digest)}"
-
     with zipfile.ZipFile(zp, "r") as zf:
-        entries = {n: zf.read(n) for n in zf.namelist() if n != _META_ENTRY}
-        meta = json.loads(zf.read(_META_ENTRY))
+        names = zf.namelist()
+        entries = {n: zf.read(n) for n in names if n != _META_ENTRY}
+        meta = (
+            json.loads(zf.read(_META_ENTRY))
+            if _META_ENTRY in names
+            else {"scheme": SIGNATURE_SCHEME}
+        )
+    digest = _digestEntries(entries, meta)
+    signature = f"{SIGNATURE_SCHEME}:{key.sign(digest)}"
     meta[_SIGNATURE_KEY] = signature
 
     tmp = zp.with_suffix(".zip.resign")

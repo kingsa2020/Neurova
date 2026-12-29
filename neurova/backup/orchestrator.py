@@ -101,7 +101,7 @@ class BackupOrchestrator:
         - FOREIGN → 一律 TrustRequiredError（篡改/他实例，不可用 trust 覆盖）
 
         Returns:
-            {"mode": ..., "files": {path: content}, "meta": {...}}
+            {"mode": ..., "files": {path: raw bytes}, "meta": {...}}
         """
         zp = Path(zip_path)
         verdict = verify_backup(zp, key or self.key)
@@ -115,12 +115,13 @@ class BackupOrchestrator:
             )
 
         with zipfile.ZipFile(zp, "r") as zf:
-            meta = json.loads(zf.read("meta.json"))
-            files: Dict[str, str] = {}
-            for name in zf.namelist():
+            names = zf.namelist()
+            meta = json.loads(zf.read("meta.json")) if "meta.json" in names else {}
+            files: Dict[str, bytes] = {}
+            for name in names:
                 if name == "meta.json":
                     continue
-                files[name] = zf.read(name).decode("utf-8", "replace")
+                files[name] = zf.read(name)
 
         payload = {"mode": verdict.mode, "files": files, "meta": meta}
         logger.info(
