@@ -307,14 +307,6 @@ class OpenRouterProvider(BaseProvider):
             return model_id.split("/", 1)[0]
         return ""
 
-    # modality 名称 -> ProviderCapability(与 _MODALITY_TO_CAPABILITY 同映射)
-    _MODALITY_CAPABILITY_INDEX = {
-        "text": ProviderCapability.TEXT,
-        "image": ProviderCapability.VISION,
-        "audio": ProviderCapability.AUDIO,
-        "video": ProviderCapability.VIDEO,
-    }
-
     def filter_models(
         self,
         models: typing.List[ModelInfo],
@@ -324,49 +316,22 @@ class OpenRouterProvider(BaseProvider):
         max_prompt_price: typing.Optional[float] = None,
         is_free: typing.Optional[bool] = None,
     ) -> typing.List[ModelInfo]:
+        """模型筛选委托统一过滤实现（neurova.llm.providers.model_filter）。
+
+        保留实例方法形态供 ``filter_provider_models`` 的 duck-typing 特化入口
+        调用；系列/输入输出模态/价格/免费语义与通用过滤同一事实源，杜绝第二份
+        平行实现（此前本方法与通用过滤各写一份，output_modalities 两边都漏）。
         """
+        from neurova.llm.providers.model_filter import filterModels
 
-        - 系列取自 model_id 前缀('openai/gpt-4o' -> 'openai');
-          无前缀 id 回退 model.provider 字段。
-        - modality 过滤为 OR 语义(任一命中即保留)。
-        - max_prompt_price 为每 1M tokens 的 prompt 价格上限。
-        """
-        result = list(models)
-
-        if providers:
-            providers_lower = [p.lower() for p in providers]
-            result = [
-                m
-                for m in result
-                if (
-                    self._extract_provider(m.id).lower() in providers_lower
-                    or (not self._extract_provider(m.id) and (m.provider or "").lower() in providers_lower)
-                )
-            ]
-
-        if input_modalities:
-            wanted = [
-                self._MODALITY_CAPABILITY_INDEX.get(mod)
-                for mod in input_modalities
-                if self._MODALITY_CAPABILITY_INDEX.get(mod) is not None
-            ]
-            if wanted:
-                result = [
-                    m for m in result if any(cap in m.capabilities for cap in wanted)
-                ]
-
-        if max_prompt_price is not None:
-            result = [
-                m
-                for m in result
-                if m.pricing.get("input") is not None
-                and m.pricing.get("input") <= max_prompt_price
-            ]
-
-        if is_free is True:
-            result = [m for m in result if m.is_free]
-
-        return result
+        return filterModels(
+            models,
+            providers=providers,
+            input_modalities=input_modalities,
+            output_modalities=output_modalities,
+            max_prompt_price=max_prompt_price,
+            is_free=is_free,
+        )
 
     async def get_available_providers(self) -> typing.List[str]:
         """获取可用系列列表(从 model_id 前缀提取,去重排序)。"""

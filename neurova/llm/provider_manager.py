@@ -1631,57 +1631,20 @@ class LLMProviderManager(Module):
     ) -> List[PydanticModelInfo]:
         """通用四维过滤(不依赖 provider 特化 filter_models)。
 
-        系列取自 model_id 前缀(openai/gpt-4o → openai),无前缀回退 provider 字段;
-        modality 按 ProviderCapability 值匹配(OR 语义);价格为每 1M tokens 的 prompt 上限。
+        实现单一事实源在 neurova.llm.providers.model_filter（openrouter 特化
+        filter_models 亦委托同一份）：系列取自 model_id 前缀，无前缀回退
+        provider 字段；输入/输出模态各按对应侧 ProviderCapability 匹配（OR 语义）。
         """
-        capability_index = {
-            "text": "text",
-            "image": "vision",
-            "audio": "audio",
-            "video": "video",
-        }
-        result = list(models)
+        from neurova.llm.providers.model_filter import filterModels
 
-        if providers:
-            providers_lower = [p.lower() for p in providers]
-            result = [
-                m
-                for m in result
-                if (
-                    (m.id.split("/", 1)[0].lower() in providers_lower
-                     if "/" in m.id
-                     else False)
-                    or (not m.id.split("/", 1)[0] and (m.provider or "").lower() in providers_lower)
-                )
-            ]
-
-        if input_modalities:
-            wanted = {
-                capability_index[mod]
-                for mod in input_modalities
-                if mod in capability_index
-            }
-            if wanted:
-                result = [
-                    m
-                    for m in result
-                    if any(
-                        (getattr(cap, "value", cap) in wanted)
-                        for cap in (m.capabilities or [])
-                    )
-                ]
-
-        if max_prompt_price is not None:
-            result = [
-                m
-                for m in result
-                if (m.pricing or {}).get("input") is not None
-                and (m.pricing or {}).get("input") <= max_prompt_price
-            ]
-
-        if is_free is True:
-            result = [m for m in result if m.is_free]
-        return result
+        return filterModels(
+            models,
+            providers=providers,
+            input_modalities=input_modalities,
+            output_modalities=output_modalities,
+            max_prompt_price=max_prompt_price,
+            is_free=is_free,
+        )
 
     async def filter_provider_models(
         self,
