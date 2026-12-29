@@ -481,7 +481,7 @@ class MultiModelLLMClient:
     def _block_credential_for_quota(self, client, exc) -> Optional[str]:
         try:
             from neurova.llm.model_error_policy import classify_model_error
-            from neurova.llm.model_rate_limiter import parse_retry_after
+            from neurova.llm.model_rate_limiter import retryAfterFromError
             decision = classify_model_error(exc)
         except Exception:  # noqa: BLE001
             return None
@@ -491,8 +491,7 @@ class MultiModelLLMClient:
         cred_id = getattr(client, "credential_id", "") or ""
         if not cred_id:
             return reason
-        headers = getattr(getattr(exc, "response", None), "headers", None)
-        retry_after = parse_retry_after(headers.get("retry-after") if headers else None)
+        retry_after = retryAfterFromError(exc)
         pause_s = retry_after if retry_after is not None else 1800.0
         from neurova.llm.credentials.blocks import get_shared_block_store
         get_shared_block_store().markBlocked(
@@ -1647,10 +1646,9 @@ class MultiModelLLMClient:
             _quota_reason = self._block_credential_for_quota(client, e)
             if error_kind == "rate_limited" and _quota_reason is None:
                 # B1-6（#6617）：服务端 Retry-After 头优先（缺失回落 30s 默认退避）
-                from neurova.llm.model_rate_limiter import parse_retry_after
+                from neurova.llm.model_rate_limiter import retryAfterFromError
 
-                _headers = getattr(getattr(e, "response", None), "headers", None)
-                pause = parse_retry_after(_headers.get("retry-after") if _headers else None) or 30.0
+                pause = retryAfterFromError(e) or 30.0
                 limiter.report_429(model_key, pause_seconds=pause)
             elif error_kind == "model_not_found":
                 self._note_404_reconnect(client.provider.id, client.model)
@@ -1746,7 +1744,7 @@ class MultiModelLLMClient:
         from neurova.llm.model_rate_limiter import (
             RateLimitExceeded,
             get_shared_limiter,
-            parse_retry_after,
+            retryAfterFromError,
         )
 
         limiter = get_shared_limiter()
@@ -2148,8 +2146,7 @@ class MultiModelLLMClient:
                     _quota_reason = self._block_credential_for_quota(client, e)
                 if error_kind == "rate_limited" and _quota_reason is None and not getattr(e, "_acquire_blocked", False):
                     # B1-6（#6617）：服务端 Retry-After 头优先（缺失回落 30s 默认退避）
-                    _headers = getattr(getattr(e, "response", None), "headers", None)
-                    retry_after = parse_retry_after(_headers.get("retry-after") if _headers else None)
+                    retry_after = retryAfterFromError(e)
                     limiter.report_429(model_key, pause_seconds=retry_after or 30.0)
                 elif error_kind == "model_not_found":
                     self._note_404_reconnect(client.provider.id, client.model)

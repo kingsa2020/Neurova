@@ -221,3 +221,18 @@ def parse_retry_after(value):
         return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
     except Exception:
         return None
+
+
+def retryAfterFromError(error) -> Optional[float]:
+    """从异常元数据取服务端 Retry-After（秒）；缺失/非法返回 None。
+
+    元数据单源：LLMError 包装保留的 ``headers`` 或原始异常
+    ``response.headers``，经 ``model_error_policy.errorHeaders`` 归一（小写键）。
+    所有 429 退避消费方（流式等待 / 非流式暂停 / 凭据封禁）统一走本函数。
+    """
+    from neurova.llm.model_error_policy import errorHeaders
+
+    headers = errorHeaders(error)
+    if not headers:
+        return None
+    return parse_retry_after(headers.get("retry-after"))

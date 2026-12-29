@@ -106,22 +106,46 @@ _THROTTLE_MARKERS = (
 _ZERO_ALLOWANCE_RE = re.compile(r"x-ratelimit-limit-[a-z0-9-]+:\s*0(?![\d.])", re.I)
 
 
-def _error_headers(error) -> Optional[dict]:
+def errorHeaders(error) -> Optional[dict]:
+    """提取异常上的 HTTP 响应头（小写键 dict，单一事实源）。
+
+    读取顺序：异常自身归一后的 ``headers``（LLMError 包装保留）→ 异常
+    ``response.headers``（openai SDK / httpx / aiohttp 形态）。接受 dict 或
+    任意带 ``.items()`` 的映射（httpx.Headers 等），键统一小写；无可用头
+    返回 None。
+    """
+    if error is None:
+        return None
     for obj in (error, getattr(error, "response", None)):
-        headers = getattr(obj, "headers", None) if obj is not None else None
-        if isinstance(headers, dict):
-            return headers
+        if obj is None:
+            continue
+        headers = getattr(obj, "headers", None)
+        if headers is None:
+            continue
+        items = getattr(headers, "items", None)
+        if callable(items):
+            try:
+                return {str(key).lower(): value for key, value in items()}
+            except Exception:  # noqa: BLE001 — 异常头对象形态不确定，读不到按无头
+                return None
         get = getattr(headers, "get", None)
         if callable(get):
             try:
-                return {k: get(k) for k in ("x-ratelimit-limit-req-minute", "x-ratelimit-limit-requests", "x-ratelimit-limit-tokens")}
-            except Exception:
+                return {
+                    k: get(k)
+                    for k in (
+                        "x-ratelimit-limit-req-minute",
+                        "x-ratelimit-limit-requests",
+                        "x-ratelimit-limit-tokens",
+                    )
+                }
+            except Exception:  # noqa: BLE001
                 return None
     return None
 
 
 def _has_zero_allowance(error, message: str) -> bool:
-    headers = _error_headers(error)
+    headers = errorHeaders(error)
     if headers:
         for key, value in headers.items():
             if str(key).lower().startswith("x-ratelimit-limit-") and str(value).strip() == "0":
@@ -186,6 +210,21 @@ def _extract_status_code(error: Union[BaseException, str]) -> Optional[int]:
         return int(status)
     except (TypeError, ValueError):
         return None
+
+
+def errorMetadata(error) -> dict:
+    """提取 provider 异常可保留的归一化元数据（LLMError 包装单源）。
+
+    ``status_code`` 沿用 ``_extract_status_code`` 口径（属性优先、缺省从错误
+    文本识别）；``headers`` 为小写键响应头；``response`` 为原响应对象。
+    """
+    if error is None:
+        return {"status_code": None, "headers": None, "response": None}
+    return {
+        "status_code": _extract_status_code(error),
+        "headers": errorHeaders(error),
+        "response": getattr(error, "response", None),
+    }
 
 
 def _mentions_code(message: str, code: int) -> bool:

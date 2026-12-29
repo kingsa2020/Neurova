@@ -66,7 +66,27 @@ except ImportError:
 
 
 class LLMError(RuntimeError):
-    """LLM 供应商错误基类（RuntimeError 子类，既有处理器向后兼容）"""
+    """LLM 供应商错误基类（RuntimeError 子类，既有处理器向后兼容）
+
+    包装 provider 原始异常（``LLMClient._wrap_llm_error``）时保留原异常元数据：
+    ``cause`` 原异常、``response`` 原响应对象、``status_code`` 归一状态码、
+    ``headers`` 小写键响应头（含 Retry-After / x-ratelimit-limit-*）。下游限流器、
+    错误分类与错误归一从这些字段取值，不再从字符串反推。
+    """
+
+    def __init__(
+        self,
+        *args: Any,
+        cause: Optional[BaseException] = None,
+        response: Any = None,
+        status_code: Optional[int] = None,
+        headers: Optional[Dict[str, Any]] = None,
+    ):
+        super().__init__(*args)
+        self.cause = cause
+        self.response = response
+        self.status_code = status_code
+        self.headers = headers
 
 
 class LLMRateLimitError(LLMError):
@@ -1010,25 +1030,30 @@ class LLMClient:
         # 异常（如流中 httpx.ReadTimeout）包装后不再是"连接失败: "空白尾
         msg = normalized.message
         cat = normalized.category
+        # P2-3：包装保留原异常元数据（状态码/响应头/原响应/原异常）——下游
+        # 限流器与错误分类靠它拿 Retry-After 与真实状态码，不能只剩字符串
+        from neurova.llm.model_error_policy import errorMetadata
+
+        meta = {"cause": e, **errorMetadata(e)}
 
         if cat is ErrorCategory.CONNECTION:
-            return LLMConnectionError(f"连接失败: {msg}")
+            return LLMConnectionError(f"连接失败: {msg}", **meta)
         if cat is ErrorCategory.RATE_LIMIT:
-            return LLMRateLimitError(f"请求频率过高: {msg}")
+            return LLMRateLimitError(f"请求频率过高: {msg}", **meta)
         if cat is ErrorCategory.AUTH:
-            return LLMAuthError(f"认证失败: {msg}")
+            return LLMAuthError(f"认证失败: {msg}", **meta)
         if cat is ErrorCategory.UNAVAILABLE:
-            return LLMServiceUnavailableError(f"服务不可用: {msg}")
+            return LLMServiceUnavailableError(f"服务不可用: {msg}", **meta)
 
         # BAD_REQUEST：只有类型映射命中（SDK 明确的 4xx）才包装；
         # 归一器兜底产生的 bad_request（未知异常）原样透传，保持旧语义
         if normalized.cause is not None and type(e).__name__ in (
             "NotFoundError", "BadRequestError", "UnprocessableEntityError",
         ):
-            return LLMBadRequestError(f"请求错误: {msg}")
+            return LLMBadRequestError(f"请求错误: {msg}", **meta)
         if isinstance(e, (RateLimitError, AuthenticationError, APIConnectionError, APIError)):
             # openai 已知族但归一兜底的（如 400/422 状态码）→ 坏请求
-            return LLMBadRequestError(f"请求错误: {msg}")
+            return LLMBadRequestError(f"请求错误: {msg}", **meta)
         return e
 
     def count_tokens(self, text: str) -> int:
