@@ -40,8 +40,6 @@ class TelegramSenderMixin:
                 return self._send_document(message.chat_id, message.file_url or message.content)
             elif message.content_type == ContentType.LOCATION:
                 return self._send_location(message.chat_id, message.content)
-            elif message.content_type == ContentType.CARD:
-                return self._send_text_message(message.chat_id, message.content)
             else:
                 return self._send_text_message(message.chat_id, message.content)
         except Exception as e:

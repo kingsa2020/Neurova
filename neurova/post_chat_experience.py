@@ -274,7 +274,7 @@ class PostChatExperienceMixin:
             if not updates and not observations:
                 continue
             try:
-                service = lib.get_library(pool, owner if pool != lib.POOL_USER else owner)
+                service = lib.get_library(pool, owner)
             except ValueError as route_err:
                 logger.warning("技能账本路由失败（pool=%s owner=%s）: %s", pool, owner, route_err)
                 continue

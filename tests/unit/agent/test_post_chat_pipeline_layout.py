@@ -222,7 +222,7 @@ def testTask8MechanicalMigrationKeepsAst():
         "_get_reflection_trigger_reason": "14070de9a6ecc7fb9171918546a5f2e70ade37344bc598a9ac8ae80c33e5f78a",
         "_turn_structure_key": "9f6ccfd5b70c7318df533af9334de23e0324c5ce5749c55e7453d21a6ca5013d",
         "_step_record_experience": "30de4891194b3d5967e6851700d0b92f10fc2196208ccef403c0c97a2df57e60",
-        "_step_skill_funnel_flush": "05823da2a73cce1fdc41506f5d86558f86fcfe8714e8152703c2bf17a6b3e4a6",
+        "_step_skill_funnel_flush": "995a57dfc4f1b985d254ce8033578339ad97cf709cbb00fb8832c0105e29155a",
         "_step_proactive_question": "cea959bb6eb3bcbd83292f0e7427fabbb3fa72378ad1bc5242481846744dc45a",
         "_step_motivation_observations": "56b22147e54b1c7db62964fc72466059fd8235b4cb4e210407c2b96ed65bc854",
         "_step_record_workflow_experience": "644cd3138c26cf7cf4f02d8054aca264d99497de9a4673f0aaf4313615fc9e60",

@@ -79,14 +79,13 @@ def compositeGainReadout(
     )
 
     gamma = (improverProbe or {}).get("score")
-    gammaState = str((improverProbe or {}).get("state") or "")
     if isinstance(gamma, (int, float)):
         gammaFamily = _family(
             state="measured", value=float(gamma), evidence=dict(improverProbe or {})
         )
     else:
         gammaFamily = _family(
-            state="unmeasured" if gammaState != "passed" else "unmeasured",
+            state="unmeasured",
             reason=str((improverProbe or {}).get("reason") or "配对探针无数值读数"),
         )
 

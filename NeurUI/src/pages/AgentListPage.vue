@@ -451,10 +451,6 @@ const handleMigrationImport = async () => {
     const detail = await _blobErrorDetail(err)
     if (status === 409) {
       message.error(t('agent.migrationConflict', { id: targetId || '?' }))
-    } else if (status === 403) {
-      message.error(detail || t('agent.migrationImportFailed'))
-    } else if (status === 413) {
-      message.error(detail || t('agent.migrationImportFailed'))
     } else {
       message.error(detail || t('agent.migrationImportFailed'))
     }

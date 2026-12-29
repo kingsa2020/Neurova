@@ -82,3 +82,27 @@ def testUnitBudgetGainUsesGenerationTelemetry():
     assert family["state"] == "measured"
     assert family["value"] == 0.1  # 0.2 gain / 2k tokens
     assert family["evidence"]["tokens"] == 2000
+
+
+def testGammaFamilyRemovesNoopConditionalAndStaysUnmeasured():
+    import ast
+    from pathlib import Path
+
+    from neurova.evolution.harnessn import composite_gain
+
+    tree = ast.parse(Path(composite_gain.__file__).read_text(encoding="utf-8"))
+    readoutFunc = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "compositeGainReadout"
+    )
+    noopBranches = [
+        ast.unparse(node)
+        for node in ast.walk(readoutFunc)
+        if isinstance(node, ast.IfExp) and ast.dump(node.body) == ast.dump(node.orelse)
+    ]
+    assert noopBranches == [], f"复合增益不应保留两支同值的三元式：{noopBranches}"
+
+    for state in ("passed", "failed", ""):
+        readout = compositeGainReadout(generations=[], improverProbe={"state": state})
+        assert readout["improver_gamma"]["state"] == "unmeasured"
+        assert readout["improver_gamma"]["value"] is None

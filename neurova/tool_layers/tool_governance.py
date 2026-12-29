@@ -455,11 +455,7 @@ class ToolGovernanceMixin:
 
     #: U4 复验覆盖面：文件写类（路径必须仍在会话工作根内）
     _FINAL_RECHECK_FILE_TOOLS = frozenset({"file_write", "file_create", "file_edit", "file_delete"})
-
-    _FINAL_RECHECK_FILE_TOOLS = frozenset({"file_write", "file_create", "file_edit", "file_delete"})
     #: U4 复验覆盖面：exec 类（命令首段仍须过 command_segments 白名单）
-    _FINAL_RECHECK_EXEC_TOOLS = frozenset({"exec_command", "computer_shell"})
-
     _FINAL_RECHECK_EXEC_TOOLS = frozenset({"exec_command", "computer_shell"})
     #: U4 复验覆盖面：ssh 类（目标 host 在凭据桶已有条目）
     _FINAL_RECHECK_SSH_TOOLS = frozenset({"computer_ssh_exec"})

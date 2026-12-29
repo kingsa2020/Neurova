@@ -330,8 +330,6 @@ class ChannelAdapter(ABC):
         for key, value in updates.items():
             if hasattr(self.config, key):
                 setattr(self.config, key, value)
-            elif key in self.config.extra:
-                self.config.extra[key] = value
             else:
                 self.config.extra[key] = value
 
