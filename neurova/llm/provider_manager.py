@@ -81,7 +81,12 @@ from typing import Any, Dict, List, Optional
 from neurova.core.logger import get_logger
 from neurova.core.module_system import Module
 from neurova.llm.presets import LLMPresetRegistry, ModelPreset, get_preset_registry
-from neurova.llm.providers.secret_store_clean import SecretStore, decrypt_api_key, encrypt_api_key
+from neurova.llm.providers.secret_store_clean import (
+    SecretStore,
+    decrypt_api_key,
+    encrypt_api_key,
+    get_master_key,
+)
 from pydantic import BaseModel, ValidationError
 from neurova.llm.providers.types import (
     ConnectionResult,
@@ -99,6 +104,31 @@ from neurova.llm.provider_advanced_config import (
 
 
 logger = get_logger(__name__)
+
+
+def _decryptProviderSecret(
+    ciphertext: Any, masterKey: Optional[str] = None
+) -> tuple[str, bool]:
+    """解密 provider/credential 密文，返回 ``(明文, 是否由旧空口令密文迁移)``。
+
+    P1-4 单一主密钥口径：优先用 ``get_master_key()``（NEUROVA_MASTER_KEY）解密；
+    若主密钥非空但解不开，再尝试历史空口令（仅用于读取存量密文并标记迁移，
+    调用方负责重新加密落盘）。主密钥错误/密文损坏时原样抛出主错误，绝不
+    静默回落成空 key。
+    """
+    if masterKey is None:
+        masterKey = get_master_key()
+    if not ciphertext:
+        return "", False
+    try:
+        return decrypt_api_key(ciphertext, master_key=masterKey), False
+    except Exception as primaryError:
+        if masterKey:
+            try:
+                return decrypt_api_key(ciphertext, master_key=""), True
+            except Exception:
+                pass
+        raise primaryError
 
 # 免 API Key 的服务商(免费网关内置定义):无 key 时发现/筛选仍须放行
 KEYLESS_PROVIDER_IDS: frozenset = frozenset({"opencode", "kilo-code"})
@@ -242,7 +272,9 @@ class ProviderCredential:
     def to_dict(self, encrypt: bool = False) -> Dict[str, Any]:
         payload = asdict(self)
         if encrypt and self.api_key:
-            payload["encrypted_api_key"] = encrypt_api_key(self.api_key)
+            payload["encrypted_api_key"] = encrypt_api_key(
+                self.api_key, master_key=get_master_key()
+            )
             payload["api_key"] = None
         return payload
 
@@ -251,7 +283,13 @@ class ProviderCredential:
         fields_in = dict(data or {})
         if decrypt and fields_in.get("encrypted_api_key"):
             try:
-                fields_in["api_key"] = decrypt_api_key(fields_in["encrypted_api_key"])
+                plaintext, migrated = _decryptProviderSecret(fields_in["encrypted_api_key"])
+                fields_in["api_key"] = plaintext
+                if migrated:
+                    logger.warning(
+                        "凭据 %s 为旧空口令密文，已解码（保存时将按 NEUROVA_MASTER_KEY 重加密）",
+                        fields_in.get("credential_id"),
+                    )
             except Exception as e:  # noqa: BLE001
                 logger.error("Failed to decrypt credential %s: %s", fields_in.get("credential_id"), e)
         fields_in.pop("encrypted_api_key", None)
@@ -397,7 +435,9 @@ class ProviderConfig:
         if encrypt:
             configPayload["credentials"] = [c.to_dict(encrypt=True) for c in (self.credentials or [])]
             if self.api_key:
-                configPayload["encrypted_api_key"] = encrypt_api_key(self.api_key)
+                configPayload["encrypted_api_key"] = encrypt_api_key(
+                    self.api_key, master_key=get_master_key()
+                )
                 configPayload["api_key"] = None
         # 移除内部字段
         for key in [
@@ -427,7 +467,15 @@ class ProviderConfig:
         providerConfigFields = data.copy()
         if decrypt and providerConfigFields.get("encrypted_api_key"):
             try:
-                providerConfigFields["api_key"] = decrypt_api_key(providerConfigFields["encrypted_api_key"])
+                plaintext, migrated = _decryptProviderSecret(
+                    providerConfigFields["encrypted_api_key"]
+                )
+                providerConfigFields["api_key"] = plaintext
+                if migrated:
+                    logger.warning(
+                        "Provider %s 为旧空口令密文，已解码（保存时将按 NEUROVA_MASTER_KEY 重加密）",
+                        providerConfigFields.get("name", "unknown"),
+                    )
                 logger.info("Decrypted API key for provider %s", providerConfigFields.get('name', 'unknown'))
             except Exception as e:
                 # 使用 ERROR 级别(原为 WARNING):解密失败意味着 LLM 链路会瘫痪,
@@ -478,15 +526,22 @@ def assertProviderBaseUrlAllowed(baseUrl: str) -> None:
     assert_public_url(url)
 
 
-def _decryptProviderConfigs(providerEntries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """启动期批量解密 provider/credential 密文（并行 PBKDF2）。
+def _decryptProviderConfigsWithReport(
+    providerEntries: List[Dict[str, Any]], masterKey: Optional[str] = None
+) -> tuple[List[Dict[str, Any]], int]:
+    """启动期批量解密 provider/credential 密文（并行 PBKDF2），返回 (entries, 迁移条数)。
 
     每个 enc:v2 密文有独立随机 salt，必须各自做 20 万次 PBKDF2 派生；串行
     25 个密文实测 1.76s。hashlib.pbkdf2_hmac 在 C 层释放 GIL，按密文数开
     线程并发可把核心装配这一段压到 ~0.4s。结果/失败日志按输入顺序落回，
     与逐条 `ProviderConfig.from_dict(decrypt=True)` 的错误口径一致：
     单条解密失败只记 ERROR，不阻断其余 provider 加载。
+
+    P1-4：主密钥统一取 ``get_master_key()``；主密钥配置下仍能读出的旧空口令
+    密文计入迁移条数，由 ``_load_config`` 立即重写为配置主密钥密文。
     """
+    if masterKey is None:
+        masterKey = get_master_key()
     entries: List[Dict[str, Any]] = []
     jobs: List[tuple] = []
     for index, raw in enumerate(providerEntries or []):
@@ -514,20 +569,22 @@ def _decryptProviderConfigs(providerEntries: List[Dict[str, Any]]) -> List[Dict[
                         cred["encrypted_api_key"],
                     ))
     if not jobs:
-        return entries
+        return entries, 0
 
     def _decryptOne(job: tuple) -> tuple:
         try:
-            return job, decrypt_api_key(job[4]), None
+            plaintext, migrated = _decryptProviderSecret(job[4], masterKey)
+            return job, plaintext, migrated, None
         except Exception as exc:  # noqa: BLE001 - 单条失败不阻断整份配置加载
-            return job, None, exc
+            return job, None, False, exc
 
     with ThreadPoolExecutor(
         max_workers=max(1, min(8, len(jobs))), thread_name_prefix="provider-decrypt"
     ) as pool:
         outcomes = list(pool.map(_decryptOne, jobs))
 
-    for job, plaintext, error in outcomes:
+    migratedCount = 0
+    for job, plaintext, migrated, error in outcomes:
         kind, providerIndex, credIndex, label, _cipher = job
         if error is not None:
             if kind == "provider":
@@ -543,8 +600,28 @@ def _decryptProviderConfigs(providerEntries: List[Dict[str, Any]]) -> List[Dict[
             else entries[providerIndex]["credentials"][credIndex]
         )
         target["api_key"] = plaintext
+        if migrated:
+            migratedCount += 1
         if kind == "provider":
             logger.info("Decrypted API key for provider %s", label)
+    if not masterKey:
+        # P1-4 启动自检：未配置主密钥仍在用空口令派生密钥时点名告警
+        logger.warning(
+            "NEUROVA_MASTER_KEY 未配置：providers.json 中 %d 条密文按空口令派生密钥加密；"
+            "配置主密钥并重启后将自动迁移",
+            len(jobs),
+        )
+    elif migratedCount:
+        logger.info(
+            "检测到 %d 条旧空口令密文，将在本次加载后按 NEUROVA_MASTER_KEY 重加密",
+            migratedCount,
+        )
+    return entries, migratedCount
+
+
+def _decryptProviderConfigs(providerEntries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """兼容入口：批量解密并丢弃迁移计数（启动路径用带报告版本）。"""
+    entries, _ = _decryptProviderConfigsWithReport(providerEntries)
     return entries
 
 
@@ -627,9 +704,10 @@ class LLMProviderManager(Module):
             with open(self._config_path, "r", encoding="utf-8") as f:
                 configPayload = json.load(f)
 
-            for provider_data in _decryptProviderConfigs(
+            decryptedEntries, migratedSecrets = _decryptProviderConfigsWithReport(
                 configPayload.get("providers", [])
-            ):
+            )
+            for provider_data in decryptedEntries:
                 provider = ProviderConfig.from_dict(provider_data, decrypt=False)
                 self._providers[provider.id] = provider
 
@@ -637,6 +715,13 @@ class LLMProviderManager(Module):
             logger.info("Loaded %s providers from %s", len(self._providers), self._config_path)
             # 存量配置补内置定义(仅缺失 id;覆盖在用户保存时持久化)
             self._merge_builtin_providers_if_missing()
+            if migratedSecrets > 0:
+                # P1-4：迁移旧空口令密文 → 配置主密钥（同一次加载内落盘，重启即完成）
+                self._save_config()
+                logger.info(
+                    "Migrated %s legacy provider secret(s) to NEUROVA_MASTER_KEY",
+                    migratedSecrets,
+                )
         except Exception as e:
             # 配置文件损坏(半截 JSON/格式漂移)时,先转存原始字节再重建。
             # 绝不允许无备份覆盖:2026-09-05 事故中此处曾用内置种子直接

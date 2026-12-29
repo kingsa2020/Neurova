@@ -110,6 +110,15 @@ def _coerce_master(master_key: Any) -> str:
     return str(master_key)
 
 
+def get_master_key() -> str:
+    """全仓唯一主密钥读取入口：NEUROVA_MASTER_KEY（未配置返回空串）。
+
+    Provider 配置加密（providers.json）与全局密钥库单例必须共用这一处读取，
+    不得各自读环境变量或各自派生（R6 单一事实源）。
+    """
+    return _coerce_master(config.get("NEUROVA_MASTER_KEY", ""))
+
+
 def _derive_key_simple(master_key: str = "", salt: bytes = b"") -> bytes:
     mk = _coerce_master(master_key).encode("utf-8")
     hk = hashlib.sha256()
@@ -1097,7 +1106,7 @@ def get_secret_store() -> SecretStore:
     global _singleton
     with _singleton_lock:
         if _singleton is None:
-            mk = config.get("NEUROVA_MASTER_KEY", "")
+            mk = get_master_key()
             path = config.get("NEUROVA_SECRETS_PATH") or _defaultSecretsPath()
             # P2-22 收尾：首次构建时把旧单文件库一次性迁入 default 桶（幂等、fail-soft）
             path = migrateLegacyFileStore(path, masterKey=mk)

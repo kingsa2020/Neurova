@@ -21,6 +21,19 @@ from neurova.core.trigger_rate_limiter import TriggerRateLimiter  # noqa: E402
 _WEBHOOK_RATE_LIMITERS: Dict[str, TriggerRateLimiter] = {}
 
 
+def _decryptTriggerSecret(encrypted: str) -> str:
+    """解密触发器 secret：主密钥优先，旧空口令密文只读兼容（P1-4 同根因收口）。"""
+    from neurova.llm.providers.secret_store_clean import decrypt_api_key, get_master_key
+
+    masterKey = get_master_key()
+    try:
+        return decrypt_api_key(encrypted, master_key=masterKey)
+    except Exception:
+        if masterKey:
+            return decrypt_api_key(encrypted, master_key="")
+        raise
+
+
 def _webhook_ingress_deps() -> Dict[str, Any]:
     """装配 webhook_ingress 默认 deps（trigger/workflow 加载 + 解密 + 执行）。
 
@@ -29,7 +42,6 @@ def _webhook_ingress_deps() -> Dict[str, Any]:
     from neurova.api.endpoints import neurflow_api as api
 
     from neurova.core.trigger_rate_limiter import TriggerRateLimiter
-    from neurova.llm.providers.secret_store_clean import decrypt_api_key
     from neurova.collaboration.neurflow.models import WorkflowStatus
 
     def load_trigger(tid: str):
@@ -61,7 +73,7 @@ def _webhook_ingress_deps() -> Dict[str, Any]:
     return {
         "load_trigger": load_trigger,
         "load_published_workflow": load_published_workflow,
-        "decrypt_secret": decrypt_api_key,
+        "decrypt_secret": _decryptTriggerSecret,
         "run_workflow": run_workflow,
         "rate_limiter_for": rate_limiter_for,
     }
@@ -180,7 +192,7 @@ async def create_workflow_trigger(
 
     import secrets as _secrets
 
-    from neurova.llm.providers.secret_store_clean import encrypt_api_key
+    from neurova.llm.providers.secret_store_clean import encrypt_api_key, get_master_key
 
     storage = api._get_storage()
     if not api._owned_workflow_or_404(storage, workflow_id, current_user):
@@ -199,7 +211,7 @@ async def create_workflow_trigger(
 
     if trigger_type == TriggerType.WEBHOOK:
         secret_plain = _secrets.token_urlsafe(32)
-        secret_encrypted = encrypt_api_key(secret_plain)
+        secret_encrypted = encrypt_api_key(secret_plain, master_key=get_master_key())
         secret_hash = api.NeurflowStorage.hash_trigger_secret(secret_plain)
     elif trigger_type == TriggerType.CRON:
         cron_expr = (body.config or {}).get("cron")

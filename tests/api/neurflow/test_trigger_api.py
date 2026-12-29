@@ -75,6 +75,24 @@ class TestTriggerCRUDApi:
         assert data.get("secret")
         assert data["trigger"]["secret_encrypted"] is None  # 不回显密文
 
+    def test_webhook_trigger_secret_uses_configured_master_key(self, client, monkeypatch):
+        """P1-4 同根因：触发器 secret 也必须用 NEUROVA_MASTER_KEY 加密。"""
+        from neurova.api.endpoints import neurflow_api
+        from neurova.llm.providers.secret_store_clean import decrypt_api_key
+
+        masterKey = "trigger-master-key-2026"
+        monkeypatch.setenv("NEUROVA_MASTER_KEY", masterKey)
+        r = client.post("/workflows/wf_api/triggers", json={"type": "webhook"})
+        assert r.status_code == 200
+        data = r.json().get("data", r.json())
+        secret = data.get("secret")
+        triggerId = data["trigger"]["id"]
+        trigger = neurflow_api._get_storage().get_trigger(triggerId)
+        cipher = trigger.secret_encrypted
+        assert decrypt_api_key(cipher, master_key=masterKey) == secret
+        with pytest.raises(Exception):
+            decrypt_api_key(cipher)
+
     def test_create_cron_trigger(self, client):
         r = client.post(
             "/workflows/wf_api/triggers",
