@@ -112,6 +112,27 @@ class TestMobilePairingAPI:
         assert len(devices) == 1
         assert devices[0]["device_name"] == "Pixel 8"
 
+    def test_confirm_persists_device_name_and_type_from_body(self, client):
+        """P2-9：confirm 的 device_name/device_type 必须落进在册注册表，平台不得恒为 mobile"""
+        gen_resp = client.post(
+            "/mobile/pairing/generate",
+            json={"agent_id": "Yiling"},
+        )
+        code = gen_resp.json()["code"]
+
+        confirm_resp = client.post(
+            "/mobile/pairing/confirm",
+            json={"code": code, "device_name": "HUAWEI Mate 70", "device_type": "harmony"},
+        )
+        assert confirm_resp.status_code == 200, confirm_resp.text
+
+        list_resp = client.get("/mobile/pairing/list")
+        assert list_resp.status_code == 200
+        devices = list_resp.json()["data"]["devices"]
+        assert len(devices) == 1
+        assert devices[0]["device_name"] == "HUAWEI Mate 70"
+        assert devices[0]["device_type"] == "harmony"
+
     def test_revoke_pairing_endpoint(self, client):
         """DELETE /mobile/pairing/{pairing_id} 解除配对"""
         gen_resp = client.post(

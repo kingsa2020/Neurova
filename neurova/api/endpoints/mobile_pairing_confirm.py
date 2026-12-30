@@ -54,6 +54,7 @@ class ConfirmPairingRequest(BaseModel):
     ref: Optional[str] = Field(default=None, description="二维码里的 ref")
     code: Optional[str] = Field(default=None, description="手输的 6 位配对码")
     device_name: Optional[str] = Field(default=None, description="设备名称")
+    device_type: Optional[str] = Field(default=None, description="设备类型/平台（harmony/android 等）")
     device_id: Optional[str] = Field(default=None, description="设备 ID")
 
 
@@ -151,7 +152,9 @@ async def confirm_pairing(request: Request, body: ConfirmPairingRequest):
     # 确认配对
     pairing["status"] = "confirmed"
     pairing["confirmed_at"] = time.time()
-    pairing["device_name"] = body.device_name or pairing.get("device_name", "Unknown Device")
+    pairing["device_name"] = body.device_name or pairing.get("device_name") or "Unknown Device"
+    # 设备类型以确认请求为准（平台归属：harmony/android）；缺省沿用发码记录/回落 mobile
+    pairing["device_type"] = body.device_type or pairing.get("device_type") or "mobile"
     pairing["device_id"] = body.device_id
 
     # 设备身份：长期密钥只在这一次回出，库里存它的摘要（§4.7）
@@ -161,7 +164,7 @@ async def confirm_pairing(request: Request, body: ConfirmPairingRequest):
         pairingId=pairing["pairing_id"],
         userId=pairing["user_id"],
         deviceName=pairing["device_name"],
-        deviceType=pairing.get("device_type", "mobile"),
+        deviceType=pairing["device_type"],
         deviceId=body.device_id or "",
         deviceSecret=deviceSecret,
     )

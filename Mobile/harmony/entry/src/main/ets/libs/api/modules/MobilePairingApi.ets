@@ -11,7 +11,7 @@
  * 在模块边界归一为 ApiResponse，并把 snake_case 映射为前端 camelCase 契约。
  */
 import { HttpClient } from '../HttpClient';
-import { ApiResponse, PairingInfo, PairingConfirm, PairingConfirmed, PairingResolved, PairingRefresh, PairingRefreshed } from '../../types';
+import type { ApiResponse, PairingInfo, PairingConfirm, PairingConfirmed, PairingResolved, PairingRefresh, PairingRefreshed } from '../../types';
 
 /** 生成配对码请求体 */
 export interface PairingGenerateRequest {
@@ -22,6 +22,14 @@ export interface PairingGenerateRequest {
 /** 凭一次性 ref 换取回连地址请求体 */
 export interface PairingResolveRequest {
   ref: string;
+}
+
+/** 确认配对请求体（后端 ConfirmPairingRequest 为 snake_case：device_name/device_type） */
+export interface PairingConfirmRequest {
+  ref?: string;
+  code?: string;
+  device_name: string;
+  device_type: string;
 }
 
 /** 接入凭证续签请求体（后端 RefreshPairingRequest 为 snake_case） */
@@ -129,7 +137,19 @@ export class MobilePairingApi {
 
   /** 确认配对（POST /mobile/pairing/confirm）：裸响应在边界归一 */
   async confirm(form: PairingConfirm): Promise<ApiResponse<PairingConfirmed>> {
-    const res = await this.client.post<Object>('/mobile/pairing/confirm', form);
+    // 后端 ConfirmPairingRequest 字段为 device_name/device_type（pydantic 忽略未知字段）；
+    // 驼峰直传会丢设备名并让平台回落 mobile（审计 P2-9）
+    const body: PairingConfirmRequest = {
+      device_name: form.deviceName,
+      device_type: form.deviceType,
+    };
+    if (form.ref !== undefined && form.ref.length > 0) {
+      body.ref = form.ref;
+    }
+    if (form.code !== undefined && form.code.length > 0) {
+      body.code = form.code;
+    }
+    const res = await this.client.post<Object>('/mobile/pairing/confirm', body);
     return asConfirmed(res);
   }
 

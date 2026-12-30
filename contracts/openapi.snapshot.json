@@ -4000,6 +4000,18 @@
               "description": "设备名称",
               "title": "Device Name"
             },
+            "device_type": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "设备类型/平台（harmony/android 等）",
+              "title": "Device Type"
+            },
             "ref": {
               "anyOf": [
                 {
