@@ -7,7 +7,7 @@ Agent 技能管理器
 import asyncio
 
 from neurova.core.logger import get_logger
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 logger = get_logger(__name__)
 
@@ -168,33 +168,6 @@ class AgentSkillManager:
 
         logger.info("Task analysis completed, found %s skills needed", len(analysis.get('skills_needed', [])))
         return analysis
-
-    def search_skill(
-        self,
-        skill_name: str,
-        markets: Optional[List[str]] = None,
-        limit_per_market: int = 5,
-    ) -> List[Dict[str, Any]]:
-        """搜索技能 — 同步调用下游 searcher
-
-        ADR 0012 修复:
-        - 下游 market searcher 的批量搜索方法是同步的（改为同步调用）
-        - 真实签名: search_all_markets(query, limit_per_market=10, markets=None)
-        - markets/limit_per_market 按真实契约透传（markets=None 表示全部已注册源）
-        """
-        logger.info("Agent %s searching for skill: %s", self.agent_id, skill_name)
-
-        if not self.searcher:
-            return []
-
-        results = self.searcher.search_all_markets(
-            skill_name,
-            limit_per_market=limit_per_market,
-            markets=markets,
-        )
-
-        logger.info("Found %s results for skill: %s", len(results), skill_name)
-        return results
 
     def get_skill_status(self) -> Dict[str, Any]:
         """获取技能状态"""

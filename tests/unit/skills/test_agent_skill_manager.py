@@ -13,25 +13,14 @@ import os
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 
 from neurova.skills.agent_skill_manager import AgentSkillManager
-from neurova.skills.market_searcher import SearchResult
 from neurova.skills.skill_need_analyzer import SkillNeedAnalyzer, SkillAcquisitionResult
 
 
 class _ContractSearcher:
-    """按 SkillMarketSearcher.search_all_markets 真实签名记录调用（非 MagicMock 替身）"""
+    """get_skill_status 仅消费 list_markets（search_skill 已按 P2-6/R8 退役）"""
 
     def __init__(self):
-        self.results = []
         self.markets = [{"name": "github"}, {"name": "clawhub"}]
-        self.search_calls = []
-
-    def search_all_markets(self, query, limit_per_market=10, markets=None):
-        self.search_calls.append({
-            "query": query,
-            "limit_per_market": limit_per_market,
-            "markets": markets,
-        })
-        return list(self.results)
 
     def list_markets(self):
         return list(self.markets)
@@ -94,52 +83,13 @@ class TestAgentSkillManager(unittest.TestCase):
         self.assertIn("skills_needed", result)
         self.assertTrue(self.mock_analyzer.analyze_and_acquire.called)
 
-    def test_search_skill_in_markets(self):
-        """测试在市场中搜索技能"""
-        # 真实签名契约替身返回搜索结果
-        self.contract_searcher.results = [
-            SearchResult(skill_name="test/skill1", description="Skill 1", market="github", url="https://example.com/1"),
-            SearchResult(skill_name="test/skill2", description="Skill 2", market="clawhub", url="https://example.com/2"),
-        ]
-
-        # 执行搜索
-        results = self.manager.search_skill("calculator", markets=["github"], limit_per_market=10)
-
-        # 验证
-        self.assertEqual(len(results), 2)
-        self.assertEqual(results[0].skill_name, "test/skill1")
-        self.assertEqual(results[1].skill_name, "test/skill2")
-        self.assertEqual(self.contract_searcher.search_calls, [{
-            "query": "calculator",
-            "limit_per_market": 10,
-            "markets": ["github"],
-        }])
-
-    def test_search_skill_in_markets_with_market_filter(self):
-        """测试在指定市场中搜索技能"""
-        self.contract_searcher.results = [
-            SearchResult(skill_name="test/skill1", description="Skill 1", market="github", url="https://example.com/skill1"),
-        ]
-
-        results = self.manager.search_skill(
-            "calculator",
-            markets=["github"],
-            limit_per_market=5,
-        )
-
-        self.assertEqual(len(results), 1)
-        self.assertEqual(self.contract_searcher.search_calls, [{
-            "query": "calculator",
-            "limit_per_market": 5,
-            "markets": ["github"],
-        }])
-
     def test_retired_methods_are_gone(self):
-        """审计 §3.4-9：acquire_skill / suggest_skills_for_task 生产零调用，
-        已方法级退役——不许悄悄复活（复活即回到"测试以 inspect 断言引用"
+        """审计 §3.4-9 与 P2-6：acquire_skill / suggest_skills_for_task / search_skill
+        生产零调用，已方法级退役——不许悄悄复活（复活即回到"测试以 inspect 断言引用"
         的死码形态）。"""
         self.assertFalse(hasattr(self.manager, "acquire_skill"))
         self.assertFalse(hasattr(self.manager, "suggest_skills_for_task"))
+        self.assertFalse(hasattr(self.manager, "search_skill"))
 
     def test_get_skill_status(self):
         """测试获取技能状态"""

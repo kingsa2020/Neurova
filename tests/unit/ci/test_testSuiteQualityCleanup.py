@@ -7,8 +7,8 @@
    tests/core 清空后从遗留目录迁移清单移除。
 2. tests/integration/test_live_conversation.py 打显式 integration_live marker，
    默认跳过（不依赖宿主机是否启动后端），且每个用例有真实断言、不再返回值。
-3. AgentSkillManager.search_skill 按 SkillMarketSearcher.search_all_markets 真实签名
-   转发 limit_per_market/markets；对应单测使用真实签名契约替身而非 MagicMock。
+3. AgentSkillManager.search_skill 生产零调用（P2-6），按 R8 退役（不得复活），
+   对应单测与架构守卫只保留退役判据。
 """
 
 from __future__ import annotations
@@ -99,32 +99,26 @@ def test_liveConversationIsSkippedByDefaultWithoutHostBackend():
     )
 
 
-def test_agentSkillSearchContractUsesRealSignature():
+def test_agentSkillSearchIsRetired():
+    from neurova.skills.agent_skill_manager import AgentSkillManager
+
+    assert not hasattr(AgentSkillManager, "search_skill"), (
+        "search_skill 已按 P2-6/R8 退役，不得重新出现"
+    )
     production = (ROOT / "neurova" / "skills" / "agent_skill_manager.py").read_text(
         encoding="utf-8"
     )
-    assert "limit_per_market=limit_per_market" in production, (
-        "search_skill 未按真实签名转发 limit_per_market"
-    )
-    assert "markets=markets" in production, "search_skill 未按真实签名转发 markets"
-    assert "limit=limit_per_market" not in production, (
-        "search_skill 仍以非法关键字 limit= 调用 search_all_markets"
-    )
+    assert "def search_skill(" not in production
+    assert "search_all_markets" not in production
 
     skill_test = (ROOT / "tests" / "unit" / "skills" / "test_agent_skill_manager.py").read_text(
         encoding="utf-8"
     )
-    assert "MagicMock(spec=SkillMarketSearcher)" not in skill_test, (
-        "search_skill 测试仍用 MagicMock 固化错误下游契约"
-    )
-    assert (
-        "def search_all_markets(self, query, limit_per_market=10, markets=None)"
-        in skill_test
-    ), "测试替身未声明真实 search_all_markets 签名"
+    assert "test_search_skill" not in skill_test
+    assert 'hasattr(self.manager, "search_skill")' in skill_test
 
     architecture_test = (
         ROOT / "tests" / "unit" / "skills" / "test_skill_import_architecture.py"
     ).read_text(encoding="utf-8")
-    assert 'assert "markets=" not in source' not in architecture_test, (
-        "旧契约守卫仍禁止真实存在的 markets 参数"
-    )
+    assert "AgentSkillManager.search_skill" not in architecture_test
+    assert "test_search_skill_retired" in architecture_test

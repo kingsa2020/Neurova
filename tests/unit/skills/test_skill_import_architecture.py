@@ -164,38 +164,15 @@ class TestChatPipelineAsyncFixed:
 # ══════════════════════════════════════════════════════════════════
 
 class TestAgentSkillManagerSignatureFixed:
-    """验证 acquire_skill/search_skill 的调用签名与下游真实 Interface 匹配。"""
+    """验证 AgentSkillManager 零消费方法退役后不得复活。"""
 
-    def test_search_skill_does_not_await_sync_method(self):
-        """search_skill 不应用 await 调用同步方法 search_all_markets。"""
+    def test_search_skill_retired(self):
+        """search_skill 生产零调用（P2-6），按 R8 退役——钉住不复活。"""
         from neurova.skills.agent_skill_manager import AgentSkillManager
 
-        source = inspect.getsource(AgentSkillManager.search_skill)
-        # search_all_markets 是同步方法，不应被 await
-        if "search_all_markets" in source:
-            line_with_await = [l for l in source.split("\n") if "search_all_markets" in l and "await" in l]
-            assert len(line_with_await) == 0, (
-                f"search_all_markets 是同步方法，不应 await — 当前: {line_with_await}"
-            )
-
-    def test_search_skill_no_invalid_params(self):
-        """search_skill 必须按 search_all_markets 真实签名转发参数。"""
-        from neurova.skills.agent_skill_manager import AgentSkillManager
-        from neurova.skills.market_searcher import SkillMarketSearcher
-
-        params = inspect.signature(SkillMarketSearcher.search_all_markets).parameters
-        assert "limit_per_market" in params, "真实 search_all_markets 无 limit_per_market 参数"
-        assert "markets" in params, "真实 search_all_markets 无 markets 参数"
-
-        source = inspect.getsource(AgentSkillManager.search_skill)
-        if "search_all_markets" in source:
-            assert "limit_per_market=limit_per_market" in source, (
-                "search_skill 未转发 limit_per_market"
-            )
-            assert "markets=markets" in source, "search_skill 未转发 markets"
-            assert "limit=limit_per_market" not in source, (
-                "search_all_markets 无 limit 关键字参数"
-            )
+        assert not hasattr(AgentSkillManager, "search_skill"), (
+            "search_skill 已按 P2-6/R8 退役，不得重新出现"
+        )
 
     def test_acquire_skill_retired(self):
         """acquire_skill 生产零调用，已随审计 §3.4-9 方法级退役——钉住不复活。

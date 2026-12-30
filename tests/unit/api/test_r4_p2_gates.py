@@ -461,6 +461,7 @@ def test_agent_skill_manager_retired_methods():
 
     assert not hasattr(AgentSkillManager, "acquire_skill")
     assert not hasattr(AgentSkillManager, "suggest_skills_for_task")
+    assert not hasattr(AgentSkillManager, "search_skill")
 
 
 # ── §3.4-11 计算节点属主/管理员门 ────────────────────────────────────────
