@@ -7944,7 +7944,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Agent ID",
+              "description": "Agent ID（与 query agent_id 二选一；同时传且不一致返回 400）",
               "title": "Agent Id"
             },
             "markdown": {

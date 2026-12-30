@@ -9,17 +9,11 @@
 
 from typing import Optional
 
-from fastapi import Depends, Query, Request
+from fastapi import Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user_or_default
 from neurova.interfaces.api_standard import success_response
-from neurova.security.audit_logger import (
-    AuditEventType,
-    AuditLogEntry,
-    AuditLogger,
-    AuditSeverity,
-)
 
 from .base import _get_request_id, get_memory_manager, logger, router
 
@@ -31,7 +25,21 @@ class ImportMarkdownRequest(BaseModel):
     strict_version: bool = Field(
         False, description="严格版本校验：基准 updated_at 不一致时记冲突不覆盖"
     )
-    agent_id: Optional[str] = Field(None, description="Agent ID")
+    agent_id: Optional[str] = Field(
+        None, description="Agent ID（与 query agent_id 二选一；同时传且不一致返回 400）"
+    )
+
+
+def _resolveAgentId(queryAgentId: Optional[str], bodyAgentId: Optional[str]) -> Optional[str]:
+    """统一 agent_id 权威：query/body 二选一，同时传且不一致显式 400。"""
+    query = str(queryAgentId).strip() if queryAgentId else ""
+    body = str(bodyAgentId).strip() if bodyAgentId else ""
+    if query and body and query != body:
+        raise HTTPException(
+            status_code=400,
+            detail=f"agent_id 冲突：query={query!r} 与 body={body!r} 不一致，请只传一处",
+        )
+    return query or body or None
 
 
 def _get_exporter(manager):
@@ -49,15 +57,15 @@ async def export_memory_markdown(
     user: dict = Depends(get_current_user_or_default),
 ):
     """把当前 Agent 的记忆导出为人类可读的 Markdown，供前端查看/编辑。"""
-    _get_request_id(request)
-    manager = get_memory_manager(agent_id, user)
+    request_id = _get_request_id(request)
+    manager = get_memory_manager(_resolveAgentId(agent_id, None), user)
     exporter = _get_exporter(manager)
     markdown = exporter.export_markdown(category=category, limit=limit)
 
     return success_response(
         data={"markdown": markdown},
         message="导出成功",
-        request_id=_get_request_id(request),
+        request_id=request_id,
     )
 
 
@@ -75,21 +83,29 @@ async def import_memory_markdown(
     - strict_version=True 时检测并发修改冲突（updated_at 不一致 → conflicts）
     """
     request_id = _get_request_id(request)
-    manager = get_memory_manager(agent_id, user)
+    resolvedAgentId = _resolveAgentId(agent_id, body.agent_id)
+    manager = get_memory_manager(resolvedAgentId, user)
     exporter = _get_exporter(manager)
 
     plan = exporter.parse_edited_markdown(body.markdown)
     stats = exporter.apply(plan, manager=manager, strict_version=body.strict_version)
 
     try:
-        AuditLogger().log(
+        from neurova.security.audit_logger import (
+            AuditEventType,
+            AuditLogEntry,
+            AuditSeverity,
+            get_audit_logger,
+        )
+
+        get_audit_logger().log(
             AuditLogEntry(
                 event_type=AuditEventType.DATA_ACCESS,
                 severity=AuditSeverity.LOW,
                 user_id=str((user or {}).get("user_id", "") or ""),
                 action="memory_markdown_import",
                 details={
-                    "agent_id": agent_id or "default",
+                    "agent_id": resolvedAgentId or "default",
                     **stats,
                 },
             )

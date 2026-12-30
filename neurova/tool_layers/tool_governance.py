@@ -894,8 +894,8 @@ class ToolGovernanceMixin:
             from neurova.security.audit_logger import (
                 AuditEventType,
                 AuditLogEntry,
-                AuditLogger,
                 AuditSeverity,
+                get_audit_logger,
             )
 
             decision = governance_info.get("decision", "unknown")
@@ -907,7 +907,7 @@ class ToolGovernanceMixin:
                 "ask": AuditSeverity.MEDIUM,
                 "allow": AuditSeverity.LOW,
             }.get(decision, AuditSeverity.MEDIUM)
-            AuditLogger().log(
+            get_audit_logger().log(
                 AuditLogEntry(
                     event_type=(
                         AuditEventType.TOOL_EXECUTION

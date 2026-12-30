@@ -93,3 +93,22 @@ def testLegacyApprovalManagerInjectionStillReachesMixin(monkeypatch):
     monkeypatch.setattr(tool_executor_impl, "_get_approval_manager", lambda: marker)
     executor = ToolExecutor.__new__(ToolExecutor)
     assert executor._get_approval_manager() is marker
+
+
+def testGovernanceAuditUsesSharedAuditLoggerSingleton(monkeypatch):
+    from unittest.mock import MagicMock
+
+    executor = ToolExecutor.__new__(ToolExecutor)
+    executor._agent = None
+    executor._agent_identity = lambda: ("u1", "default")
+    fake_logger = MagicMock()
+    monkeypatch.setattr(
+        "neurova.security.audit_logger.get_audit_logger",
+        lambda *args, **kwargs: fake_logger,
+    )
+
+    executor._audit_governance("demo_tool", {"decision": "deny"}, {"x": 1})
+
+    fake_logger.log.assert_called_once()
+    entry = fake_logger.log.call_args[0][0]
+    assert entry.action == "governance:deny"
