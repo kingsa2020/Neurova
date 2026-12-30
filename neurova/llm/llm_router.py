@@ -359,15 +359,13 @@ def _infer_capabilities(model_name: str) -> List[ModelCapability]:
 
 # 上下文窗口查询的保守默认（完全未知模型：宁可早压缩不可撑爆 prompt）
 _UNKNOWN_MODEL_WINDOW = 16_000
-# provider 元数据的占位哨兵（ModelInfo 默认值，视为"未知"）
-_PLACEHOLDER_WINDOW = 4096
 
 
 def resolve_model_context_window(model_name: str) -> int:
     """模型上下文窗口统一查询（llmrouter 层单一来源，2026-09-10）。
 
     优先级：
-    1. provider.model_metadata（服务商发现/文档维护的真实值；4096 占位视为未知）
+    1. provider.model_metadata（服务商发现/文档维护的真实值；未明确来源的 4096 占位视为未知）
     2. capability_detector.MODEL_PRESETS（族级预埋档案）
     3. model_limits.MODEL_CONTEXT_WINDOWS（服务商文档精确表）
     4. 保守默认 16000
@@ -377,6 +375,8 @@ def resolve_model_context_window(model_name: str) -> int:
     从未被查询，实际恒走过时静态表。本入口修复断链并收敛全部窗口知识源。
     全程异常保护：任何源失败静默落到下一优先级。
     """
+    from neurova.llm.model_metadata import metadataContextWindow
+
     needle = (model_name or "").strip().lower()
     if not needle:
         return _UNKNOWN_MODEL_WINDOW
@@ -395,8 +395,8 @@ def resolve_model_context_window(model_name: str) -> int:
                 if not isinstance(meta, dict):
                     continue
                 if needle and str(mid).lower() in needle:
-                    window = int(meta.get("context_window", 0) or 0)
-                    if window > 0 and window != _PLACEHOLDER_WINDOW:
+                    window = metadataContextWindow(meta)
+                    if window is not None:
                         return window
             for entry in list(getattr(cfg, "discovered_models", None) or []) + list(
                 getattr(cfg, "models", None) or []
@@ -404,8 +404,11 @@ def resolve_model_context_window(model_name: str) -> int:
                 if isinstance(entry, str):
                     continue
                 mid = str(getattr(entry, "id", "") or "")
-                window = int(getattr(entry, "context_window", 0) or 0)
-                if mid and needle and mid.lower() in needle and window > 0 and window != _PLACEHOLDER_WINDOW:
+                window = metadataContextWindow({
+                    "context_window": getattr(entry, "context_window", None),
+                    "context_window_source": getattr(entry, "context_window_source", None),
+                })
+                if mid and needle and mid.lower() in needle and window is not None:
                     return window
     except Exception as exc:  # noqa: BLE001 — 元数据源失败不得阻断静态源回退
         logger.debug("上下文窗口元数据读取失败，回退静态源: %s: %s", type(exc).__name__, exc)

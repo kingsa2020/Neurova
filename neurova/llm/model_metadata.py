@@ -185,6 +185,14 @@ def _positiveLimit(value: Any) -> Optional[int]:
     return parsed if parsed > 0 else None
 
 
+def metadataContextWindow(meta: Dict[str, Any]) -> Optional[int]:
+    """发现模型时 4096 是默认占位值，用户明确配置或探测确认的 4096 仍是有效窗口。"""
+    window = _positiveLimit(meta.get("context_window"))
+    if window == 4096 and not isExplicitMetadataSource(meta.get("context_window_source")):
+        return None
+    return window
+
+
 def mergeDiscoveredMetadata(
     existing: Optional[Dict[str, Any]],
     discovered: Dict[str, Any],

@@ -260,6 +260,8 @@ def apply_preset_defaults(model_id: str, entry: Dict[str, Any]) -> Dict[str, Any
       （服务商文档维护表）优先于本目录族级值；
     - 未知模型（不在预埋目录）原样返回，不添加键。
     """
+    from neurova.llm.model_metadata import metadataContextWindow
+
     preset = lookup_model_preset(model_id)
     if preset is None:
         return entry
@@ -271,7 +273,7 @@ def apply_preset_defaults(model_id: str, entry: Dict[str, Any]) -> Dict[str, Any
             out["capabilities"] = list(preset.capabilities)
         # 预埋条目也可能不含能力（如 joyai 仅登记限额）——留给名称推断兜底
 
-    if out.get("context_window") in (None, 0, 4096) and preset.context_window:
+    if preset.context_window and metadataContextWindow(out) is None:
         out["context_window"] = preset.context_window
 
     if out.get("max_tokens") in (None, 0, 4096):

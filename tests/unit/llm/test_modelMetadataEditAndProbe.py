@@ -58,6 +58,56 @@ def apiClient(mgr):
 
 
 class TestUpdateModelMetadata:
+    @pytest.mark.parametrize("model", ["gpt-4o", "Qwen/Qwen3-235B-A22B-Instruct-2507"])
+    def testExplicit4096SurvivesSmartDefaults(self, mgr, model):
+        manager, provider = mgr
+        provider.models.append(model)
+        saved = manager.update_model_metadata(
+            provider.id, model, {"context_window": 4096, "smart_config": True}
+        )
+        assert saved["context_window"] == 4096
+        assert manager.get_provider(provider.id).model_metadata[model]["context_window"] == 4096
+
+    def testExplicit4096ReachesModelFacts(self, mgr):
+        from neurova.llm.model_facts import modelCapabilityFacts
+
+        manager, provider = mgr
+        manager.update_model_metadata(
+            provider.id, "GLM-5.4", {"context_window": 4096, "smart_config": False}
+        )
+        facts = modelCapabilityFacts((provider.id, "GLM-5.4"))
+        assert facts.context_window == 4096
+
+    def testExplicit4096ReachesRouter(self, mgr):
+        from neurova.llm.llm_router import resolve_model_context_window
+
+        manager, provider = mgr
+        manager.update_model_metadata(
+            provider.id, "GLM-5.4", {"context_window": 4096, "smart_config": False}
+        )
+        assert resolve_model_context_window("GLM-5.4") == 4096
+
+    @pytest.mark.asyncio
+    async def testProbeRetainsExplicit4096OverRemoteMetadata(self, mgr, monkeypatch):
+        from neurova.llm.providers.types import ProbeResult
+
+        manager, provider = mgr
+        manager.update_model_metadata(provider.id, "GLM-5.4", {"context_window": 4096})
+        provider.model_metadata["GLM-5.4"]["metadata"] = {"context_length": 200000}
+
+        async def imageProbe(model_id, provider_id=None, force=False):
+            return ProbeResult(model_id=model_id, supported=False)
+
+        async def outputProbe(provider_id, model_id):
+            return {"accepted": False}
+
+        monkeypatch.setattr(manager, "probe_model_multimodal", imageProbe)
+        monkeypatch.setattr(manager, "probe_model_output_limit", outputProbe)
+        result = await manager.probe_model_capabilities(provider.id, "GLM-5.4", force=True)
+        assert result["context_window"] == 4096
+        assert result["context_window_source"] == "user_config"
+        assert provider.model_metadata["GLM-5.4"]["context_window"] == 4096
+
     def testPersistsFullConfigAndSyncsCapabilities(self, mgr):
         manager, provider = mgr
         out = manager.update_model_metadata(

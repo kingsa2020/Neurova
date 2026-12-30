@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
+from neurova.llm.model_metadata import metadataContextWindow
 
 logger = get_logger(__name__)
 
@@ -101,7 +102,7 @@ def updateModelMetadata(
                         model_id, display_name=str(entry.get("name") or "")
                     )
                 entry = apply_preset_defaults(model_id, entry)
-                if entry.get("context_window") in (None, 0, 4096):
+                if metadataContextWindow(entry) is None:
                     from neurova.llm.model_limits import get_model_context_window
 
                     window = get_model_context_window(model_id)
@@ -227,26 +228,12 @@ async def probeModelCapabilities(
         caps.discard("vision")
 
     # 4) 上下文窗口：显式元数据 → 原始 metadata → 预埋 → 目录
-    def _positiveWindow(value: Any) -> Optional[int]:
-        if isinstance(value, bool) or value is None:
-            return None
-        if isinstance(value, (int, float)):
-            parsed = int(value)
-        elif isinstance(value, str):
-            text = value.strip()
-            if not text or not text.lstrip("+").isdigit():
-                return None
-            parsed = int(text)
-        else:
-            return None
-        return parsed if parsed > 0 and parsed != 4096 else None
-
-    contextWindow = _positiveWindow(meta.get("context_window"))
+    contextWindow = metadataContextWindow(meta)
     contextSource = str(meta.get("context_window_source") or "metadata") if contextWindow else "unknown"
     rawMeta = meta.get("metadata") if isinstance(meta.get("metadata"), dict) else {}
     if contextWindow is None:
         for key in ("context_window", "context_length", "context_len", "max_context_tokens"):
-            found = _positiveWindow(rawMeta.get(key))
+            found = metadataContextWindow({"context_window": rawMeta.get(key)})
             if found:
                 contextWindow, contextSource = found, "provider_metadata"
                 break

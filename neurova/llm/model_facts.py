@@ -300,15 +300,11 @@ def _learnedVision(provider_id: str, model: str) -> Optional[bool]:
 
 
 def _contextWindow(meta: Dict[str, Any], model: str) -> Tuple[Optional[int], str]:
-    raw = meta.get("context_window")
-    # 4096 是 ModelInfo 默认占位（与 capability_detector.apply_preset_defaults 同一口径）
-    if (
-        isinstance(raw, (int, float))
-        and not isinstance(raw, bool)
-        and int(raw) > 0
-        and int(raw) != 4096
-    ):
-        return int(raw), "metadata"
+    from neurova.llm.model_metadata import metadataContextWindow
+
+    window = metadataContextWindow(meta)
+    if window is not None:
+        return window, "metadata"
     try:
         from neurova.llm.model_limits import get_model_context_window
 
