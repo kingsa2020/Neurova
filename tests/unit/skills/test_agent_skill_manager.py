@@ -13,8 +13,28 @@ import os
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 
 from neurova.skills.agent_skill_manager import AgentSkillManager
-from neurova.skills.market_searcher import SkillMarketSearcher, SearchResult
+from neurova.skills.market_searcher import SearchResult
 from neurova.skills.skill_need_analyzer import SkillNeedAnalyzer, SkillAcquisitionResult
+
+
+class _ContractSearcher:
+    """按 SkillMarketSearcher.search_all_markets 真实签名记录调用（非 MagicMock 替身）"""
+
+    def __init__(self):
+        self.results = []
+        self.markets = [{"name": "github"}, {"name": "clawhub"}]
+        self.search_calls = []
+
+    def search_all_markets(self, query, limit_per_market=10, markets=None):
+        self.search_calls.append({
+            "query": query,
+            "limit_per_market": limit_per_market,
+            "markets": markets,
+        })
+        return list(self.results)
+
+    def list_markets(self):
+        return list(self.markets)
 
 
 class TestAgentSkillManager(unittest.TestCase):
@@ -24,13 +44,13 @@ class TestAgentSkillManager(unittest.TestCase):
         """测试前设置"""
         # 模拟依赖
         self.mock_decomposer = MagicMock()
-        self.mock_searcher = MagicMock(spec=SkillMarketSearcher)
+        self.contract_searcher = _ContractSearcher()
         self.mock_importer = MagicMock()
 
         # 创建管理器
         with patch('neurova.skills.task_decomposer.TaskDecomposer', return_value=self.mock_decomposer), \
              patch('neurova.skills.skill_need_analyzer.SkillNeedAnalyzer', return_value=MagicMock(spec=SkillNeedAnalyzer)) as mock_analyzer_class, \
-             patch('neurova.skills.market_searcher.SkillMarketSearcher', return_value=self.mock_searcher), \
+             patch('neurova.skills.market_searcher.SkillMarketSearcher', return_value=self.contract_searcher), \
              patch('neurova.skills.hub_client.SkillHubClient', return_value=self.mock_importer):
             self.manager = AgentSkillManager(
                 agent_id="test-agent",
@@ -76,8 +96,8 @@ class TestAgentSkillManager(unittest.TestCase):
 
     def test_search_skill_in_markets(self):
         """测试在市场中搜索技能"""
-        # 模拟 searcher.search_all_markets 返回结果
-        self.mock_searcher.search_all_markets.return_value = [
+        # 真实签名契约替身返回搜索结果
+        self.contract_searcher.results = [
             SearchResult(skill_name="test/skill1", description="Skill 1", market="github", url="https://example.com/1"),
             SearchResult(skill_name="test/skill2", description="Skill 2", market="clawhub", url="https://example.com/2"),
         ]
@@ -89,11 +109,15 @@ class TestAgentSkillManager(unittest.TestCase):
         self.assertEqual(len(results), 2)
         self.assertEqual(results[0].skill_name, "test/skill1")
         self.assertEqual(results[1].skill_name, "test/skill2")
-        self.mock_searcher.search_all_markets.assert_called_once_with("calculator", limit=10)
+        self.assertEqual(self.contract_searcher.search_calls, [{
+            "query": "calculator",
+            "limit_per_market": 10,
+            "markets": ["github"],
+        }])
 
     def test_search_skill_in_markets_with_market_filter(self):
         """测试在指定市场中搜索技能"""
-        self.mock_searcher.search_all_markets.return_value = [
+        self.contract_searcher.results = [
             SearchResult(skill_name="test/skill1", description="Skill 1", market="github", url="https://example.com/skill1"),
         ]
 
@@ -104,7 +128,11 @@ class TestAgentSkillManager(unittest.TestCase):
         )
 
         self.assertEqual(len(results), 1)
-        self.mock_searcher.search_all_markets.assert_called_once_with("calculator", limit=5)
+        self.assertEqual(self.contract_searcher.search_calls, [{
+            "query": "calculator",
+            "limit_per_market": 5,
+            "markets": ["github"],
+        }])
 
     def test_retired_methods_are_gone(self):
         """审计 §3.4-9：acquire_skill / suggest_skills_for_task 生产零调用，
@@ -123,7 +151,7 @@ class TestAgentSkillManager(unittest.TestCase):
         self.manager.skill_registry.list_skills.return_value = [mock_skill]
 
         # 模拟 searcher.list_markets 返回结果
-        self.mock_searcher.list_markets.return_value = [
+        self.contract_searcher.markets = [
             {"name": "github"},
             {"name": "clawhub"},
         ]
@@ -135,6 +163,7 @@ class TestAgentSkillManager(unittest.TestCase):
         self.assertEqual(status["agent_id"], "test-agent")
         self.assertEqual(status["auto_acquire"], True)
         self.assertEqual(len(status["skills"]), 1)
+        self.assertEqual(status["available_markets"], self.contract_searcher.markets)
 
 
 if __name__ == "__main__":

@@ -179,15 +179,19 @@ class AgentSkillManager:
 
         ADR 0012 修复:
         - 下游 market searcher 的批量搜索方法是同步的（改为同步调用）
-        - 真实签名: search_all_markets(query, limit) — 无 markets/limit_per_market 参数
-        - markets 参数保留为兼容签名（实际由 searcher 内部已注册源决定）
+        - 真实签名: search_all_markets(query, limit_per_market=10, markets=None)
+        - markets/limit_per_market 按真实契约透传（markets=None 表示全部已注册源）
         """
         logger.info("Agent %s searching for skill: %s", self.agent_id, skill_name)
 
         if not self.searcher:
             return []
 
-        results = self.searcher.search_all_markets(skill_name, limit=limit_per_market)
+        results = self.searcher.search_all_markets(
+            skill_name,
+            limit_per_market=limit_per_market,
+            markets=markets,
+        )
 
         logger.info("Found %s results for skill: %s", len(results), skill_name)
         return results

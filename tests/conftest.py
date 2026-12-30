@@ -1051,6 +1051,21 @@ def pytest_configure(config):
     warmJieba()
 
 
+def pytest_collection_modifyitems(config, items):
+    """integration_live 用例默认跳过：依赖宿主机真实后端，不能左右常规回归信号。
+
+    设 NEUROVA_RUN_LIVE_TESTS=1 才放行（并可经 NEUROVA_LIVE_BASE_URL 指定后端地址）。
+    """
+    if os.environ.get("NEUROVA_RUN_LIVE_TESTS", "").strip() == "1":
+        return
+    skipMarker = pytest.mark.skip(
+        reason="integration_live 需预启动真实后端；默认跳过，设 NEUROVA_RUN_LIVE_TESTS=1 启用"
+    )
+    for item in items:
+        if "integration_live" in item.keywords:
+            item.add_marker(skipMarker)
+
+
 @pytest.fixture(autouse=True)
 def _closeWeightEgressDuringTests(request, monkeypatch):
     """跑测期把三处权重下载点换成点名拒绝（在写出任何字节之前）。

@@ -179,13 +179,23 @@ class TestAgentSkillManagerSignatureFixed:
             )
 
     def test_search_skill_no_invalid_params(self):
-        """search_skill 不应传不存在的 markets/limit_per_market 参数。"""
+        """search_skill 必须按 search_all_markets 真实签名转发参数。"""
         from neurova.skills.agent_skill_manager import AgentSkillManager
+        from neurova.skills.market_searcher import SkillMarketSearcher
+
+        params = inspect.signature(SkillMarketSearcher.search_all_markets).parameters
+        assert "limit_per_market" in params, "真实 search_all_markets 无 limit_per_market 参数"
+        assert "markets" in params, "真实 search_all_markets 无 markets 参数"
 
         source = inspect.getsource(AgentSkillManager.search_skill)
         if "search_all_markets" in source:
-            assert "markets=" not in source, "search_all_markets 无 markets 参数"
-            assert "limit_per_market=" not in source, "search_all_markets 无 limit_per_market 参数（应为 limit）"
+            assert "limit_per_market=limit_per_market" in source, (
+                "search_skill 未转发 limit_per_market"
+            )
+            assert "markets=markets" in source, "search_skill 未转发 markets"
+            assert "limit=limit_per_market" not in source, (
+                "search_all_markets 无 limit 关键字参数"
+            )
 
     def test_acquire_skill_retired(self):
         """acquire_skill 生产零调用，已随审计 §3.4-9 方法级退役——钉住不复活。
