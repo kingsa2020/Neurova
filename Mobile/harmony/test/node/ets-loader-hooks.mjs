@@ -26,6 +26,35 @@ const KIT_STUBS = new Map([
       debug() {}, info() {}, warn() {}, error() {}, fatal() {}
     };
   `],
+  ['@kit.ArkData', `
+    const stores = new Map();
+    function storeName(arg) {
+      if (typeof arg === 'string') return arg;
+      return arg && typeof arg.name === 'string' ? arg.name : 'default';
+    }
+    export const preferences = {
+      async getPreferences(_context, arg) {
+        const name = storeName(arg);
+        if (!stores.has(name)) stores.set(name, new Map());
+        const data = stores.get(name);
+        return {
+          async get(key, defaultValue) {
+            return data.has(key) ? data.get(key) : defaultValue;
+          },
+          async put(key, value) { data.set(key, value); },
+          async delete(key) { data.delete(key); },
+          async clear() { data.clear(); },
+          async flush() {},
+          getAll() {
+            const snapshot = {};
+            data.forEach((value, key) => { snapshot[key] = value; });
+            return snapshot;
+          }
+        };
+      },
+      async deletePreferences(_context, arg) { stores.delete(storeName(arg)); }
+    };
+  `],
 ]);
 
 export async function resolve(specifier, context, nextResolve) {

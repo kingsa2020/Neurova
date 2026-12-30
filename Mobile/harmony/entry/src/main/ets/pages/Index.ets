@@ -75,6 +75,8 @@ struct Index {
     // 键盘避让改 RESIZE：默认 OFFSET 会把整页上移，聊天页键盘弹起时头部/消息被顶出
     // 屏幕外）；RESIZE 让页面收缩、输入条上浮，头部与消息保持可见
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    // 冷启动先恢复本地持久化配置（asr_channel 等，P3-2），再以终端档案覆盖 api_base_url
+    await ConfigManager.getInstance().loadFromPreferences(getContext(this) as Context);
     // 冷启动先恢复终端档案并把地址落到 HTTP 装配点（设计方案 §4.5，S0 接线）
     await ServerProfiles.getInstance().load(getContext(this) as Context);
     const apiBase = ServerProfiles.getInstance().getActiveApiBase();
