@@ -28,6 +28,7 @@ import { Logger } from '../libs/logger/Logger';
 import { I18nManager } from '../libs/i18n/I18nManager';
 import { Agent } from '../libs/types';
 import { ChatSession } from '../libs/api/modules/SessionsApi';
+import { resolveUnreadCount } from '../libs/api/modules/MonitorApi';
 import { ServerProfiles } from '../libs/config/ServerProfiles';
 
 /** 仪表盘统计卡数据（/home/data 真实统计映射） */
@@ -179,7 +180,7 @@ export struct DashboardPage {
     try {
       const nres = await this.api.monitor.getUnreadCount();
       if (nres.code === 0 && nres.data !== undefined && nres.data !== null) {
-        this.unreadCount = Number(nres.data);
+        this.unreadCount = resolveUnreadCount(nres.data);
       }
     } catch (e) {
       this.logger.warn('DashboardPage', '未读通知数加载失败', e as Error);

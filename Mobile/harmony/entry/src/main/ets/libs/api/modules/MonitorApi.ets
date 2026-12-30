@@ -25,9 +25,10 @@
 
 import { HttpClient } from '../HttpClient';
 import { asEnvelope, asEnvelopeList, asEnvelopeSuccessData } from '../envelope';
-import {
+import type {
   ApiResponse,
   NotificationItem,
+  NotificationType,
   PageResult,
   PageParams,
   Stat,
@@ -94,6 +95,36 @@ export interface NeuronStatsDto {
   total_edges: number;
   entity_types: number;
   dependency_types: number;
+}
+
+/** 未读数契约（GET /notifications/unread-count data；unread_count 缺省时回退 total） */
+export interface UnreadCountDto {
+  total: number;
+  unread_count?: number;
+}
+
+/** 后端通知条目 DTO（notifications.py item：id/type/title/message/read/created_at/data） */
+interface NotificationDto {
+  id?: string;
+  type?: string;
+  title?: string;
+  message?: string;
+  body?: string;
+  read?: boolean;
+  created_at?: string;
+  createdAt?: string;
+  action_url?: string;
+  actionUrl?: string;
+}
+
+/** 未读计数解析单源：优先 data.unread_count，缺失回退 data.total，非法归 0。 */
+export function resolveUnreadCount(data?: UnreadCountDto | null): number {
+  if (!data) {
+    return 0;
+  }
+  const unread = data.unread_count;
+  const raw = typeof unread === 'number' && !isNaN(unread) ? unread : data.total;
+  return typeof raw === 'number' && !isNaN(raw) && raw >= 0 ? raw : 0;
 }
 
 /** 清理日志 body（before 为可选截止时间点；后端不支持按时间截断） */
@@ -243,18 +274,45 @@ export class MonitorApi {
 
   // ========== NotificationItem（通知，真实端点）==========
 
-  /** 列出通知（后端信封 data={items,total}，这里拆包回数组） */
-  async listNotifications(unreadOnly?: boolean): Promise<ApiResponse<NotificationItem[]>> {
-    const query: Record<string, Object> = {};
-    if (unreadOnly !== undefined) query['read'] = !unreadOnly;
-    const res = await this.client.get<PageResult<NotificationItem>>('/notifications', query);
-    const page = (res.data ?? { items: [], total: 0 }) as PageResult<NotificationItem>;
-    return { code: res.code, message: res.message, data: page.items } as ApiResponse<NotificationItem[]>;
+  /** 后端通知条目 → 前端 NotificationItem（message→body、created_at→createdAt） */
+  private static toNotificationItem(dto: NotificationDto): NotificationItem {
+    const body = typeof dto.message === 'string'
+      ? dto.message
+      : (typeof dto.body === 'string' ? dto.body : '');
+    const createdAt = typeof dto.created_at === 'string'
+      ? dto.created_at
+      : (typeof dto.createdAt === 'string' ? dto.createdAt : '');
+    const item: NotificationItem = {
+      id: typeof dto.id === 'string' ? dto.id : '',
+      type: (typeof dto.type === 'string' && dto.type.length > 0 ? dto.type : 'info') as NotificationType,
+      title: typeof dto.title === 'string' ? dto.title : '',
+      body: body,
+      read: dto.read === true,
+      createdAt: createdAt,
+    };
+    const actionUrl = typeof dto.action_url === 'string' ? dto.action_url : dto.actionUrl;
+    if (typeof actionUrl === 'string' && actionUrl.length > 0) {
+      item.actionUrl = actionUrl;
+    }
+    return item;
   }
 
-  /** 未读计数（GET /notifications/unread-count） */
-  async getUnreadCount(): Promise<ApiResponse<number>> {
-    return this.client.get<number>('/notifications/unread-count');
+  /** 列出通知（后端 data={items,total}；仅 unreadOnly===true 时带 read=false） */
+  async listNotifications(unreadOnly?: boolean): Promise<ApiResponse<NotificationItem[]>> {
+    const query: Record<string, Object> = {};
+    if (unreadOnly === true) query['read'] = false;
+    const res = await this.client.get<PageResult<NotificationDto>>('/notifications', query);
+    const page = (res.data ?? { items: [], total: 0 }) as PageResult<NotificationDto>;
+    const items: NotificationItem[] = [];
+    for (const dto of page.items) {
+      items.push(MonitorApi.toNotificationItem(dto));
+    }
+    return { code: res.code, message: res.message, data: items } as ApiResponse<NotificationItem[]>;
+  }
+
+  /** 未读计数（GET /notifications/unread-count，data={total,unread_count}） */
+  async getUnreadCount(): Promise<ApiResponse<UnreadCountDto>> {
+    return this.client.get<UnreadCountDto>('/notifications/unread-count');
   }
 
   /** 标记单条通知为已读 */

@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach } from '@ohos/hypium';
 import { HttpClient, HttpBackend, HttpBackendResponse } from '../../../main/ets/libs/api/HttpClient';
 import { ApiResponse } from '../../../main/ets/libs/types';
-import { MonitorApi } from '../../../main/ets/libs/api/modules/MonitorApi';
+import { MonitorApi, resolveUnreadCount } from '../../../main/ets/libs/api/modules/MonitorApi';
 
 /** MockBackend 录制的请求（显式接口，替代内联对象字面量类型） */
 interface RecordedRequest {
@@ -123,12 +123,30 @@ export default function monitorApiTest() {
 
     // ========== 通知（真实端点）==========
 
-    it('listNotifications_unread_only_maps_to_read_false', 0, () => {
-      api.listNotifications(true);
+    it('listNotifications_unread_only_maps_to_read_false', 0, async () => {
+      await api.listNotifications(true);
       const url = backend.requests[0].url;
       expect(backend.requests[0].method).assertEqual('GET');
       expect(url.includes('/notifications')).assertTrue();
       expect(url.includes('read=false')).assertTrue();
+    });
+
+    it('listNotifications_false_loads_all_without_read_filter', 0, async () => {
+      await api.listNotifications(false);
+      const url = backend.requests[0].url;
+      expect(backend.requests[0].method).assertEqual('GET');
+      expect(url.includes('/notifications')).assertTrue();
+      expect(url.includes('read=')).assertFalse();
+    });
+
+    it('getUnreadCount_returns_contract_object_and_resolves_number', 0, async () => {
+      const unreadData: Record<string, Object> = { 'total': 7, 'unread_count': 3 };
+      backend.response = apiResponse(unreadData);
+      const res = await api.getUnreadCount();
+      expect(res.code).assertEqual(0);
+      expect(res.data.total).assertEqual(7);
+      expect(res.data.unread_count).assertEqual(3);
+      expect(resolveUnreadCount(res.data)).assertEqual(3);
     });
 
     it('markAllNotificationsRead_posts_mark_all_read', 0, () => {

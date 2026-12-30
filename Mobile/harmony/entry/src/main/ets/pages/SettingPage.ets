@@ -48,6 +48,7 @@ import { IconBtn } from '../components/common/IconBtn';
 import { mediaquery, window } from '@kit.ArkUI';
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { ApiFacade } from '../libs/api/ApiFacade';
+import { resolveUnreadCount } from '../libs/api/modules/MonitorApi';
 import { AppStore } from '../libs/state/stores/AppStore';
 import { AuthStore } from '../libs/state/stores/AuthStore';
 import { Router, RouteNames } from '../routing/Router';
@@ -424,7 +425,7 @@ export struct SettingPage {
     try {
       const res = await this.api.monitor.getUnreadCount();
       if (res.code === 0 && res.data !== undefined && res.data !== null) {
-        this.unreadCount = Number(res.data);
+        this.unreadCount = resolveUnreadCount(res.data);
       }
     } catch (e) {
       this.unreadCount = 0;
