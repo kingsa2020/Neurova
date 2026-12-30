@@ -294,3 +294,132 @@ class TestMainExitBudgetHandling:
         assert not [e for e in events if e.get("type") == "gate_terminate"], events
         assert any("补齐后的完整答案。" in str(e.get("data") or "") for e in events
                    if e.get("type") == "content")
+
+
+def _usageChunk(prompt: int, completion: int) -> dict:
+    return {
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "total_tokens": prompt + completion,
+    }
+
+
+class TestBudgetWindowIncrementalUsage:
+    def testBudgetUsageCountsContextGrowthNotRepeatedPrompt(self):
+        """长上下文重复重发不重复计费：窗口占用 = prompt 增量 + 本轮输出。"""
+        from neurova.agent.loops.base import BaseAgentLoop
+        from neurova.agent.loops.turn_run_state import TurnRunState
+
+        state = TurnRunState.forTurn(agentId="probe")
+        BaseAgentLoop._accumulateRoundUsage(
+            None, _usageChunk(30000, 1000), state
+        )
+        assert state.budgetUsage()["total_tokens"] == 31000
+
+        BaseAgentLoop._accumulateRoundUsage(
+            None, _usageChunk(31000, 1000), state
+        )
+        usage = state.budgetUsage()
+        assert usage["total_tokens"] == 33000, (
+            "旧口径把两次完整 prompt 累加为 62000（+completion）；"
+            f"新窗口占用应只计最新 prompt 31000 + 累计 completion 2000，实得 {usage}"
+        )
+        assert usage["total_tokens"] < 40000, "40000 预算下不应因重复 prompt 被击穿"
+
+        state.rolloverTokenBudget()
+        BaseAgentLoop._accumulateRoundUsage(
+            None, _usageChunk(32000, 1000), state
+        )
+        reset = state.budgetUsage()
+        assert reset["total_tokens"] == 2000, (
+            f"翻页后只计相对基线的 prompt 增量 1000 + 新 completion 1000，实得 {reset}"
+        )
+
+    def testRepeatedPromptDoesNotTriggerRolloverWithinWindow(self):
+        """两个 30k+ prompt 的 40000 预算轮不再触顶翻页（旧口径 62000 会翻页）。"""
+        first = LLMResponse(
+            content="",
+            tool_calls=[{
+                "index": 0, "id": "call_1", "type": "function",
+                "function": {"name": "probe_read", "arguments": "{}"},
+            }],
+            usage=_usageChunk(30000, 1000),
+            finish_reason="tool_calls",
+        )
+        second = LLMResponse(
+            content="",
+            tool_calls=[{
+                "index": 1, "id": "call_2", "type": "function",
+                "function": {"name": "probe_read", "arguments": "{}"},
+            }],
+            usage=_usageChunk(31000, 1000),
+            finish_reason="tool_calls",
+        )
+        client = _StreamClient([[first], [second], [_final()]])
+        loop = _makeLoop("openai", client)
+        limits = _limits()
+        limits["token_budget"] = 40000
+        limits["max_loop_rounds"] = 6
+        loop._load_agent_limits = lambda: dict(limits)
+
+        events = asyncio.run(_runStream(loop, [{"role": "user", "content": "做任务"}]))
+
+        assert len(client.calls) == 3
+        assert not _hasRolloverPrompt(client.calls[2]), (
+            "重复 prompt 不应把窗口占用抬到 40000 以上而触发翻页"
+        )
+        assert not [e for e in events if e.get("type") == "reasoning"
+                    and "自动续轮" in str(e.get("data") or "")]
+
+
+class TestSilentBudgetRollover:
+    def testBudgetRolloverInjectsSystemPromptOnly(self, monkeypatch):
+        """预算续轮只进 system 提示词：不落用户消息、不发 reasoning、不落盘。"""
+        import neurova.agent.loops.openai_loop as openaiLoop
+
+        persisted = []
+        monkeypatch.setattr(
+            openaiLoop, "persistModelVisibleAnnouncement",
+            lambda agent, text, source: persisted.append((source, text)) or True,
+        )
+        client = _StreamClient([[_tool_call()], [_final()]])
+        loop = _makeLoop("openai", client)
+        events = asyncio.run(_runStream(loop, [{"role": "user", "content": "做任务"}]))
+
+        second = client.calls[1]
+        systemPrompts = [
+            str(m.get("content") or "") for m in second if m.get("role") == "system"
+        ]
+        userPrompts = [
+            str(m.get("content") or "") for m in second if m.get("role") == "user"
+        ]
+        assert any("自动续轮" in text for text in systemPrompts), (
+            f"续轮指令必须走 system 提示词，实际 system={systemPrompts}"
+        )
+        assert not any("自动续轮" in text for text in userPrompts), (
+            f"不得再把续轮指令当用户消息注入：{userPrompts}"
+        )
+        assert not any(
+            e.get("type") == "reasoning" and "自动续轮" in str(e.get("data") or "")
+            for e in events
+        ), "预算续轮不得下发 reasoning 事件到前端"
+        assert not [p for p in persisted if "自动续轮" in p[1]], (
+            f"预算续轮不得落盘为用户可见消息：{persisted}"
+        )
+
+    def testRolloverCapTerminatesHonestly(self):
+        """翻页次数达到上限 → 诚实 TERMINATE，不再无限续轮。"""
+        gate = TokenBudgetGate(max_tokens=BUDGET, max_rollovers=2)
+        allowed = gate.check({
+            "round_usage": {"total_tokens": 120},
+            "task_incomplete": True,
+            "token_budget_rollovers": 1,
+        })
+        assert allowed.action is StopAction.INTERRUPT_AND_CONTINUE
+        stopped = gate.check({
+            "round_usage": {"total_tokens": 120},
+            "task_incomplete": True,
+            "token_budget_rollovers": 2,
+        })
+        assert stopped.action is StopAction.TERMINATE
+        assert "翻页" in stopped.reason

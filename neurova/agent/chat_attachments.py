@@ -206,7 +206,8 @@ class ChatAttachmentMixin:
         try:
             from neurova.context.image_trim_policy import resolveImageKeepWindow
 
-            return int(resolveImageKeepWindow(self._current_model_name()))
+            provider_id = str(getattr(self.config, "llm_provider", "") or "")
+            return int(resolveImageKeepWindow(self._current_model_name(), provider_id))
         except Exception:  # noqa: BLE001 - 分档失败回落基础档，不影响主流程
             logger.debug("图像保留窗口分档解析失败（回落基础档）", exc_info=True)
             from neurova.llm import model_limits

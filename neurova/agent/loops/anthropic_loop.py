@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 from neurova.agent.loops.base import (
     BaseAgentLoop,
+    appendSystemPromptGuidance,
     persistModelVisibleAnnouncement,
 )
 from neurova.agent.gates import STAGNATION_GATE, STAGNATION_REASON, appendTerminationNotice
@@ -128,11 +129,17 @@ class AnthropicLoop(BaseAgentLoop):
                 )
                 if decision.action == LOOP_CONTINUE:
                     # 出口续跑仍属本轮：state 继续传递，就地开下一轮（不递归重建）
-                    # P1（loop 对照 #2）：续跑提示先落盘再进请求历史。
-                    persistModelVisibleAnnouncement(
-                        self.agent, decision.continuation_prompt, source="goal_continuation"
-                    )
-                    messages.append({"role": "user", "content": decision.continuation_prompt})
+                    # 静默续跑只并入 system 提示词，不落盘、不进 user 消息。
+                    if getattr(decision, "silent", False):
+                        appendSystemPromptGuidance(
+                            messages, decision.continuation_prompt
+                        )
+                    else:
+                        # P1（loop 对照 #2）：续跑提示先落盘再进请求历史。
+                        persistModelVisibleAnnouncement(
+                            self.agent, decision.continuation_prompt, source="goal_continuation"
+                        )
+                        messages.append({"role": "user", "content": decision.continuation_prompt})
                     if getattr(decision, "reset_token_budget", False):
                         state.rolloverTokenBudget()
                     continue
@@ -203,11 +210,16 @@ class AnthropicLoop(BaseAgentLoop):
                     phaseAdvance(state, TurnPhase.COMPLETING)
                     return response
                 if _gd is not None and _gd.action == _SA.INTERRUPT_AND_CONTINUE:
-                    # P1（loop 对照 #2）：先落盘再进历史。
-                    persistModelVisibleAnnouncement(
-                        self.agent, _gd.continuation_prompt, source="gate_interrupt"
-                    )
-                    messages.append({"role": "user", "content": _gd.continuation_prompt})
+                    if getattr(_gd, "silent", False):
+                        appendSystemPromptGuidance(
+                            messages, _gd.continuation_prompt
+                        )
+                    else:
+                        # P1（loop 对照 #2）：先落盘再进历史。
+                        persistModelVisibleAnnouncement(
+                            self.agent, _gd.continuation_prompt, source="gate_interrupt"
+                        )
+                        messages.append({"role": "user", "content": _gd.continuation_prompt})
                     logger.info(
                         "门控 %s 软干预（Anthropic 非流式）: %s", _gd.gate_name, _gd.reason
                     )
@@ -316,12 +328,17 @@ class AnthropicLoop(BaseAgentLoop):
                     gateRunner=state.gateRunner,
                 )
                 if decision.action == LOOP_CONTINUE:
-                    # P1（loop 对照 #2）：续跑提示先落盘再进请求历史。
-                    persistModelVisibleAnnouncement(
-                        self.agent, decision.continuation_prompt, source="goal_continuation"
-                    )
-                    messages.append({"role": "user", "content": decision.continuation_prompt})
-                    yield {"type": "reasoning", "data": decision.continuation_prompt}
+                    if getattr(decision, "silent", False):
+                        appendSystemPromptGuidance(
+                            messages, decision.continuation_prompt
+                        )
+                    else:
+                        # P1（loop 对照 #2）：续跑提示先落盘再进请求历史。
+                        persistModelVisibleAnnouncement(
+                            self.agent, decision.continuation_prompt, source="goal_continuation"
+                        )
+                        messages.append({"role": "user", "content": decision.continuation_prompt})
+                        yield {"type": "reasoning", "data": decision.continuation_prompt}
                     if getattr(decision, "reset_token_budget", False):
                         state.rolloverTokenBudget()
                     continue
@@ -423,14 +440,19 @@ class AnthropicLoop(BaseAgentLoop):
                     }
                     return
                 if _gd is not None and _gd.action == _SA.INTERRUPT_AND_CONTINUE:
-                    # P1（loop 对照 #2）：先落盘再进历史。
-                    persistModelVisibleAnnouncement(
-                        self.agent, _gd.continuation_prompt, source="gate_interrupt"
-                    )
-                    messages.append({"role": "user", "content": _gd.continuation_prompt})
+                    if getattr(_gd, "silent", False):
+                        appendSystemPromptGuidance(
+                            messages, _gd.continuation_prompt
+                        )
+                    else:
+                        # P1（loop 对照 #2）：先落盘再进历史。
+                        persistModelVisibleAnnouncement(
+                            self.agent, _gd.continuation_prompt, source="gate_interrupt"
+                        )
+                        messages.append({"role": "user", "content": _gd.continuation_prompt})
+                        yield {"type": "reasoning", "data": _gd.continuation_prompt}
                     if getattr(_gd, "reset_token_budget", False):
                         state.rolloverTokenBudget()
-                    yield {"type": "reasoning", "data": _gd.continuation_prompt}
 
             if stagnant:
                 state.stagnationCount += 1

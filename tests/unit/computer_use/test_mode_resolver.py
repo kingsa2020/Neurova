@@ -367,7 +367,7 @@ class TestExternalFacts:
         facts = mf.modelCapabilityFacts(mf.ModelRef("p1", "deepseek-chat"))
         assert facts.tool_use is True
         assert facts.vision is False
-        assert facts.context_window == 64000
+        assert facts.context_window == 65536
 
     def test_learnedCacheBeatsPreset(self, monkeypatch):
         from neurova.llm.model_capability_cache import (

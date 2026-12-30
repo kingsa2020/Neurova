@@ -104,6 +104,10 @@ class TurnRunState:
     #: 本轮 token 用量（原 `agent._round_usage`）。语义是"这一轮"：随调用链
     #: 传递，不跨请求、不跨会话；TokenBudgetGate 与 done 事件同读这一份。
     roundUsage: Dict[str, Any] = field(default_factory=dict)
+    #: 最近一次 LLM 往返的 prompt token 数（当前上下文窗口占用的真实读数）。
+    #: 预算窗口按"当前上下文占用 + 增量输出"计费，不再把每次重发的整段 prompt
+    #: 重复累加——否则长会话每两轮就撞固定预算。
+    lastPromptTokens: int = 0
     #: token 预算窗口的起点用量快照：预算到限自动续轮时记下当前累计值，
     #: 下一轮 `budgetUsage()` 只算增量；`roundUsage` 仍保留全程累计供 done 报账。
     budgetBaseUsage: Dict[str, Any] = field(default_factory=dict)
@@ -198,22 +202,42 @@ class TurnRunState:
             return 0
 
     def budgetUsage(self) -> Dict[str, int]:
-        """当前 token 预算窗口内的增量用量（`roundUsage` 减去上次翻页基线）。"""
+        """当前 token 预算窗口内的增量占用。
+
+        口径（2026-12-31）：窗口占用 = 本次请求 prompt 相对上次翻页基线的增量
+        + 翻页后累计 completion。**不再把每次工具轮重发的整段 prompt 累加**：
+        上下文 30k 时两轮工具轮旧口径会报 62k，但实际窗口占用只增长到 31k；
+        旧口径会在固定预算下每两轮翻页一次（且把续轮提示刷给用户）。
+        """
         current = self.roundUsage or {}
         base = self.budgetBaseUsage or {}
-        keys = ("prompt_tokens", "completion_tokens", "total_tokens")
+        basePrompt = self._usageCount(base.get("prompt_tokens"))
+        currentPrompt = self._usageCount(current.get("prompt_tokens"))
+        latestPrompt = self.lastPromptTokens if self.lastPromptTokens > 0 else currentPrompt
+        prompt = max(0, latestPrompt - basePrompt)
+        completion = max(
+            0,
+            self._usageCount(current.get("completion_tokens"))
+            - self._usageCount(base.get("completion_tokens")),
+        )
         return {
-            key: max(
-                0,
-                self._usageCount(current.get(key))
-                - self._usageCount(base.get(key)),
-            )
-            for key in keys
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "total_tokens": prompt + completion,
         }
 
     def rolloverTokenBudget(self) -> int:
         """token 预算到限后续开下一轮：记下新窗口起点，保留累计用量账。"""
-        self.budgetBaseUsage = dict(self.roundUsage or {})
+        current = self.roundUsage or {}
+        latestPrompt = self.lastPromptTokens if self.lastPromptTokens > 0 else self._usageCount(
+            current.get("prompt_tokens")
+        )
+        baseCompletion = self._usageCount(current.get("completion_tokens"))
+        self.budgetBaseUsage = {
+            "prompt_tokens": latestPrompt,
+            "completion_tokens": baseCompletion,
+            "total_tokens": latestPrompt + baseCompletion,
+        }
         self.tokenBudgetRollovers += 1
         return self.tokenBudgetRollovers
 
@@ -222,6 +246,7 @@ class TurnRunState:
         context: Dict[str, Any] = {
             "tool_rounds": self.toolRounds,
             "round_signature": self.roundSignature(toolSignatures),
+            "token_budget_rollovers": self.tokenBudgetRollovers,
         }
         context.update(extra)
         if "task_incomplete" not in context:

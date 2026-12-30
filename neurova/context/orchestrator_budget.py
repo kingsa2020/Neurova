@@ -378,8 +378,10 @@ class ContextBudgetMixin:
         否则模型元数据预算（get_token_budget_for_model）。
 
         组合口径（显式化 2026-09-14）：池预算（模型窗口×0.6 视图安全系数，
-        钳 [4000,400000]）× 窗口份额 0.6 = 模型窗口约 36%，钳位 [3000, 100000]。
-        实测参考：8k→3000 / 32k→11520 / 128k→47185 / 200k→72000 / 1M→100000(钳顶)。
+        钳 [4000,400000]）× 窗口份额 0.6 = 模型窗口约 36%，下限钳 3000。
+        默认不再设固定 100000 上限——预算随模型窗口自适应（8k→3000 /
+        32k→11520 / 128k→47185 / 200k→72000 / 1M→240000）；需要成本上限时
+        用 NEUROVA_WINDOW_BUDGET_CAP 显式指定。
 
         窗口只是 prompt 的一部分（system 前缀/工具 schema/记忆注入共享）。
         """
@@ -390,20 +392,28 @@ class ContextBudgetMixin:
             from neurova.context_pool import ContextPool
 
             model_name = str(getattr(self.config, "llm_model", "") or "gpt-4")
-            pool_budget = ContextPool.get_token_budget_for_model(model_name)
+            provider_id = str(getattr(self.config, "llm_provider", "") or "")
+            pool_budget = ContextPool.get_token_budget_for_model(
+                model_name, provider_id=provider_id
+            )
         except Exception:  # noqa: BLE001 - 预算查询失败不阻断
             pool_budget = 16000
-        # 钳顶（窗口自适应，对照改进追问批）：默认 100000（1M 模型触发线钳在
-        # 约 10% 窗口——既定的成本/注意力控制口径）；NEUROVA_WINDOW_BUDGET_CAP
-        # 可放开（如 300000/400000），让大窗口模型按服务商给的窗口用满份额。
+        # 自适应上界：仅当环境变量显式给出正整数时才限制，否则按模型窗口份额走。
         import os as _os
 
-        cap = 100000
-        try:
-            cap = int(_os.environ.get("NEUROVA_WINDOW_BUDGET_CAP", "100000"))
-        except (TypeError, ValueError):
-            cap = 100000
-        return max(3000, min(int(pool_budget * self._WINDOW_SHARE_OF_POOL_BUDGET), max(3000, cap)))
+        raw_cap = str(_os.environ.get("NEUROVA_WINDOW_BUDGET_CAP", "") or "").strip()
+        cap: Optional[int] = None
+        if raw_cap:
+            try:
+                parsed = int(raw_cap)
+                if parsed > 0:
+                    cap = parsed
+            except (TypeError, ValueError):
+                cap = None
+        budget = int(pool_budget * self._WINDOW_SHARE_OF_POOL_BUDGET)
+        if cap is not None:
+            budget = min(budget, max(3000, cap))
+        return max(3000, budget)
 
 
     @staticmethod
@@ -485,10 +495,11 @@ class ContextBudgetMixin:
         if override:
             return max(1000, int(override))
         try:
-            from neurova.llm.llm_router import resolve_model_context_window
+            from neurova.llm.llm_router import resolveModelContextWindowDetail
 
             model_name = str(getattr(self.config, "llm_model", "") or "")
-            window = resolve_model_context_window(model_name)
+            provider_id = str(getattr(self.config, "llm_provider", "") or "")
+            window, _source = resolveModelContextWindowDetail(model_name, provider_id)
             if window and window > 0:
                 return max(1000, int(window * 0.9))
         except Exception:  # noqa: BLE001 - 硬顶解析失败退回原语义

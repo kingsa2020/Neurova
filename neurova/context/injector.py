@@ -150,6 +150,8 @@ class UnifiedContextInjector(BaseModule):
         )
         #: 窗口硬顶覆盖（测试/运维用；缺省走模型元数据解析，与折叠链同入口）。
         self._windowCeilingOverride = kwargs.pop("window_ceiling", None)
+        self._modelName = str(kwargs.pop("model_name", "") or "")
+        self._providerId = str(kwargs.pop("provider_id", "") or "")
         _economics_override = kwargs.pop("compression_economics", None)
         self._enable_economics = (
             self._resolveEconomicsSwitch() if _economics_override is None else bool(_economics_override)
@@ -1036,9 +1038,11 @@ class UnifiedContextInjector(BaseModule):
         if override:
             return max(1000, int(override))
         try:
-            from neurova.llm.llm_router import resolve_model_context_window
+            from neurova.llm.llm_router import resolveModelContextWindowDetail
 
-            window = resolve_model_context_window("")
+            window, _source = resolveModelContextWindowDetail(
+                self._modelName, self._providerId
+            )
             if window and window > 0:
                 return max(1000, int(window * 0.9))
         except Exception as e:  # noqa: BLE001 - 解析失败退"无已知硬顶"

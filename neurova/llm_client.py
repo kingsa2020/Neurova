@@ -1124,14 +1124,14 @@ class LLMClient:
         Returns:
             输入预算 token 数，或 None 表示不限
         """
-        from neurova.llm.model_limits import (
-            get_model_context_window,
-            resolve_config_output_budget,
-        )
+        from neurova.llm.llm_router import resolveModelContextWindowDetail
+        from neurova.llm.model_limits import resolve_config_output_budget
 
         if self.config.max_input_tokens:
             return self.config.max_input_tokens
-        context_window = get_model_context_window(self.config.model or "")
+        context_window, _source = resolveModelContextWindowDetail(
+            self.config.model or "", getattr(self, "provider_id", "") or ""
+        )
         if not context_window:
             return None
         output_reserve = resolve_config_output_budget(

@@ -236,7 +236,12 @@ def resolveAttachmentBudgetTokens(pipeline: Any) -> Optional[int]:
     try:
         from neurova.context_pool import CONTEXT_COMPACT_TRIGGER_RATIO, ContextPool
 
-        budget = int(ContextPool.get_token_budget_for_model(model))
+        try:
+            config = getattr(pipeline, "config", None)
+            provider_id = str(getattr(config, "llm_provider", "") or "")
+        except Exception:
+            provider_id = ""
+        budget = int(ContextPool.get_token_budget_for_model(model, provider_id=provider_id))
         if budget <= 0:
             return None
         return max(0, int(budget * CONTEXT_COMPACT_TRIGGER_RATIO))

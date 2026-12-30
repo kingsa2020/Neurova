@@ -77,6 +77,8 @@ class LoopExitDecision:
     gate_name: str = ""
     # 续跑时若当前 token 预算窗口已用满，调用方需翻页重置窗口后再开下一轮
     reset_token_budget: bool = False
+    # True = 静默续跑：提示只并入 system 提示词，不落盘/不广播 reasoning
+    silent: bool = False
 
     @classmethod
     def done(cls) -> "LoopExitDecision":
@@ -88,13 +90,19 @@ class LoopExitDecision:
 
     @classmethod
     def resume(
-        cls, prompt: str, gate_name: str = "", *, reset_token_budget: bool = False
+        cls,
+        prompt: str,
+        gate_name: str = "",
+        *,
+        reset_token_budget: bool = False,
+        silent: bool = False,
     ) -> "LoopExitDecision":
         return cls(
             action=LOOP_CONTINUE,
             continuation_prompt=prompt,
             gate_name=gate_name,
             reset_token_budget=reset_token_budget,
+            silent=silent,
         )
 
 
@@ -260,6 +268,7 @@ async def evaluateLoopExit(
             decision.continuation_prompt,
             decision.gate_name,
             reset_token_budget=_tokenBudgetExhausted(runner, roundUsage),
+            silent=bool(getattr(decision, "silent", False)),
         )
     return _exitDecision(bgNotice)
 
@@ -424,6 +433,41 @@ def persistModelVisibleAnnouncement(agent: "Agent", text: str, source: str) -> b
             "轮内注入落盘失败（source=%s，%d 字符）: %s", source, len(trimmed), e
         )
         return False
+
+
+def appendSystemPromptGuidance(messages: List[Dict[str, Any]], text: str) -> None:
+    """把静默续轮/预算提醒并入 system 提示词（不落盘、不发可见事件）。
+
+    预算自动续轮不再把“【自动续轮】...”当 user 消息注入，也不经 reasoning
+    事件/会话盘出街；模型只从 system 通道看到续轮指令，用户侧无感知。
+    合并到既有首条 system 消息（不存在则前置一条），保持 provider system 语义。
+    """
+    trimmed = str(text or "").strip()
+    if not trimmed:
+        return
+    for index, message in enumerate(messages):
+        if isinstance(message, dict) and str(message.get("role") or "") == "system":
+            content = message.get("content")
+            if isinstance(content, list):
+                if any(
+                    trimmed in str((part or {}).get("text") or (part or {}).get("content") or "")
+                    for part in content if isinstance(part, dict)
+                ):
+                    return
+                messages[index] = {
+                    **message,
+                    "content": [*content, {"type": "text", "text": trimmed}],
+                }
+                return
+            contentText = str(content or "")
+            if trimmed in contentText:
+                return
+            messages[index] = {
+                **message,
+                "content": f"{contentText}\n\n{trimmed}".strip() if contentText else trimmed,
+            }
+            return
+    messages.insert(0, {"role": "system", "content": trimmed})
 
 
 def resolveCallId(tool_call: Dict) -> str:
@@ -666,7 +710,10 @@ class BaseAgentLoop(ABC):
             ),
             # T-04：门控阈值与轮内守卫同取一处派生，不再各读一遍配置键的不同尺度。
             IterationGate(max_rounds=resolveToolRoundBudget()),
-            TokenBudgetGate(max_tokens=limits["token_budget"]),
+            TokenBudgetGate(
+                max_tokens=limits["token_budget"],
+                max_rollovers=limits.get("token_budget_max_rollovers"),
+            ),
             goal_gate,
             *([phl_gate] if phl_gate is not None else []),
             *list(getattr(self, "_extra_gate_specs", None) or []),
@@ -933,11 +980,15 @@ class BaseAgentLoop(ABC):
         read = usage.get if isinstance(usage, dict) else lambda key, default=0: getattr(usage, key, default)
         try:
             prev = state.roundUsage or {}
+            promptTokens = int(read("prompt_tokens", 0) or 0)
             state.roundUsage = {
-                "prompt_tokens": int(prev.get("prompt_tokens", 0)) + int(read("prompt_tokens", 0) or 0),
+                "prompt_tokens": int(prev.get("prompt_tokens", 0)) + promptTokens,
                 "completion_tokens": int(prev.get("completion_tokens", 0)) + int(read("completion_tokens", 0) or 0),
                 "total_tokens": int(prev.get("total_tokens", 0)) + int(read("total_tokens", 0) or 0),
             }
+            # 窗口占用按"当前 prompt 占用"计（非每次重发累加）：记录最近一次 prompt 读数。
+            if promptTokens > 0:
+                state.lastPromptTokens = promptTokens
         except (TypeError, ValueError):  # noqa: BLE001 - usage 形状异常不阻断回复
             logger.debug("usage 累计跳过（形状异常）: %r", usage)
 

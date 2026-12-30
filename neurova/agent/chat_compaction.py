@@ -21,13 +21,21 @@ class ChatCompactionMixin:
     def _resolveContextBudget(self) -> Optional[int]:
         """本轮上下文预算（模型窗口，输入+输出总容量）。
 
-        未知模型返回 None——不设输入预算闸门（fail-open，避免误杀）。
+        统一走 llm_router.resolveModelContextWindowDetail（provider 元数据 →
+        预设/静态目录）；未知模型返回 None——不设输入预算闸门（fail-open）。
         """
         try:
-            from neurova.llm.model_limits import get_model_context_window
+            from neurova.llm.llm_router import resolveModelContextWindowDetail
 
-            model = str(getattr(self.config.llm_config, "model", "") or "")
-            window = get_model_context_window(model)
+            llmConfig = getattr(self.config, "llm_config", None)
+            model = str(getattr(llmConfig, "model", "") or "")
+            providerId = str(
+                getattr(self.config, "llm_provider", "")
+                or getattr(self.config, "provider_id", "")
+                or getattr(llmConfig, "provider_id", "")
+                or ""
+            )
+            window, _source = resolveModelContextWindowDetail(model, providerId)
             return int(window) if window and int(window) > 0 else None
         except Exception:
             logger.debug("上下文预算解析失败（跳过主动压缩）", exc_info=True)

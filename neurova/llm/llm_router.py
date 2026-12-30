@@ -360,47 +360,119 @@ def _infer_capabilities(model_name: str) -> List[ModelCapability]:
 # 上下文窗口查询的保守默认（完全未知模型：宁可早压缩不可撑爆 prompt）
 _UNKNOWN_MODEL_WINDOW = 16_000
 
+#: 模型 key 前缀匹配的边界字符：避免「gpt-4」反向命中更长的「gpt-4.1」。
+_WINDOW_KEY_BOUNDARIES = "-._:/@ "
 
-def resolve_model_context_window(model_name: str) -> int:
-    """模型上下文窗口统一查询（llmrouter 层单一来源，2026-09-10）。
 
-    优先级：
-    1. provider.model_metadata（服务商发现/文档维护的真实值；未明确来源的 4096 占位视为未知）
-    2. capability_detector.MODEL_PRESETS（族级预埋档案）
-    3. model_limits.MODEL_CONTEXT_WINDOWS（服务商文档精确表）
-    4. 保守默认 16000
+def _normalizeWindowKey(value: Any) -> str:
+    return str(value or "").strip().lower()
 
-    此前 ContextPool 自带的元数据查询只遍历 models/discovered_models 字符串
-    列表（无 window 字段，恒 0 跳过）——真实窗口值在 model_metadata dict 里
-    从未被查询，实际恒走过时静态表。本入口修复断链并收敛全部窗口知识源。
-    全程异常保护：任何源失败静默落到下一优先级。
+
+def _canonicalWindowKey(value: Any) -> str:
+    """去掉 provider 前缀后的规范模型名（openai/gpt-4o → gpt-4o）。"""
+    text = _normalizeWindowKey(value)
+    if "/" in text:
+        tail = text.rsplit("/", 1)[-1].strip()
+        if tail:
+            return tail
+    return text
+
+
+def _isWindowKeyPrefix(query: str, key: str) -> bool:
+    """key 是 query 的前缀且下一字符是分隔符（不反向匹配更长变体）。"""
+    if not key or not query.startswith(key):
+        return False
+    if len(query) == len(key):
+        return True
+    return query[len(key)] in _WINDOW_KEY_BOUNDARIES
+
+
+def _addWindowCandidate(
+    candidates: List[tuple],
+    *,
+    model_key: Any,
+    window: Optional[int],
+    needle: str,
+    canonicalNeedle: str,
+    activePenalty: int,
+    providerOrder: int,
+) -> None:
+    if window is None:
+        return
+    key = _normalizeWindowKey(model_key)
+    canonicalKey = _canonicalWindowKey(model_key)
+    rank: Optional[int] = None
+    keyLength = len(key)
+    if key and key == needle:
+        rank, keyLength = 0, len(key)
+    elif canonicalKey and canonicalKey == canonicalNeedle:
+        rank, keyLength = 1, len(canonicalKey)
+    elif key and _isWindowKeyPrefix(needle, key):
+        rank, keyLength = 2, len(key)
+    elif canonicalKey and canonicalKey != key and _isWindowKeyPrefix(canonicalNeedle, canonicalKey):
+        rank, keyLength = 3, len(canonicalKey)
+    if rank is not None:
+        candidates.append((rank, -keyLength, activePenalty, providerOrder, window))
+
+
+def resolveModelContextWindowDetail(
+    model_name: str,
+    provider_id: str = "",
+    *,
+    manager: Any = None,
+) -> tuple[Optional[int], str]:
+    """模型上下文窗口解析明细（单一事实源）：(窗口, 来源)。
+
+    来源：metadata / preset / catalog / unknown。供 `llm_router`、
+    `model_facts`、主动压缩、输入 token 闸门与组成统计共用——任何一处再
+    直接查静态表或自己遍历 provider 元数据，都会重新制造口径分叉。
+
+    匹配优先级（同一 provider 精确 > 其他 provider 精确 > 前缀 > 静态源）：
+    1. 当前 provider 的模型元数据精确命中（用户配置/探测/发现值）；
+    2. 其他 provider 元数据的精确命中（同规范模型名）；
+    3. 其他 provider 元数据的**前缀**命中（key 是 query 前缀且边界为分隔符，
+       如 `deepseek/deepseek-v4.1-flash` → `...-1214-free`；不反向匹配更长键）；
+    4. MODEL_PRESETS → model_limits 静态目录 → unknown。
+    占位 4096（source 非显式）由 `metadataContextWindow` 过滤为未知后继续回退。
+    全程异常保护：provider 目录异常留 debug 并落静态源。
     """
     from neurova.llm.model_metadata import metadataContextWindow
 
-    needle = (model_name or "").strip().lower()
+    needle = _normalizeWindowKey(model_name)
     if not needle:
-        return _UNKNOWN_MODEL_WINDOW
+        return None, "unknown"
+    canonicalNeedle = _canonicalWindowKey(needle)
+    activeId = str(provider_id or "").strip()
 
-    # 1) provider.model_metadata（子串命中——路由变体名如 DeepSeek-V4-Flash）；
-    #    兼容对象形态条目（discovered_models/models 列表混存的带 window 对象）
+    # 1-3) provider 元数据（含对象形态 models/discovered_models 条目）
     try:
-        from neurova.llm.provider_manager import get_provider_manager
+        if manager is None:
+            from neurova.llm.provider_manager import get_provider_manager
 
-        pm = get_provider_manager()
-        # P2-4：经公开 list_providers() 读取（锁内快照）——原 getattr(pm, "providers", None)
-        # 读的是不存在的属性，循环恒空转，model_metadata 的真实窗口从未被消费。
-        for cfg in pm.list_providers():
+            manager = get_provider_manager()
+        candidates: List[tuple] = []
+        providers = list(manager.list_providers() or [])
+        for providerOrder, cfg in enumerate(providers):
+            cfgId = str(getattr(cfg, "id", "") or "")
+            activePenalty = 0 if (activeId and cfgId == activeId) else 1
             metadata = getattr(cfg, "model_metadata", None) or {}
-            for mid, meta in metadata.items():
-                if not isinstance(meta, dict):
-                    continue
-                if needle and str(mid).lower() in needle:
-                    window = metadataContextWindow(meta)
-                    if window is not None:
-                        return window
-            for entry in list(getattr(cfg, "discovered_models", None) or []) + list(
+            if isinstance(metadata, dict):
+                for mid, meta in metadata.items():
+                    if not isinstance(meta, dict):
+                        continue
+                    _addWindowCandidate(
+                        candidates,
+                        model_key=mid,
+                        window=metadataContextWindow(meta),
+                        needle=needle,
+                        canonicalNeedle=canonicalNeedle,
+                        activePenalty=activePenalty,
+                        providerOrder=providerOrder,
+                    )
+            entries = list(getattr(cfg, "discovered_models", None) or []) + list(
                 getattr(cfg, "models", None) or []
-            ):
+            )
+            for entry in entries:
                 if isinstance(entry, str):
                     continue
                 mid = str(getattr(entry, "id", "") or "")
@@ -408,32 +480,52 @@ def resolve_model_context_window(model_name: str) -> int:
                     "context_window": getattr(entry, "context_window", None),
                     "context_window_source": getattr(entry, "context_window_source", None),
                 })
-                if mid and needle and mid.lower() in needle and window is not None:
-                    return window
+                _addWindowCandidate(
+                    candidates,
+                    model_key=mid,
+                    window=window,
+                    needle=needle,
+                    canonicalNeedle=canonicalNeedle,
+                    activePenalty=activePenalty,
+                    providerOrder=providerOrder,
+                )
+        if candidates:
+            candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+            return int(candidates[0][4]), "metadata"
     except Exception as exc:  # noqa: BLE001 — 元数据源失败不得阻断静态源回退
         logger.debug("上下文窗口元数据读取失败，回退静态源: %s: %s", type(exc).__name__, exc)
 
-    # 2) 族级预埋档案（capability_detector）
-    try:
-        from neurova.llm.capability_detector import lookup_model_preset
+    # 4) 族级预埋档案（capability_detector）→ model_limits 静态目录
+    for candidateName in dict.fromkeys((needle, canonicalNeedle)):
+        try:
+            from neurova.llm.capability_detector import lookup_model_preset
 
-        preset = lookup_model_preset(needle)
-        if preset is not None and getattr(preset, "context_window", None):
-            return int(preset.context_window)
-    except Exception:
-        pass
+            preset = lookup_model_preset(candidateName)
+            if preset is not None and getattr(preset, "context_window", None):
+                return int(preset.context_window), "preset"
+        except Exception:
+            pass
+        try:
+            from neurova.llm.model_limits import get_model_context_window
 
-    # 3) model_limits 精确表（含前缀回退逻辑，直接复用其查询函数）
-    try:
-        from neurova.llm.model_limits import get_model_context_window
+            window = get_model_context_window(candidateName)
+            if window:
+                return int(window), "catalog"
+        except Exception:
+            pass
 
-        window = get_model_context_window(needle)
-        if window:
-            return int(window)
-    except Exception:
-        pass
+    return None, "unknown"
 
-    return _UNKNOWN_MODEL_WINDOW
+
+def resolve_model_context_window(model_name: str, provider_id: str = "") -> int:
+    """模型上下文窗口统一查询（llmrouter 层单一来源，2026-09-10）。
+
+    优先级同 `resolveModelContextWindowDetail`，最终保留未知模型的保守默认
+    16000（宁可早压缩不可撑爆 prompt）。须要区分“未知（None）”的调用方
+    （model_facts 证据/主动压缩/输入闸门）直接调用明细入口。
+    """
+    window, _source = resolveModelContextWindowDetail(model_name, provider_id)
+    return window if window is not None else _UNKNOWN_MODEL_WINDOW
 
 
 def register_provider_from_config(

@@ -47,7 +47,7 @@ LONG_CONTEXT_IMAGE_KEEP_WINDOW = 8
 ULTRA_LONG_CONTEXT_IMAGE_KEEP_WINDOW = 16
 
 
-def resolveImageKeepWindow(model_id: str) -> int:
+def resolveImageKeepWindow(model_id: str, provider_id: str = "") -> int:
     """按模型上下文窗口分档解析图像保留窗口（keep 窗，含图消息条数）。
 
     - 窗口未知或低于长上下文线 → 基础档（单源现值，不放宽）；
@@ -55,8 +55,15 @@ def resolveImageKeepWindow(model_id: str) -> int:
     - ≥ `ULTRA_LONG_CONTEXT_WINDOW_TOKENS` → 超长上下文档。
 
     未知模型不猜档（fail-open 的反面：裁剪纪律宁紧勿松，多裁图不裁文本）。
+    窗口解析走 llm_router 统一入口（provider 元数据 → 预设/静态目录）。
     """
-    window = model_limits.get_model_context_window(str(model_id or ""))
+    window: typing.Optional[int] = None
+    try:
+        from neurova.llm.llm_router import resolveModelContextWindowDetail
+
+        window, _source = resolveModelContextWindowDetail(str(model_id or ""), provider_id or "")
+    except Exception:
+        window = model_limits.get_model_context_window(str(model_id or ""))
     if window is not None and int(window) >= ULTRA_LONG_CONTEXT_WINDOW_TOKENS:
         return ULTRA_LONG_CONTEXT_IMAGE_KEEP_WINDOW
     if window is not None and int(window) >= LONG_CONTEXT_WINDOW_TOKENS:

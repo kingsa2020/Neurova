@@ -120,9 +120,9 @@ class ContextOrchestrator(ContextToolsMixin, ContextBudgetMixin, ContextFoldMixi
         if use_pool:
             from neurova.context_pool import ContextPool
 
-            # 动态获取 Token 预算
+            # 动态获取 Token 预算（带 provider 以便元数据精确命中当前服务商）
             model_name = getattr(agent_ref.config, "llm_model", "gpt-4")
-            max_tokens = ContextPool.get_token_budget_for_model(model_name)
+            max_tokens = ContextPool.get_token_budget_for_model(model_name, provider_id=str(getattr(agent_ref.config, "llm_provider", "") or ""))
 
             self._context_health = self._emptyContextHealth()
             _ledger_db = self._buildLedgerDb(agent_ref)

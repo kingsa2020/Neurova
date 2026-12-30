@@ -118,7 +118,7 @@ class TestFoldTimingVerdict:
     @pytest.mark.asyncio
     async def test_below_gate_state_reports_no_fold(self):
         agent = _mk_agent()
-        orch = _mk_orchestrator(agent, budget=10**9)  # 有效预算落生产硬顶
+        orch = _mk_orchestrator(agent, budget=100000)  # 固定测试预算（避免大数派生出巨量消息）
         history = _msgsForTarget(orch, 0.3)  # 占用≈0.3 < 0.6 下限：门不触发
         agent.conversation_history = history
         executor = ToolExecutor(agent)
@@ -140,7 +140,7 @@ class TestFoldTimingVerdict:
     @pytest.mark.asyncio
     async def test_over_gate_state_reports_growth_gate_fold(self):
         agent = _mk_agent()
-        orch = _mk_orchestrator(agent, budget=10**9)
+        orch = _mk_orchestrator(agent, budget=100000)
         history = _msgsForTarget(orch, 0.7, minMsgs=12)
         agent.conversation_history = history
         total = estimate_window_tokens(history)
@@ -165,7 +165,7 @@ class TestFoldTimingVerdict:
     @pytest.mark.asyncio
     async def test_budget_breach_state_reports_breach_fold(self):
         agent = _mk_agent()
-        orch = _mk_orchestrator(agent, budget=10**9)
+        orch = _mk_orchestrator(agent, budget=100000)
         history = _msgsForTarget(orch, 1.2)  # 超有效预算：安全线直接折
         agent.conversation_history = history
         executor = ToolExecutor(agent)
@@ -213,7 +213,7 @@ class TestFoldTimingVerdict:
     async def test_fold_baseline_from_session_slot_feeds_verdict(self):
         """有折叠基线时，增量按（当前-基线）计——回执与单源判定仍逐字一致。"""
         agent = _mk_agent()
-        orch = _mk_orchestrator(agent, budget=10**9)
+        orch = _mk_orchestrator(agent, budget=100000)
         history = _msgsForTarget(orch, 0.7, minMsgs=12)
         agent.conversation_history = history
         total = estimate_window_tokens(history)

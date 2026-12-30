@@ -1944,20 +1944,22 @@ class ContextPool:
     _BUDGET_MAX = 400000
 
     @staticmethod
-    def get_token_budget_for_model(model_name: str, default_budget: int = 16000) -> int:
+    def get_token_budget_for_model(
+        model_name: str, default_budget: int = 16000, provider_id: str = ""
+    ) -> int:
         """动态 Token 预算（P1-1②，2026-09-10 收敛 llmrouter 统一入口）。
 
-        窗口查询委托 llm_router.resolve_model_context_window（provider 真实
-        元数据 → 族级预埋 → model_limits 精确表 → 保守默认），本函数只做
-        ×0.6 视图安全系数与钳位。llm_router 不可用时回退自有静态表。
+        窗口查询委托 llm_router.resolve_model_context_window（当前 provider 真实
+        元数据 → 其他 provider → 族级预埋 → model_limits 精确表 → 保守默认），
+        本函数只做 ×0.6 视图安全系数与钳位。llm_router 不可用时回退自有静态表。
         """
         needle = (model_name or "").strip().lower()
 
-        # 1) llmrouter 统一入口（真实元数据优先）
+        # 1) llmrouter 统一入口（真实元数据优先；携带 provider 以便精确命中）
         try:
             from neurova.llm.llm_router import resolve_model_context_window
 
-            window = resolve_model_context_window(model_name)
+            window = resolve_model_context_window(model_name, provider_id or "")
             if window > 0:
                 budget = int(window * ContextPool._BUDGET_WINDOW_FACTOR)
                 return max(ContextPool._BUDGET_MIN, min(ContextPool._BUDGET_MAX, budget))

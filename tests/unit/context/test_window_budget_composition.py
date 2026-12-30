@@ -16,7 +16,7 @@ class TestWindowBudgetComposition:
         monkeypatch.setattr(
             ContextPool,
             "get_token_budget_for_model",
-            staticmethod(lambda name, default_budget=16000: int(131072 * 0.6)),  # 78643
+            staticmethod(lambda name, default_budget=16000, provider_id="": int(131072 * 0.6)),  # 78643
         )
         orch = _orchestrator()
         # 78643 × 0.6 = 47185（≈ 128k 窗口的 36%）
@@ -27,20 +27,20 @@ class TestWindowBudgetComposition:
 
         monkeypatch.setattr(
             ContextPool, "get_token_budget_for_model",
-            staticmethod(lambda name, default_budget=16000: 4915),  # 8k 窗口的 0.6
+            staticmethod(lambda name, default_budget=16000, provider_id="": 4915),  # 8k 窗口的 0.6
         )
         orch = _orchestrator()
         assert orch._resolve_window_token_budget() == 3000  # 下限钳
 
-    def test_clamp_upper(self, monkeypatch):
+    def test_upper_follows_window_share(self, monkeypatch):
         from neurova.context_pool import ContextPool
 
         monkeypatch.setattr(
             ContextPool, "get_token_budget_for_model",
-            staticmethod(lambda name, default_budget=16000: 400000),  # 1M 窗口钳顶
+            staticmethod(lambda name, default_budget=16000, provider_id="": 400000),  # 1M 窗口钳顶
         )
         orch = _orchestrator()
-        assert orch._resolve_window_token_budget() == 100000  # 上限钳
+        assert orch._resolve_window_token_budget() == 240000, "大窗口按份额自适应，不再默认钳 100k"
 
     def test_explicit_override_wins(self):
         orch = _orchestrator()

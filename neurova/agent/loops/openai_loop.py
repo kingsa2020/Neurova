@@ -20,6 +20,7 @@ from neurova.agent.gates import STAGNATION_GATE, STAGNATION_REASON, appendTermin
 
 from neurova.agent.loops.base import (
     BaseAgentLoop,
+    appendSystemPromptGuidance,
     persistModelVisibleAnnouncement,
 )
 from neurova.agent.loops.turn_phase import (
@@ -580,27 +581,34 @@ class OpenAILoop(BaseAgentLoop):
                 # RC-3：软干预与流式路径同一行为（原实现直接丢弃 INTERRUPT，
                 # 同一条门控意见一条路执行、一条路扔掉）；注入点在工具结果
                 # 入历史之后、续跑之前。
-                # P1（loop 对照 #2）：先落盘再进历史。
-                persistModelVisibleAnnouncement(
-                    self.agent, _gd.continuation_prompt, source="gate_interrupt"
-                )
-                request_params["messages"].append(
-                    {"role": "user", "content": _gd.continuation_prompt}
-                )
-                logger.info("门控 %s 软干预（非流式，提示已注入消息序列）: %s", _gd.gate_name, _gd.reason)
+                if getattr(_gd, "silent", False):
+                    appendSystemPromptGuidance(
+                        request_params["messages"], _gd.continuation_prompt
+                    )
+                    logger.info(
+                        "门控 %s 静默续轮（非流式，system 提示词已并入）: %s",
+                        _gd.gate_name, _gd.reason,
+                    )
+                else:
+                    # P1（loop 对照 #2）：先落盘再进历史。
+                    persistModelVisibleAnnouncement(
+                        self.agent, _gd.continuation_prompt, source="gate_interrupt"
+                    )
+                    request_params["messages"].append(
+                        {"role": "user", "content": _gd.continuation_prompt}
+                    )
+                    logger.info("门控 %s 软干预（非流式，提示已注入消息序列）: %s", _gd.gate_name, _gd.reason)
                 if getattr(_gd, "reset_token_budget", False):
                     state.rolloverTokenBudget()
 
         # HN4/HC4：分段预算提醒（economy/strict/finalize，纯文本引导，
-        # NEUROVA_BUDGET_STAGES=off 关）。追加在工具结果入历史之后——
-        # 不改写既有消息，保 provider 的 prompt cache 前缀命中。
+        # NEUROVA_BUDGET_STAGES=off 关）。静默并入 system 提示词，不落盘、不占用户消息。
         from neurova.agent.budget_stages import budgetStageGuidance
 
         _stage = budgetStageGuidance(state.toolRounds, state.maxToolRounds)
         if _stage:
-            persistModelVisibleAnnouncement(self.agent, _stage, source="budget_stage")
-            request_params["messages"].append({"role": "user", "content": _stage})
-            logger.info("分段预算提醒（非流式，round=%s）: %s", state.toolRounds, _stage[:60])
+            appendSystemPromptGuidance(request_params["messages"], _stage)
+            logger.info("分段预算提醒（非流式，system 提示词，round=%s）: %s", state.toolRounds, _stage[:60])
 
         # 本轮结束、循环继续（迭代形态：返回上一层 while，不再递归自身）。
         # 原先此处的 `if state.toolRounds > state.maxToolRounds: return` 守卫已删：
@@ -639,14 +647,19 @@ class OpenAILoop(BaseAgentLoop):
             gateRunner=state.gateRunner,
         )
         if decision.action == LOOP_CONTINUE:
-            # P1（loop 对照 #2）：续跑提示先落盘再进请求历史——模型可见内容
-            # 与会话盘一致（落点失败留痕不阻断，见 persistModelVisibleAnnouncement）。
-            persistModelVisibleAnnouncement(
-                self.agent, decision.continuation_prompt, source="goal_continuation"
-            )
-            request_params["messages"].append(
-                {"role": "user", "content": decision.continuation_prompt}
-            )
+            if getattr(decision, "silent", False):
+                appendSystemPromptGuidance(
+                    request_params["messages"], decision.continuation_prompt
+                )
+            else:
+                # P1（loop 对照 #2）：续跑提示先落盘再进请求历史——模型可见内容
+                # 与会话盘一致（落点失败留痕不阻断，见 persistModelVisibleAnnouncement）。
+                persistModelVisibleAnnouncement(
+                    self.agent, decision.continuation_prompt, source="goal_continuation"
+                )
+                request_params["messages"].append(
+                    {"role": "user", "content": decision.continuation_prompt}
+                )
             if getattr(decision, "reset_token_budget", False):
                 state.rolloverTokenBudget()
             # 续跑就地开下一轮（不再递归自身）：state 继续传递，交叠会话下
@@ -1145,29 +1158,35 @@ class OpenAILoop(BaseAgentLoop):
             if gate_decision.action.value == "interrupt_and_continue":
                 # 注入提示进消息序列后继续
                 # （round_reply/签名仅 yield reasoning 供前端展示，LLM 看到的是消息）
-                # P1（loop 对照 #2）：先落盘再进历史。
-                persistModelVisibleAnnouncement(
-                    self.agent, gate_decision.continuation_prompt, source="gate_interrupt"
-                )
-                request_params["messages"].append(
-                    {"role": "user", "content": gate_decision.continuation_prompt}
-                )
-                logger.info("门控 %s 软干预（提示已注入消息序列）: %s", gate_decision.gate_name, gate_decision.reason)
+                if getattr(gate_decision, "silent", False):
+                    appendSystemPromptGuidance(
+                        request_params["messages"], gate_decision.continuation_prompt
+                    )
+                    logger.info(
+                        "门控 %s 静默续轮（流式，system 提示词已并入）: %s",
+                        gate_decision.gate_name, gate_decision.reason,
+                    )
+                else:
+                    # P1（loop 对照 #2）：先落盘再进历史。
+                    persistModelVisibleAnnouncement(
+                        self.agent, gate_decision.continuation_prompt, source="gate_interrupt"
+                    )
+                    request_params["messages"].append(
+                        {"role": "user", "content": gate_decision.continuation_prompt}
+                    )
+                    logger.info("门控 %s 软干预（提示已注入消息序列）: %s", gate_decision.gate_name, gate_decision.reason)
+                    yield {"type": "reasoning", "data": gate_decision.continuation_prompt}
                 if getattr(gate_decision, "reset_token_budget", False):
                     state.rolloverTokenBudget()
-                yield {"type": "reasoning", "data": gate_decision.continuation_prompt}
 
-            # HN4/HC4：分段预算提醒（与非流式路径同一注入语义；纯文本引导，
+            # HN4/HC4：分段预算提醒（与非流式路径同一注入语义；静默并入 system 提示词，
             # 不发 TERMINATE——硬停止仍由既有门控单点执法）。
             from neurova.agent.budget_stages import budgetStageGuidance
 
             _stage = budgetStageGuidance(state.toolRounds, state.maxToolRounds)
             if _stage:
-                persistModelVisibleAnnouncement(
-                    self.agent, _stage, source="budget_stage"
-                )
-                request_params["messages"].append({"role": "user", "content": _stage})
-                logger.info("分段预算提醒（流式，round=%s）: %s", state.toolRounds, _stage[:60])
+                appendSystemPromptGuidance(request_params["messages"], _stage)
+                logger.info("分段预算提醒（流式，system 提示词，round=%s）: %s", state.toolRounds, _stage[:60])
 
             if stagnant:
                 state.stagnationCount += 1
@@ -1228,16 +1247,21 @@ class OpenAILoop(BaseAgentLoop):
             gateRunner=state.gateRunner,
         )
         if _exitDecision.action == LOOP_CONTINUE:
-            # P1（loop 对照 #2）：续跑提示先落盘再进请求历史（与非流式主出口同律）。
-            persistModelVisibleAnnouncement(
-                self.agent, _exitDecision.continuation_prompt, source="goal_continuation"
-            )
-            request_params["messages"].append(
-                {"role": "user", "content": _exitDecision.continuation_prompt}
-            )
+            if getattr(_exitDecision, "silent", False):
+                appendSystemPromptGuidance(
+                    request_params["messages"], _exitDecision.continuation_prompt
+                )
+            else:
+                # P1（loop 对照 #2）：续跑提示先落盘再进请求历史（与非流式主出口同律）。
+                persistModelVisibleAnnouncement(
+                    self.agent, _exitDecision.continuation_prompt, source="goal_continuation"
+                )
+                request_params["messages"].append(
+                    {"role": "user", "content": _exitDecision.continuation_prompt}
+                )
+                yield {"type": "reasoning", "data": _exitDecision.continuation_prompt}
             if getattr(_exitDecision, "reset_token_budget", False):
                 state.rolloverTokenBudget()
-            yield {"type": "reasoning", "data": _exitDecision.continuation_prompt}
             # 同 `_settleMainExit`：续跑是本轮的续跑，state 继续传递（门控执行器
             # 随 state 走，不会捡到最后一个进入本 loop 的会话留下的那份）；
             # 下一轮由 `_predict_stream` 的循环开——本轮不 yield done，

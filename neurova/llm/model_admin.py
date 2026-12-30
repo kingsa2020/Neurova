@@ -103,12 +103,16 @@ def updateModelMetadata(
                     )
                 entry = apply_preset_defaults(model_id, entry)
                 if metadataContextWindow(entry) is None:
-                    from neurova.llm.model_limits import get_model_context_window
+                    from neurova.llm.llm_router import resolveModelContextWindowDetail
 
-                    window = get_model_context_window(model_id)
+                    window, source = resolveModelContextWindowDetail(
+                        model_id, provider_id, manager=manager
+                    )
                     if window:
                         entry["context_window"] = int(window)
-                        entry["context_window_source"] = entry.get("context_window_source") or "catalog"
+                        entry["context_window_source"] = (
+                            entry.get("context_window_source") or source
+                        )
                 if not entry.get("input_types"):
                     derived = normalizeInputTypes(
                         None,
@@ -238,15 +242,13 @@ async def probeModelCapabilities(
                 contextWindow, contextSource = found, "provider_metadata"
                 break
     if contextWindow is None:
-        preset = lookup_model_preset(model_id)
-        if preset is not None and preset.context_window:
-            contextWindow, contextSource = int(preset.context_window), "preset"
-    if contextWindow is None:
-        from neurova.llm.model_limits import get_model_context_window
+        from neurova.llm.llm_router import resolveModelContextWindowDetail
 
-        found = get_model_context_window(model_id)
+        found, source = resolveModelContextWindowDetail(
+            model_id, provider_id, manager=manager
+        )
         if found:
-            contextWindow, contextSource = int(found), "catalog"
+            contextWindow, contextSource = int(found), source
 
     # 5) 视频 / PDF：能力词 + input_modalities + 原始元数据声明
     rawModalities: List[str] = []

@@ -299,28 +299,26 @@ def _learnedVision(provider_id: str, model: str) -> Optional[bool]:
     return None
 
 
-def _contextWindow(meta: Dict[str, Any], model: str) -> Tuple[Optional[int], str]:
+def _contextWindow(meta: Dict[str, Any], model: str, provider_id: str = "") -> Tuple[Optional[int], str]:
     from neurova.llm.model_metadata import metadataContextWindow
 
     window = metadataContextWindow(meta)
     if window is not None:
         return window, "metadata"
     try:
-        from neurova.llm.model_limits import get_model_context_window
-
-        window = get_model_context_window(model)
-    except Exception:  # noqa: BLE001
-        window = None
-    if window:
-        return int(window), "catalog"
+        manager = _getProviderManager()
+    except Exception:  # noqa: BLE001 - 目录不可用交由统一入口落静态源
+        manager = None
     try:
-        from neurova.llm.capability_detector import lookup_model_preset
+        from neurova.llm.llm_router import resolveModelContextWindowDetail
 
-        preset = lookup_model_preset(model)
-    except Exception:  # noqa: BLE001
-        preset = None
-    if preset is not None and preset.context_window:
-        return int(preset.context_window), "preset"
+        window, source = resolveModelContextWindowDetail(
+            model, str(provider_id or ""), manager=manager
+        )
+        if window is not None:
+            return int(window), source
+    except Exception:  # noqa: BLE001 - 统一入口异常按未知（fail-safe）
+        pass
     return None, "unknown"
 
 
@@ -400,7 +398,7 @@ def modelCapabilityFacts(
     )
     evidence["realtime"] = "metadata" if realtime else "none"
 
-    contextWindow, contextSource = _contextWindow(meta, model)
+    contextWindow, contextSource = _contextWindow(meta, model, ref.provider_id)
     evidence["context_window"] = contextSource
 
     from neurova.llm.model_metadata import metadataView

@@ -120,13 +120,19 @@ class TestWindowBudgetCapEnv:
     def _orch(self):
         return ContextOrchestrator(_mk_agent(), use_pool=False, auto_tag=False)
 
-    def test_cap_default_100k(self, monkeypatch):
+    def test_default_cap_follows_model_window(self, monkeypatch):
         monkeypatch.delenv("NEUROVA_WINDOW_BUDGET_CAP", raising=False)
-        import neurova.context_pool as cp_mod
-
         orch = self._orch()
         with patch_model_window(400000):
-            assert orch._resolve_window_token_budget() == 100000, "默认钳顶 100000"
+            assert orch._resolve_window_token_budget() == 144000, (
+                "默认不再硬钳 100k：按窗口份额取 144000（400000×0.6×0.6）"
+            )
+
+    def test_cap_env_can_lower_for_big_models(self, monkeypatch):
+        monkeypatch.setenv("NEUROVA_WINDOW_BUDGET_CAP", "50000")
+        orch = self._orch()
+        with patch_model_window(400000):
+            assert orch._resolve_window_token_budget() == 50000
 
     def test_cap_env_raises_for_big_models(self, monkeypatch):
         monkeypatch.setenv("NEUROVA_WINDOW_BUDGET_CAP", "300000")
@@ -148,7 +154,7 @@ class _PatchModelWindow:
         from neurova.llm import llm_router
 
         self._orig = llm_router.resolve_model_context_window
-        llm_router.resolve_model_context_window = lambda name: self.window
+        llm_router.resolve_model_context_window = lambda name, provider_id="": self.window
         return self
 
     def __exit__(self, *exc):

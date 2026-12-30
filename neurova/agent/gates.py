@@ -43,6 +43,8 @@ class StopDecision:
     continuation_prompt: str = ""
     # 续轮由预算到限触发时，调用方需重置本轮预算窗口（保留累计 usage 账）
     reset_token_budget: bool = False
+    # True = 静默续轮：提示只并入 system 提示词，不落盘/不广播 reasoning/不做用户提示
+    silent: bool = False
 
     @classmethod
     def bypass(cls) -> "StopDecision":
@@ -103,6 +105,7 @@ def _settingsLimitDefaults() -> Dict[str, int]:
     return {
         "max_rounds": int(DEFAULTS["max_loop_rounds"]),
         "max_tokens": int(DEFAULTS["token_budget"]),
+        "max_rollovers": int(DEFAULTS["token_budget_max_rollovers"]),
     }
 
 
@@ -136,12 +139,15 @@ class TokenBudgetGate(StopGate):
     预算拦截最终答复（未达成目标由 GoalGate 判定并续跑）。
     """
 
-    def __init__(self, max_tokens: Optional[int] = None):
+    def __init__(self, max_tokens: Optional[int] = None, max_rollovers: Optional[int] = None):
         self.name = "token_budget"
         self.priority = 20
+        defaults = _settingsLimitDefaults()
         self.max_tokens = (
-            int(max_tokens) if max_tokens is not None
-            else _settingsLimitDefaults()["max_tokens"]
+            int(max_tokens) if max_tokens is not None else defaults["max_tokens"]
+        )
+        self.max_rollovers = (
+            int(max_rollovers) if max_rollovers is not None else defaults["max_rollovers"]
         )
 
     @staticmethod
@@ -162,6 +168,16 @@ class TokenBudgetGate(StopGate):
                 # 主出口已是最终答复：是否真的未完成交由目标验收门判定，
                 # 预算只约束"要不要再开下一轮模型调用"。
                 return StopDecision.bypass()
+            rollovers = int(ctx.get("token_budget_rollovers") or 0)
+            if rollovers >= self.max_rollovers:
+                return StopDecision(
+                    action=StopAction.TERMINATE,
+                    reason=(
+                        f"token 预算翻页次数达到上限 {self.max_rollovers}，"
+                        f"累计 token 达到预算上限 {self.max_tokens}"
+                    ),
+                    gate_name=self.name,
+                )
             if ctx.get("task_incomplete"):
                 return StopDecision(
                     action=StopAction.INTERRUPT_AND_CONTINUE,
@@ -172,6 +188,7 @@ class TokenBudgetGate(StopGate):
                     gate_name=self.name,
                     continuation_prompt=self._buildRolloverPrompt(ctx),
                     reset_token_budget=True,
+                    silent=True,
                 )
             return StopDecision(
                 action=StopAction.TERMINATE,

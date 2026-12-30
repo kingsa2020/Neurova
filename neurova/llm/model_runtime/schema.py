@@ -131,21 +131,27 @@ class ModelSchema:
         }
 
 
-def get_model_schema(model_id: str, existing_capabilities: Optional[List[str]] = None) -> ModelSchema:
+def get_model_schema(
+    model_id: str,
+    existing_capabilities: Optional[List[str]] = None,
+    provider_id: str = "",
+) -> ModelSchema:
     """组装模型 schema（三层既有目录为事实源，不引入新存储）。
 
     能力：detect_model_capabilities（显式元数据 > MODEL_PRESETS 目录 >
     名称启发式，永不为空）。
-    限额：model_limits 精确表/前缀匹配 > MODEL_PRESETS 兜底（未知不杜撰）。
+    限额：llm_router 统一窗口解析（provider 元数据 > MODEL_PRESETS > model_limits）
+    + model_limits 输出上限（未知不杜撰）。
     参数：OpenAI 兼容基础面；推理族 temperature 标记非必填。
     """
     from neurova.llm.capability_detector import detect_model_capabilities, lookup_model_preset
-    from neurova.llm.model_limits import get_model_context_window, get_model_max_tokens
+    from neurova.llm.llm_router import resolveModelContextWindowDetail
+    from neurova.llm.model_limits import get_model_max_tokens
 
     capabilities = detect_model_capabilities(model_id, existing=existing_capabilities)
 
     preset = lookup_model_preset(model_id)
-    context_window = get_model_context_window(model_id)
+    context_window, _source = resolveModelContextWindowDetail(model_id, provider_id)
     if context_window is None and preset is not None:
         context_window = preset.context_window
 

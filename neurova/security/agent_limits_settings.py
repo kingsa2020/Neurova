@@ -24,6 +24,9 @@ _LOCK = threading.Lock()
 DEFAULTS: Dict[str, Any] = {
     # TokenBudgetGate：单次会话累计 token 预算上限（prompt+completion）
     "token_budget": 100000,
+    # TokenBudgetGate：单轮内自动续轮（预算翻页）次数上限——预算与窗口口径
+    # 错配时不得无限刷续轮；0 = 不允许翻页（到限即终止）。
+    "token_budget_max_rollovers": 5,
     # IterationGate：单次会话最大工具循环轮次
     "max_loop_rounds": 20,
     # GoalGate：单轮内"目标未达成 → 注入提示续跑"的次数上限。
@@ -87,6 +90,8 @@ DEFAULTS: Dict[str, Any] = {
 
 MIN_TOKEN_BUDGET = 1000
 MAX_TOKEN_BUDGET = 10_000_000
+MIN_TOKEN_BUDGET_ROLLOVERS = 0
+MAX_TOKEN_BUDGET_ROLLOVERS = 20
 MIN_ROUNDS = 2
 MAX_ROUNDS = 200
 # 续跑预算合法域：0 = 只判定不续跑（判定结果仍入观测面），上限 5
@@ -243,6 +248,9 @@ def get_limit_domains() -> Dict[str, Dict[str, Any]]:
     domains: Dict[str, Dict[str, Any]] = {
         "token_budget": {
             "kind": "int", "min": MIN_TOKEN_BUDGET, "max": MAX_TOKEN_BUDGET},
+        "token_budget_max_rollovers": {
+            "kind": "int", "min": MIN_TOKEN_BUDGET_ROLLOVERS,
+            "max": MAX_TOKEN_BUDGET_ROLLOVERS},
         "max_loop_rounds": {
             "kind": "int", "min": MIN_ROUNDS, "max": MAX_ROUNDS},
         "goal_max_continuations": {
@@ -304,7 +312,8 @@ def get_effective_limits() -> Dict[str, Any]:
 
     优先级：显式 env 键 > 执行档位（NEUROVA_EXEC_PROFILE，HN3+HN4/HC3）>
     设置文件 > 内置默认。档位覆盖写在文件合并之后——选档是部署级决定。
-    env 键：NEUROVA_AGENT_TOKEN_BUDGET / NEUROVA_AGENT_MAX_LOOP_ROUNDS /
+    env 键：NEUROVA_AGENT_TOKEN_BUDGET / NEUROVA_AGENT_TOKEN_BUDGET_MAX_ROLLOVERS /
+    NEUROVA_AGENT_MAX_LOOP_ROUNDS /
     NEUROVA_AGENT_MAX_SUBAGENT_DEPTH / NEUROVA_AGENT_MAX_PARALLEL_TOOLS /
     NEUROVA_AGENT_GOAL_ROUND_BUDGET / NEUROVA_AGENT_DOOM_LOOP_WINDOW /
     NEUROVA_AGENT_DOOM_LOOP_MAX_INTERRUPTS
@@ -316,6 +325,10 @@ def get_effective_limits() -> Dict[str, Any]:
     env_budget = os.environ.get("NEUROVA_AGENT_TOKEN_BUDGET")
     if env_budget and env_budget.isdigit():
         settings["token_budget"] = int(env_budget)
+
+    env_rollovers = os.environ.get("NEUROVA_AGENT_TOKEN_BUDGET_MAX_ROLLOVERS")
+    if env_rollovers and env_rollovers.isdigit():
+        settings["token_budget_max_rollovers"] = int(env_rollovers)
 
     env_rounds = os.environ.get("NEUROVA_AGENT_MAX_LOOP_ROUNDS")
     if env_rounds and env_rounds.isdigit():
@@ -354,6 +367,10 @@ def get_effective_limits() -> Dict[str, Any]:
     # 夹紧到合法区间
     settings["token_budget"] = max(
         MIN_TOKEN_BUDGET, min(MAX_TOKEN_BUDGET, int(settings["token_budget"]))
+    )
+    settings["token_budget_max_rollovers"] = max(
+        MIN_TOKEN_BUDGET_ROLLOVERS,
+        min(MAX_TOKEN_BUDGET_ROLLOVERS, int(settings["token_budget_max_rollovers"])),
     )
     settings["max_loop_rounds"] = max(
         MIN_ROUNDS, min(MAX_ROUNDS, int(settings["max_loop_rounds"]))

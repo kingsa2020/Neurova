@@ -321,9 +321,15 @@ class ChatLlmMixin:
 
                 _ctx_window = None
                 try:
-                    from neurova.llm.model_limits import get_model_context_window
+                    from neurova.llm.llm_router import resolveModelContextWindowDetail
 
-                    _ctx_window = get_model_context_window(self.config.llm_config.model or "")
+                    _llmConfig = getattr(self.config, "llm_config", None)
+                    _ctx_window, _source = resolveModelContextWindowDetail(
+                        str(getattr(_llmConfig, "model", "") or ""),
+                        str(getattr(self.config, "llm_provider", "")
+                            or getattr(self.config, "provider_id", "")
+                            or getattr(_llmConfig, "provider_id", "") or ""),
+                    )
                 except Exception:
                     logger.debug("usage 回退读取失败", exc_info=True)
                 measure_composition(

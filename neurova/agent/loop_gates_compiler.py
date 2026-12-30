@@ -40,7 +40,7 @@ GATE_CATALOG = {
 #: 各门允许的参数键（白名单——声明里多写的键是笔误，直接拒绝）。
 GATE_PARAM_WHITELIST = {
     "iteration": {"max_rounds"},
-    "token_budget": {"max_tokens"},
+    "token_budget": {"max_tokens", "max_rollovers"},
     "doom_loop": {"window_size", "similarity_threshold", "max_interrupts"},
 }
 
@@ -100,7 +100,11 @@ def _defaultsForKind(kind: str, limits: Dict[str, Any]) -> Dict[str, Any]:
     if kind == "iteration":
         return {"max_rounds": int(limits.get("max_loop_rounds", 0)) or None}
     if kind == "token_budget":
-        return {"max_tokens": int(limits.get("token_budget", 0)) or None}
+        rollovers = limits.get("token_budget_max_rollovers")
+        return {
+            "max_tokens": int(limits.get("token_budget", 0)) or None,
+            "max_rollovers": int(rollovers) if rollovers is not None else None,
+        }
     if kind == "doom_loop":
         return {
             "window_size": int(limits.get("doom_loop_window_size", 0)) or None,
