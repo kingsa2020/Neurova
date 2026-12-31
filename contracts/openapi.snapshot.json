@@ -16808,7 +16808,7 @@
               "type": "number"
             },
             "version": {
-              "default": "1.0.1-beta2",
+              "default": "1.0.1-beta3",
               "title": "Version",
               "type": "string"
             }
@@ -21117,7 +21117,7 @@
     "info": {
       "description": "Neurova - 智能 Agent 系统 API",
       "title": "Neurova API",
-      "version": "1.0.1-beta2"
+      "version": "1.0.1-beta3"
     },
     "openapi": "3.1.0",
     "paths": {

@@ -11,16 +11,55 @@
 
 ## 当前版本
 
-**1.0.1-beta2**（读自 `neurova/__init__.py::__version__`，核对基准 2026-12-28）
+**1.0.1-beta3**（读自 `neurova/__init__.py::__version__`，核对基准 2026-12-31）
 
-- 版本线：`1.0.1-beta2`（1.0.0 之后第二个迭代预发布；相对 1.0.1-beta1 的增量发布）。
-- 数据库升级：相对 1.0.1-beta1 无 schema/迁移变更（无新增域/列/表）；1.0.0 → 1.0.1 的
+- 版本线：`1.0.1-beta3`（1.0.0 之后第三个迭代预发布；相对 1.0.1-beta2 的增量发布）。
+- 数据库升级：相对 1.0.1-beta2 无 schema/迁移变更（无新增域/列/表）；1.0.0 → 1.0.1 的
   `neurova.core.db_upgrade` 自动检测升级机制保持有效并兼容 1.0.0 直接升级（8 个新迁移域 + 5 个既有域推进，详见 1.0.1-beta1 更新说明），启动时由 `bootstrapRuntimeServices()` 调用，亦可手动执行
   `python -m neurova.core.db_upgrade [--data-dir DIR] [--dry-run]`。
 - 代码内架构自称：**Neurova CogArch 1.0.0**（见 `neurova/execution_engine/__init__.py`、
   `neurova/cognitive_layers/meta_cognition_layer/__init__.py` 等模块 docstring）。
   设计文档中的「CogArch 2.0」是 2026-05-12 的设计快照代号，与代码内版本标识不一致时，
   以代码为准。
+
+### 1.0.1-beta3 更新内容（对比 v1.0.1-beta2，按 git 历史 `v1.0.1-beta2..HEAD` 归纳，共 86 笔提交）
+
+#### 新增功能
+
+- 任务管理删除闭环与路由收口：`tasks_api` 新增 `DELETE /tasks/{task_id}`（复用 `_requireTaskAccess` 属主或 admin 门、非属主 403、不存在 404、`@json_store_mutation` 删后 `_save_store()` 落盘，响应 `{"code":0,"message":...}`）；对外路由收口为单段 `/api/v1/tasks/{task_id}`（含 `/move`），旧双前缀 `/api/v1/tasks/tasks/{task_id}` 标 `deprecated=True` 保留兼容期并挂 `Deprecation: true` / `Sunset: Wed, 27 Jan 2027 00:00:00 GMT` 响应头与 WARNING 监测；前端/鸿蒙调用面与 OpenAPI 快照同步
+- QClaw 渠道入站 webhook 与出站闭环接线：补齐 webhook 验签、`ChannelMessage` 构造、事件投递、媒体发送委托、工厂层 `inboundSupported`/凭证策略、删绑定清 token 缓存，从「只有出站半条链」转为入站/出站完整可用
+- Session Sync 入站实时观察广播：`channel_router.make_handler` 的 `observe_sync` 条件放开到 `process_inbound(session_id=...)` 的 Session Sync 路径（REST/WS 共用 `_dispatchSyncMessage`），该路径的思考/工具/正文流式过程进入 Web 实时观察
+- Provider 配置、密钥与模型发现体系收口：ProviderConfig 正式新增 `auth_method`/`headers`/`config` 生成参数字段并持久化，新增 `neurova/llm/provider_advanced_config.py` 单源解析/校验并贯通运行面客户端与 `ProviderInfo` 回读；全仓唯一主密钥入口 `get_master_key()`（`NEUROVA_MASTER_KEY`）统一 Provider/凭据池/触发器 secret 加解密，配置主密钥后启动自动兼容读取旧空口令密文并立即按主密钥重加密落盘（主密钥不匹配保留原配置并 ERROR，不静默改写；未配置时启动自检告警）；模型发现改为元数据合并、保留用户显式 `context_window`/`max_output_tokens`/`input_types`/`reasoning` 及探测结果/显示名；统一通用与 OpenRouter 两套模型过滤实现并补齐无前缀模型系列与 `output_modalities` 匹配；免 Key 服务商（opencode/kilo-code/lm_studio 等）三套平行判定收口并放通运行面客户端
+- 上下文窗口单源与增量预算静默续轮：新增 `model_metadata.metadataContextWindow` 单源判定与统一上下文窗口查询（收口 `llm_router` 跨 provider 子串匹配、`model_facts` 只看 active provider 元数据后退静态表、`chat_compaction`/`LLMClient`/`model_admin`/`context_pool`/`injector` 各自解析，消除同一模型 1048576/None/40000 多套口径）；显式 4096 窗口（`context_window_source=user_config/user_override/manual/probed*`）不再被默认占位哨兵覆盖；按增量预算静默续轮
+- 知识域：增量同步保留数值 `0` 水位（仅缺失或空字符串视为无水位），同游标水位不前进/回退/末行缺失抛可诊断 `ValueError`，末页有合法水位即返回 `SourceCursor` 检查点；切块策略分派与预览契约修复并接通社区检索（K01–K09：`_recursive/_code` 传 `params`、句子正则保留中英文句末与连续标点、`_parentChild` 返回 `{children, parents}` 并按字典列表回显、`max_chars`/`overlap` 显式 0 不被默认值吞）；企业连接器改由 `_AsyncHttpClientLifecycle` 持有生命周期受控 `httpx.AsyncClient`，`health`/`fetchBatch`/`_requestRows` 全部 `await`，网页检索/健康检查不再阻塞事件循环
+- Neurflow 与脚本工作流：语音节点接入真实 TTS 管理器（优先工作流上下文注入的 `tts_manager`，其次当前 Agent 实例；`persist_bytes` 落盘返回本地文件路径、可访问 URL 与引擎名，空字节诚实失败；旁白按实际落盘数与台词总数回报）；情感查询非法 `emotion_type` 显式返回 `status=failed` 并点名字段与合法值（缺省/空串才表示不限类别）；脚本工作流 runId 改名称前缀截 24 字符+秒级时间+完整 32 位 uuid4（journal 截断保留末尾 44 字符唯一后缀），续跑拒绝未消费历史与未决 callIntent，启动帧移除未消费 `replayCalls` 并改追写日志（`WorkflowJournal.append` 线性追加）
+- 鸿蒙/移动端：AIGC 产物 URL 经 `resolveMediaUrl` 去重 `/api/v1` 前缀（原拼出 `/api/v1/api/v1/...` 全 404）；`HttpClient` 统一拒绝非 2xx 抛 `HttpError(status, bodySummary)` + `http:error` 事件，`removeConfig success=false` 归一非零 code；通知 `listNotifications` 仅 `unreadOnly===true` 才带 `read=false`、`getUnreadCount` 解析 `{total,unread_count}` 并映射 `message/created_at→body/createdAt`；移动端配对确认字段统一蛇形 `device_name`/`device_type`（后端 `ConfirmPairingRequest` 补 `device_type` 并持久化，原恒 `unknown/mobile`）；渠道集成删除改用 `this.selectedAgentId`；冷启动接入 `ConfigManager.loadFromPreferences` 恢复本地偏好
+- 备份与安全：备份恢复链路统一 raw bytes（修复二进制文件恢复损坏与 LEGACY 无 `meta.json` 的 `KeyError`）；管理员候选口令迁入 Windows 凭据管理器并删除明文本地件、清理测试源码明文口令；评测运行归属改取路由级认证身份（禁止 anonymous 回落）并隔离跨用户 run 读取；工具结果载荷纳入渠道出口脱敏（`privacy_gate.TOOL_RESULT_KEYS=("result","content")`，JSON 递归键名打码 + 纯文本复用 `sensitive_info.SUMMARY_RULES` 单源，`visibility=private` 丢弃结果键）；指令落库前 `_sanitizeText` 脱敏（失败 fail-closed `[REDACTED]`）；参考媒体出站统一 SSRF 逐跳校验 + 响应体积上限 + 超时限制；UNC 路径（含正斜杠 `//`）零 I/O 短路复用远程盘判定
+
+#### Bug 修复
+
+- 渠道同步/流式：`_sync_event` 以 `event.seq is not None` 为成功判据返回 bool，工具结果广播标志改回合级 `ChatContext.sync_tool_events_emitted`/`sync_tool_events_failed`（失败粘住不再抑制聚合兜底），`_sync_final_reply` 返回 bool 并按真实结果置 `reply_final_synced`，未同步时回发路径补完整 AGENT_REPLY，防止工具结果/定稿丢失（f5f00f4bb）
+- 用量记账与错误可见性：`multi_model_client` 抽出 `_recordUsageStages` 分阶段隔离内存记账/SQLite 历史落盘/原生成本/校准采样并输出带阶段名 WARNING（归一化失败回退估值继续入账），`_recordNativeCostSafely` 收口流式成本，其余 8 处裸 `except Exception: pass` 改可见告警（c4f5eef04）
+- 模型调用策略：402 配额/余额耗尽不再进入 429 等待重试（`model_error_policy`/内层 per-provider 快速重试按 quota 语义分流）；错误包装保留 `status_code`/`headers`/`response`/`cause`，`Retry-After` 统一从元数据取（服务端退避间隔不再被丢弃回退 20s/30s 默认值）；模型上下文窗口查询改走公开 `list_providers` 并记录元数据异常（原读取不存在属性恒空转）；显式 4096 窗口不再被判为占位哨兵
+- Provider/认证：免 Key 服务商判定三套合一（管理页/模板/发现/运行面一致）；主密钥统一与旧密文自动迁移；模型发现保留用户显式配置；模型过滤统一并补齐无前缀系列与输出模态
+- 电脑操控安全护栏：`step_executor._preStepStop` 三类安全护栏读取失败改 fail-closed（`cancel_guard_error`/`pause_guard_error`/`user_control_guard_error`，零动作执行 + WARNING + `_nextHint` 拒绝提示），审计账本/任务状态护栏/断路器记账失败留 WARNING，`settle` 失败留 DEBUG
+- ASR：惰性引擎冷加载改 `concurrent.futures.Future` 跨事件循环共享单飞（专用单 worker 线程池，超时/取消只放弃本次等待不重复启动加载，解决 `asyncio.Lock` 跨 loop 报错与 `to_thread` 不可取消重复加载）
+- 媒体与文件：语音波形 `audioWaveform` 改流式分块解码（不再整段 PCM 载入内存），Telegram 语音上传改传文件对象（不再 `f.read()` 全量 bytes）；sidecar 冷重建分组前对会话文件排序，消除 glob 顺序依赖；UNC/正斜杠路径零 I/O 短路
+- 安全与供应链：根修 5 条 CodeQL 告警（`_wecomEncryptOf` 多项式 ReDoS 改线性 `str.find`、session_manager 路径注入、栈/明文日志、shell 失败结构化返回等）；工具结果渠道出口脱敏；指令落库前脱敏；备份恢复字节损坏与明文口令；benchmark 运行归属跨用户隔离；参考媒体 SSRF 校验；`memory` 元认知旧路由缺属主门退役收口到带属主门读面
+- 记忆：`MemoryCompressor._semantic_compression` 遵守 `max_group_size`/`max_memories_per_group` 单组上限，TF-IDF/IDF 限单批次（M01/M02）；实装 `_aggregate_group` 聚合压缩策略并停止把异常包成零变化（M03）；批量编码逐项校验有效向量、禁止零值污染缓存（M04）；待算去重改保序字典、修正返回注解 `List[List[float]]`（M05）；情感关键词改单源投影并退役空权重导出（D04）；Markdown 导入统一 `agent_id` 权威并收口 `get_audit_logger`（P3-1）；退役零消费归档裁剪与规则摘要死路径（D03）
+- 工作流/Agent/认知：`_initialize_component` 先按 `inspect.signature` 绑定签名再单次执行，禁止函数体 `TypeError` 重试（W05）；`WorkflowJournal` 与启动帧收口（W01/W02/W06）；`ProactiveBehaviorEngine._persist` 改走全仓单源 `atomic_write_text`（唯一 `mkstemp` + fsync + 路径锁 + `os.replace`，Windows `PermissionError` 有限退避重试）（T06）
+- API/部署：OpenAPI `operationId` 按完整挂载路径与当前方法归一化（修复 11 组 24 个重复 operation）；Agent 导入回滚改 `asyncio.to_thread(shutil.rmtree)` + `asyncio.sleep` 退避；Helm `database.persistence.mountPath` 单源驱动卷挂载与 `NEUROVA_DATA_DIR`/`NEUROVA_SESSIONS_DIR`；中文首页四个悬空链接收口并补 `README_zh-CN.md` 活跃层扫描
+- 鸿蒙/移动端：`agent_config.json` 移除非严格 JSON 块注释并补严格 JSON 同形守卫；AIGC URL 双前缀；HttpClient 非 2xx 拒绝；通知筛选与未读计数；配对接字段与 device_type；渠道集成删除所选 Agent；冷启动配置恢复；渠道集成删除与模型清单契约对齐
+- 前端/协作/安装器：清理 123 条未使用声明并固化 `noUnusedLocals`/`noUnusedParameters` 严格类型门（R03）；后端信封解包收口 `unwrapApiEnvelope`；`canvas_bridge` 只保留真实 `neurflow` 导入来源（D01）；嵌套字段提取统一 `_extract` 单源并保留旧别名（R01）；`installer-wpf` 清理未编译遗留 `MainWindow.xaml.cs` 并守卫编译输入唯一（D02）；退役引用不存在模块的 `scripts/demo_optimization.py`（D05）与无引用孤儿 console 覆盖脚本（P3-3）
+- 测试与 CI：收紧 7 处 `assert ... or True` 恒真断言并修复指令落库敏感原文泄露测试盲区；清理死测/假绿测试并隔离 live 集成测试（P2-11）；同名测试方法覆盖消除（T05）；同名函数守卫拆分跨机器活扫描与显式本机台账输入（T04）；修复误报守卫/重名测试/日期单例漂移（52725d6ab）；工作流/桌面/移动端单测夹具改用正式鉴权与正确时序（T01/T02/T03）
+
+#### 优化与改进
+
+- 启动与运行性能：`ModelContextWindow` 查询统一单源、`LLM` 错误包装保留响应头、`ASR` 单飞、语音波形流式解码、`encode_batch` 保序字典去重、`WorkflowJournal.append` 线性追加、企业连接器异步化、`Agent` 导入回滚异步退避
+- 单一事实源重构：`pattern_miner` 退役逐模式回扫旧三函数（6bcbd13f0）；`ScriptedExecutor` 测试桩迁出生产包到 `tests/fixtures`（3a168a51e）；RSI 验证评分收口单模块函数（bcbf4558b）；模型输出上限查询收敛单一实现（9d01f37f2）；Agent 访问门三端点收口 `agent_access.userCanAccessAgent` 单点（f23a85c4b）；LLM JSON 提取收口 `core.json_extract` 并退役四处重复实现（e24145abd）；SRT 时间戳收口 `core.time_utils.formatSrtTimestamp`（722df47db）；`voice_lane` 显式标注未接线骨架（f7474c9bb）；删除 0 字节遗留 `docs/11-legacy/CONTRIBUTING.md`
+- 渠道文档与契约：厘清 `streamOutSupported` 与 `streamEdits` 双能力位语义并补契约守卫（f0fb458b2）
+- 依赖升级：tiktoken 下限抬至 `>=0.14.0`（#114）、numpy 下限抬至 `>=2.2.6`（#113）、NeurUI npm-minor-patch 组 5 项（axios/marked/vue-router/eslint-plugin-vue/globals，#108）
+- 文档与守卫：签名口令迁入 Windows 凭据管理器并删除明文本地件（1d190d662）；活跃层悬空链接扫描补 `README_zh-CN.md`（7d2d02956）；`R02` 折叠同效条件分支与重复类常量（5ddcd98a2）；`R01` 嵌套字段提取单源（e50600167）
 
 ### 1.0.1-beta2 更新内容（对比 v1.0.1-beta1，按 git 历史 `v1.0.1-beta1..HEAD` 归纳）
 
