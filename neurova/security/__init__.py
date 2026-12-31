@@ -13,12 +13,10 @@ Neurova 安全体系 2.0
 """
 
 from neurova.security.audit_logger import AuditLog
-
-from neurova.security.rbac import Permission, Role
+from neurova.security.permission_catalog import Permission
 
 
 __all__ = [
     "AuditLog",
     "Permission",
-    "Role",
 ]

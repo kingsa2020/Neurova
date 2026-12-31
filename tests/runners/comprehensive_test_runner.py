@@ -166,7 +166,6 @@ def generate_report(results: Dict[str, Any], output_file: str = "tests/COMPREHEN
         "- InvitationCode - 邀请码",
         "",
         "### 安全模块 (Security)",
-        "- RBACManager - 权限管理",
         "- DataMasker - 数据脱敏",
         "- ApiKeyManager - API密钥管理",
         "",

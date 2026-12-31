@@ -20,6 +20,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from neurova.core.data_root import get_data_root
+from neurova.security.permission_catalog import Permission
 
 # core imports
 
@@ -34,48 +35,6 @@ def _synchronizedWrite(method):
             return method(self, *args, **kwargs)
 
     return wrapper
-
-
-class Permission(Enum):
-    """权限枚举"""
-
-    # 用户管理权限
-    USER_READ = "user:read"  # 读取用户信息
-    USER_WRITE = "user:write"  # 修改用户信息
-    USER_DELETE = "user:delete"  # 删除用户
-    USER_LIST = "user:list"  # 列出用户
-
-    # Agent管理权限
-    AGENT_READ = "agent:read"  # 读取Agent信息
-    AGENT_WRITE = "agent:write"  # 修改Agent配置
-    AGENT_DELETE = "agent:delete"  # 删除Agent
-    AGENT_CREATE = "agent:create"  # 创建Agent
-    AGENT_MANAGE = "agent:manage"  # 管理Agent
-
-    # 记忆管理权限
-    MEMORY_READ = "memory:read"  # 读取记忆
-    MEMORY_WRITE = "memory:write"  # 写入记忆
-    MEMORY_DELETE = "memory:delete"  # 删除记忆
-
-    # 工具管理权限
-    TOOL_READ = "tool:read"  # 读取工具信息
-    TOOL_WRITE = "tool:write"  # 修改工具配置
-    TOOL_DELETE = "tool:delete"  # 删除工具
-    TOOL_CREATE = "tool:create"  # 创建工具
-
-    # 系统管理权限
-    SYSTEM_ADMIN = "system:admin"  # 系统管理员
-    SYSTEM_CONFIG = "system:config"  # 系统配置
-    SYSTEM_MONITOR = "system:monitor"  # 系统监控
-
-    # 数据分析权限
-    ANALYTICS_READ = "analytics:read"  # 读取分析数据
-    ANALYTICS_WRITE = "analytics:write"  # 写入分析数据
-
-    # 协作权限
-    COLLAB_READ = "collaboration:read"  # 读取协作信息
-    COLLAB_WRITE = "collaboration:write"  # 修改协作信息
-    COLLAB_MANAGE = "collaboration:manage"  # 管理协作
 
 
 @dataclass
@@ -225,7 +184,32 @@ def create_super_admin_group() -> UserGroup:
         name="超级管理员",
         description="拥有系统所有权限的超级管理员组",
         group_type=UserGroupType.SUPER_ADMIN,
-        permissions=list(Permission),  # 所有权限
+        permissions=[
+            Permission.USER_READ,
+            Permission.USER_WRITE,
+            Permission.USER_DELETE,
+            Permission.USER_LIST,
+            Permission.AGENT_READ,
+            Permission.AGENT_WRITE,
+            Permission.AGENT_DELETE,
+            Permission.AGENT_CREATE,
+            Permission.AGENT_MANAGE,
+            Permission.MEMORY_READ,
+            Permission.MEMORY_WRITE,
+            Permission.MEMORY_DELETE,
+            Permission.TOOL_READ,
+            Permission.TOOL_WRITE,
+            Permission.TOOL_DELETE,
+            Permission.TOOL_CREATE,
+            Permission.SYSTEM_ADMIN,
+            Permission.SYSTEM_CONFIG,
+            Permission.SYSTEM_MONITOR,
+            Permission.ANALYTICS_READ,
+            Permission.ANALYTICS_WRITE,
+            Permission.COLLAB_READ,
+            Permission.COLLAB_WRITE,
+            Permission.COLLAB_MANAGE,
+        ],  # 保留存量系统组序列化：权限词表合并新增的管理面成员不写入既有组
         resource_quota=ResourceQuota(
             max_agents=100,
             max_memory_mb=10240,

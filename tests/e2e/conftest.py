@@ -18,9 +18,6 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from neurova.security.rbac import RBACManager
-from neurova.auth.password_hasher import PasswordHasher
-
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "e2e_mock: mock 档（in-process mock LLM，恒跑）")
@@ -49,16 +46,6 @@ def e2e_temp_storage():
 # （S7 死码退役批）原 e2e_module_system fixture 已随 core/state_manager.py 一并退役：
 # 它给 ModuleRegistry 传了 4 个不存在的 kwargs（ModuleRegistry.__init__ 不收参），
 # 且 tests/e2e/ 下无任何消费者。
-
-
-@pytest.fixture
-def e2e_security_services():
-    """提供安全相关服务"""
-    rbac_manager = RBACManager()
-    password_hasher = PasswordHasher()
-    
-    return {
-        "rbac_manager": rbac_manager,
-        "password_hasher": password_hasher
-    }
+# （Batch 2）原 e2e_security_services fixture（含 RBACManager）随 security/rbac.py 退役删除：
+# 无消费者且随旧实现同批清理（AGENTS.md 修复教义 R8）。
 

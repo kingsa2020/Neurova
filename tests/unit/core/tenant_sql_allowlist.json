@@ -1,6 +1,6 @@
 {
  "schema": "neurova.tenantSqlAllowlist/v1",
- "ratchetCeiling": 1206,
+ "ratchetCeiling": 1194,
  "entries": [
   {
    "file": "neurova/agent/approval_chain.py",
@@ -9222,102 +9222,6 @@
    "file": "neurova/security/desktop_audit.py",
    "symbol": "DesktopAuditStore.summarize_actions",
    "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/security/rbac.py",
-   "symbol": "RBACManager._init_db",
-   "kind": "const_sql",
-   "count": 6,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/security/rbac.py",
-   "symbol": "RBACManager._init_system_roles",
-   "kind": "const_sql",
-   "count": 2,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/security/rbac.py",
-   "symbol": "RBACManager._load_cache",
-   "kind": "const_sql",
-   "count": 2,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/security/rbac.py",
-   "symbol": "RBACManager.approve_request",
-   "kind": "const_sql",
-   "count": 2,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/security/rbac.py",
-   "symbol": "RBACManager.assign_role",
-   "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/security/rbac.py",
-   "symbol": "RBACManager.create_permission_request",
-   "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/security/rbac.py",
-   "symbol": "RBACManager.create_role",
-   "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/security/rbac.py",
-   "symbol": "RBACManager.delete_role",
-   "kind": "const_sql",
-   "count": 2,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/security/rbac.py",
-   "symbol": "RBACManager.get_pending_requests",
-   "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/security/rbac.py",
-   "symbol": "RBACManager.reject_request",
-   "kind": "const_sql",
-   "count": 2,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/security/rbac.py",
-   "symbol": "RBACManager.revoke_role",
-   "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/security/rbac.py",
-   "symbol": "RBACManager.update_role",
-   "kind": "const_sql",
    "count": 1,
    "ownerBatch": 0,
    "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"

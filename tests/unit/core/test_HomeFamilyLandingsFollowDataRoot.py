@@ -46,9 +46,8 @@ from tests.ast_scan import parseSource
 
 NEUROVA_DIR = Path(neurova.__file__).resolve().parent
 #: 主目录族落点（§6-203 那张表里的真 home 一处 + rbac；knowledge/config 已随
-#: 2026-12-03 审计 D-06 退役，不再有落点可钉）
+#: 2026-12-03 审计 D-06 退役、security/rbac.py 随 2027-01-01 Batch 2 退役，不再有落点可钉）
 FAMILIES = {
-    "security/rbac.py": ("dataLanding", "adoptHomeLanding"),
     "channels/wecom_aibot.py": ("dataLanding", "adoptHomeLanding"),
 }
 
@@ -94,24 +93,6 @@ def testEachFamilyIsActuallyWiredToTheSinglePoint():
         if missing:
             notWired.append(f"{rel} 缺 {missing}")
     assert notWired == [], "只删字面量没接单点 ⇒ 旧物再也搬不过来：%s" % notWired
-
-
-def testRbacLandsUnderTheInjectedDataRoot(tmp_path: Path, monkeypatch):
-    """行为格：注入数据根后，bare 构造的 RBAC 库必须落在那一根下——而不是操作者主目录。
-
-    这一格就是那台事故的复现：本机 `~/.neurova/rbac.db` 正是测试期 bare 构造写出来的。
-    """
-    from neurova.core import data_root
-    from neurova.security.rbac import RBACManager
-
-    monkeypatch.setenv(data_root.DATA_ROOT_ENV, str(tmp_path))
-    manager = RBACManager()
-
-    landed = Path(manager._db_path).resolve()
-    assert str(landed).startswith(str(tmp_path.resolve())), (
-        "rbac 库落在数据根之外（实得 %s）⇒ 主目录污染没修掉" % landed
-    )
-    assert landed != (Path.home() / ".neurova" / "rbac.db"), "还在写操作者主目录"
 
 
 def _relativeHomeLandingConstants(relPath: str) -> list:

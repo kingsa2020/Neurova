@@ -71,7 +71,7 @@ async def test_imports():
         ("neurova.api.endpoints.chat", "Chat API"),
         ("neurova.api.endpoints.media", "Media API"),
         ("neurova.api.auth", "认证模块"),
-        ("neurova.security.rbac", "RBAC权限"),
+        ("neurova.security.permission_catalog", "权限词汇单源"),
         ("neurova.tts.manager", "TTS管理"),
     ]
 
@@ -349,7 +349,7 @@ async def test_auth_system():
 
     try:
         from neurova.api.auth import create_access_token, verify_token
-        from neurova.security.rbac import ROLE_PERMISSIONS
+        from neurova.security.permission_catalog import Permission
 
         test_user = "test_user"
         token = create_access_token(subject=test_user)
@@ -365,8 +365,8 @@ async def test_auth_system():
             print(f"  ⚠️ Token验证失败: {e}")
             checks.append(("Token验证成功", False))
 
-        admin_perms = ROLE_PERMISSIONS.get("admin", set())
-        checks.append(("Admin角色权限定义", len(admin_perms) > 0))
+        permission_values = {p.value for p in Permission}
+        checks.append(("权限词汇单源定义", len(permission_values) > 0))
 
         all_passed = True
         for check_name, result in checks:

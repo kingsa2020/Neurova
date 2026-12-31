@@ -15,7 +15,7 @@ try:
 except ImportError:
     _FastAPIPath = None  # type: ignore[assignment]
 
-from neurova.security.rbac import Permission
+from neurova.security.permission_catalog import Permission
 
 from neurova.admin.resource_quota_manager import ResourceQuotaManager
 
