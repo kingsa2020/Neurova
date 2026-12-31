@@ -23,6 +23,16 @@ from typing import Any, Dict, Optional
 
 # 枚举单一事实源已下沉到 security/decision.py；此处 re-export 保持既有导入面。
 from neurova.security.decision import PermissionMode
+# 纯裁决/上限/继承/旧档映射函数单源在 access_policy（Batch 1 迁移）；此处 re-export 兼容旧导入。
+from neurova.security.access_policy import (
+    _STRICTNESS,
+    FILE_EDIT_TOOLS,
+    applyOrgCeiling,
+    approvalModeToPermission,
+    delegateMode,
+    inheritPermissionMode,
+    neuacpPermissionToPermission,
+)
 
 
 VALID_MODE_VALUES = frozenset(m.value for m in PermissionMode)
@@ -41,18 +51,6 @@ def normalizeRequestPermissionMode(raw: Any) -> Optional[str]:
         )
     return mode
 
-#: 限制强度序（大=更严）：限制型父模式据此把子代理的宽模式压回来
-_STRICTNESS = {
-    PermissionMode.PLAN: 4,
-    PermissionMode.GUARDED: 3,
-    PermissionMode.BUILD: 2,
-    PermissionMode.EDIT: 1,
-    PermissionMode.YOLO: 0,
-}
-
-#: edit 模式免确认面：工作区文件编辑三件套（删除不享受——删除是破坏性操作）
-FILE_EDIT_TOOLS = frozenset({"file_write", "file_create", "file_edit"})
-
 #: 子代理继承的父模式（spawn 时置入，随任务上下文传播到子代理的每次治理预检）
 _INHERITED_MODE: contextvars.ContextVar = contextvars.ContextVar(
     "neurova_inherited_permission_mode", default=None
@@ -61,15 +59,6 @@ _INHERITED_MODE: contextvars.ContextVar = contextvars.ContextVar(
 _ACTIVE_MODE: contextvars.ContextVar = contextvars.ContextVar(
     "neurova_active_permission_mode", default=None
 )
-
-
-def inheritPermissionMode(parent: PermissionMode, child: PermissionMode) -> PermissionMode:
-    """子代理模式继承：限制型父（plan/guarded）只收窄不升级；其余父模式不追紧。"""
-    if parent in (PermissionMode.PLAN, PermissionMode.GUARDED):
-        # child 比 parent 更宽（限制序更小）⇒ 压回 parent
-        if _STRICTNESS[child] < _STRICTNESS[parent]:
-            return parent
-    return child
 
 
 def _coerceMode(value) -> Optional[PermissionMode]:
@@ -188,55 +177,3 @@ def orgCeiling(env: Optional[Dict[str, str]] = None) -> Optional[PermissionMode]
     if mode is PermissionMode.AUTO:
         return PermissionMode.BUILD
     return mode
-
-
-def applyOrgCeiling(mode: PermissionMode, ceiling: Optional[PermissionMode]) -> PermissionMode:
-    """按 _STRICTNESS 序封顶：mode 比 ceiling 宽松（strictness 更小）→ 返回 ceiling；
-    否则原样。ceiling None → 原样。只收紧、不放宽。
-
-    AUTO 预留档不作为封顶结果启用：ceiling 为 AUTO 时按其既定语义落 BUILD；
-    mode 为 AUTO 时按 BUILD 参与比较，比天花板严则按契约原样返回。
-    """
-    if ceiling is None:
-        return mode
-    if ceiling is PermissionMode.AUTO:
-        ceiling = PermissionMode.BUILD
-    modeRank = _STRICTNESS[PermissionMode.BUILD] if mode is PermissionMode.AUTO else _STRICTNESS[mode]
-    if modeRank < _STRICTNESS[ceiling]:
-        return ceiling
-    return mode
-
-
-def delegateMode(parent: PermissionMode, child: PermissionMode, *,
-                 ceiling: Optional[PermissionMode] = None) -> PermissionMode:
-    """派活链单入口：先 inheritPermissionMode(parent, child)，再 applyOrgCeiling(·, ceiling)。"""
-    return applyOrgCeiling(inheritPermissionMode(parent, child), ceiling)
-
-
-def approvalModeToPermission(mode: str) -> PermissionMode:
-    """旧审批模式映射进 PermissionMode（D-F 拍板：映射、不并存，不建第二套枚举）：
-
-    interactive（approval_chain.MODE_INTERACTIVE，要人审）→ GUARDED；
-    auto_approve（approval_chain.MODE_AUTO_APPROVE，自动放行例行操作）→ BUILD；
-    未知/空 → GUARDED（保守缺省）。永不返回未实现的 AUTO 档。
-    """
-    from neurova.agent.approval_chain import MODE_AUTO_APPROVE, MODE_INTERACTIVE
-
-    normalized = str(mode or "").strip().lower()
-    if normalized == MODE_AUTO_APPROVE:
-        return PermissionMode.BUILD
-    if normalized == MODE_INTERACTIVE:
-        return PermissionMode.GUARDED
-    return PermissionMode.GUARDED
-
-
-def neuacpPermissionToPermission(permission_mode: str) -> PermissionMode:
-    """外部成员 executor.permission_mode 映射（协议值 "chain"（审批链）| "auto"（仅 L0），
-    见 neuacp executor/catalog 与 external_agents_api）：
-
-    chain → GUARDED；auto → BUILD（AUTO 枚举未实现，不启用）；
-    未知/空 → GUARDED（保守）。永不返回未实现的 AUTO 档。
-    """
-    if str(permission_mode or "").strip().lower() == "auto":
-        return PermissionMode.BUILD
-    return PermissionMode.GUARDED

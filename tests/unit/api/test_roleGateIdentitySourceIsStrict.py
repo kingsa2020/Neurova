@@ -145,11 +145,21 @@ class TestSingleSourceOfIdentityDerivation:
         )
 
     def testRoleGatePredicateStillHasOneImplementation(self):
-        """角色比较不许被复制：admin 分支在 `agent_access` 只有一份。"""
+        """角色比较不许被复制：admin 分支在 AccessPolicy 只有一个执行点。
+
+        Batch 1 起 agent_access.can_access_agent 改委托 security.access_policy.decideAccess
+        （判据单源迁移），本守卫随之钉在单源本体上：agent_access 不得再自带比较，
+        AccessPolicy 里的 `role == "admin"` 只许一份。
+        """
         import inspect
 
         from neurova.api import agent_access
+        from neurova.security import access_policy
 
-        assert inspect.getsource(agent_access.can_access_agent).count('== "admin"') == 1, (
-            "admin 口径被复制成多份——§6-60 想接共享谓词时就没有唯一去处了"
+        assert "decideAccess(" in inspect.getsource(agent_access.can_access_agent)
+        assert '== "admin"' not in inspect.getsource(agent_access.can_access_agent), (
+            "admin 口径被复制回调用方——应只经 AccessPolicy 单源"
+        )
+        assert inspect.getsource(access_policy.decideAccess).count('role == "admin"') == 1, (
+            "admin 口径在 AccessPolicy 被复制成多份"
         )

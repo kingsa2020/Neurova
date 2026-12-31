@@ -25,7 +25,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from neurova.api.agent_access import agentOwnerById, can_access_agent
+from neurova.api.agent_access import agentOwnerById
 from neurova.api.auth import get_proxy_caller
 from neurova.core.identity_context import set_request_user_id
 from neurova.core.logger import get_logger
@@ -131,13 +131,35 @@ def _fail(protocol: str, statusCode: int, message: str, requestId: str = "") -> 
 
 
 def _authorizeProxyCall(agentId: str, caller: Dict[str, Any], protocol: str, requestId: str):
-    """返回 (agent, None) 或 (None, 协议错误响应)。身份/属主门全部服务端派生。"""
-    if caller.get("auth_source") == "api_key":
-        permissions = caller.get("permissions") or []
-        if "*" not in permissions and "write" not in permissions:
+    """返回 (agent, None) 或 (None, 协议错误响应)。身份/属主门全部服务端派生。
+
+    APIKey 作用域、绑定 agent 与属主门统一委托 AccessPolicy（R3/R6）；错误文案在本适配层
+    按 reasonCode 映射回既有 403 文案（顺序保持：密钥门先于 agent 404，属主门后置）。
+    """
+    from neurova.security.access_policy import (
+        AccessAction,
+        AccessContext,
+        AgentResource,
+        PrincipalKind,
+        decideAccess,
+    )
+    from neurova.security.principal_resolver import principalFromIdentity
+
+    principal = principalFromIdentity(caller)
+    context = AccessContext()
+    if principal.kind is PrincipalKind.API_KEY:
+        # R3 在 R6 之前执行：owner 置空即可只探测密钥作用域/绑定错误，不动 agent 404 顺序
+        pre = decideAccess(
+            action=AccessAction.USE_AGENT,
+            principal=principal,
+            resource=AgentResource(
+                tenantId=principal.tenantId, agentId=agentId, ownerUserId=None, deptRootId=None,
+            ),
+            context=context,
+        )
+        if "API_KEY_SCOPE_DENIED" in pre.reasonCodes:
             return None, _fail(protocol, 403, "该 API 密钥没有 write 权限", requestId)
-        boundAgent = str(caller.get("agent_id") or "").strip()
-        if boundAgent and boundAgent != str(agentId):
+        if "API_KEY_AGENT_MISMATCH" in pre.reasonCodes:
             return None, _fail(protocol, 403, "该 API 密钥未绑定到此 Agent", requestId)
     agent = getProxyAgent(agentId)
     if agent is None:
@@ -146,9 +168,19 @@ def _authorizeProxyCall(agentId: str, caller: Dict[str, Any], protocol: str, req
     if not owner:
         cfg = getattr(agent, "config", None)
         owner = getattr(cfg, "owner_user_id", None) if cfg is not None else None
-    if not can_access_agent(
-        str(caller.get("user_id") or ""), str(caller.get("role") or "user"), owner,
-    ):
+    decision = decideAccess(
+        action=AccessAction.USE_AGENT,
+        principal=principal,
+        resource=AgentResource(
+            tenantId=principal.tenantId, agentId=agentId, ownerUserId=owner, deptRootId=None,
+        ),
+        context=context,
+    )
+    if not decision.allowed:
+        if "API_KEY_SCOPE_DENIED" in decision.reasonCodes:
+            return None, _fail(protocol, 403, "该 API 密钥没有 write 权限", requestId)
+        if "API_KEY_AGENT_MISMATCH" in decision.reasonCodes:
+            return None, _fail(protocol, 403, "该 API 密钥未绑定到此 Agent", requestId)
         return None, _fail(protocol, 403, "无权访问该 Agent", requestId)
     return agent, None
 

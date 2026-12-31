@@ -893,6 +893,8 @@ def _apiKeyIdentity(apiKey: Any) -> Dict[str, Any]:
         "key_id": apiKey.key_id,
         "tenant_id": str(getattr(apiKey, "tenant_id", "") or "default"),
         "auth_source": "api_key",
+        # Batch 1：密钥权限随身份字典一律下发（AccessPolicy R3 / 记忆代理共用）
+        "permissions": list(getattr(apiKey, "permissions", []) or []),
     }
 
 
@@ -960,9 +962,7 @@ async def get_proxy_caller(
                 detail="Invalid, revoked or expired API key",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        identity = _apiKeyIdentity(apiKey)
-        identity["permissions"] = list(getattr(apiKey, "permissions", []) or [])
-        return identity
+        return _apiKeyIdentity(apiKey)
 
     rawKey = (request.headers.get(_API_KEY_HEADER) or "").strip()
     if rawKey:
@@ -975,9 +975,7 @@ async def get_proxy_caller(
                 detail="Invalid, revoked or expired API key",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        identity = _apiKeyIdentity(apiKey)
-        identity["permissions"] = list(getattr(apiKey, "permissions", []) or [])
-        return identity
+        return _apiKeyIdentity(apiKey)
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -994,7 +992,7 @@ async def get_optional_user(
 
 
 _DEFAULT_USER = {"user_id": "default", "username": "default", "role": "user",
-                 "neuser_id": "default", "tenant_id": "default"}
+                 "neuser_id": "default", "tenant_id": "default", "auth_source": "default"}
 
 
 def _user_identity(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -1014,6 +1012,7 @@ def _user_identity(payload: Dict[str, Any]) -> Dict[str, Any]:
         # 租户是数据分区键，不是另一条身份通道：随同一份身份字典下发，
         # 缺省落 default（匿名读与存量令牌语义不变）。
         "tenant_id": str(tenant or "default"),
+        "auth_source": "jwt",
     }
 
 

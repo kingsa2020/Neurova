@@ -20,7 +20,12 @@ from dataclasses import dataclass
 from typing import Any, FrozenSet, Optional, Tuple, Union
 
 from neurova.knowledge.share_segment import tenantSegment
-from neurova.security.decision import GovernanceDecision, PermissionMode
+from neurova.security.decision import (
+    APPROVAL_MODE_AUTO_APPROVE,
+    APPROVAL_MODE_INTERACTIVE,
+    GovernanceDecision,
+    PermissionMode,
+)
 
 
 class AccessPolicyError(ValueError):
@@ -403,3 +408,84 @@ def applyPermissionMode(
     if mode is PermissionMode.PLAN and base is GovernanceDecision.ALLOW and not isReadOnly:
         return GovernanceDecision.ASK
     return base
+
+
+# ── 权限模式纯代数（原 permission_mode.py 迁入；permission_mode 只留 ContextVar/取数） ──
+
+#: 限制强度序（大=更严）：限制型父模式据此把子代理的宽模式压回来
+_STRICTNESS = {
+    PermissionMode.PLAN: 4,
+    PermissionMode.GUARDED: 3,
+    PermissionMode.BUILD: 2,
+    PermissionMode.EDIT: 1,
+    PermissionMode.YOLO: 0,
+}
+
+#: edit 模式免确认面：工作区文件编辑三件套（删除不享受——删除是破坏性操作）
+FILE_EDIT_TOOLS = frozenset({"file_write", "file_create", "file_edit"})
+
+
+def inheritPermissionMode(parent: PermissionMode, child: PermissionMode) -> PermissionMode:
+    """子代理模式继承：限制型父（plan/guarded）只收窄不升级；其余父模式不追紧。"""
+    if parent in (PermissionMode.PLAN, PermissionMode.GUARDED):
+        # child 比 parent 更宽（限制序更小）⇒ 压回 parent
+        if _STRICTNESS[child] < _STRICTNESS[parent]:
+            return parent
+    return child
+
+
+def applyOrgCeiling(mode: PermissionMode, ceiling: Optional[PermissionMode]) -> PermissionMode:
+    """按 _STRICTNESS 序封顶：mode 比 ceiling 宽松（strictness 更小）→ 返回 ceiling；
+    否则原样。ceiling None → 原样。只收紧、不放宽。
+
+    AUTO 预留档不作为封顶结果启用：ceiling 为 AUTO 时按其既定语义落 BUILD；
+    mode 为 AUTO 时按 BUILD 参与比较，比天花板严则按契约原样返回。
+    """
+    if ceiling is None:
+        return mode
+    if ceiling is PermissionMode.AUTO:
+        ceiling = PermissionMode.BUILD
+    modeRank = (
+        _STRICTNESS[PermissionMode.BUILD]
+        if mode is PermissionMode.AUTO
+        else _STRICTNESS[mode]
+    )
+    if modeRank < _STRICTNESS[ceiling]:
+        return ceiling
+    return mode
+
+
+def delegateMode(
+    parent: PermissionMode,
+    child: PermissionMode,
+    *,
+    ceiling: Optional[PermissionMode] = None,
+) -> PermissionMode:
+    """派活链单入口：先 inheritPermissionMode(parent, child)，再 applyOrgCeiling(·, ceiling)。"""
+    return applyOrgCeiling(inheritPermissionMode(parent, child), ceiling)
+
+
+def approvalModeToPermission(mode: str) -> PermissionMode:
+    """旧审批模式映射进 PermissionMode（D-F 拍板：映射、不并存，不建第二套枚举）：
+
+    interactive（审批链要人审）→ GUARDED；
+    auto_approve（自动放行例行操作）→ BUILD；
+    未知/空 → GUARDED（保守缺省）。永不返回未实现的 AUTO 档。
+    """
+    normalized = str(mode or "").strip().lower()
+    if normalized == APPROVAL_MODE_AUTO_APPROVE:
+        return PermissionMode.BUILD
+    if normalized == APPROVAL_MODE_INTERACTIVE:
+        return PermissionMode.GUARDED
+    return PermissionMode.GUARDED
+
+
+def neuacpPermissionToPermission(permission_mode: str) -> PermissionMode:
+    """外部成员 executor.permission_mode 映射（协议值 "chain"（审批链）| "auto"（仅 L0））：
+
+    chain → GUARDED；auto → BUILD（AUTO 枚举未实现，不启用）；
+    未知/空 → GUARDED（保守）。永不返回未实现的 AUTO 档。
+    """
+    if str(permission_mode or "").strip().lower() == "auto":
+        return PermissionMode.BUILD
+    return PermissionMode.GUARDED

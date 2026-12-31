@@ -40,6 +40,11 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from neurova.core.tenant_scope import resolve_tenant
+# 审批档位协议值下沉 security.decision（单源），此处同名 re-export 保持调用面零改
+from neurova.security.decision import (
+    APPROVAL_MODE_AUTO_APPROVE as MODE_AUTO_APPROVE,
+    APPROVAL_MODE_INTERACTIVE as MODE_INTERACTIVE,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +53,6 @@ LEVEL_L1 = "L1"
 LEVEL_L2 = "L2"
 LEVELS = (LEVEL_L0, LEVEL_L1, LEVEL_L2)
 
-MODE_INTERACTIVE = "interactive"
-MODE_AUTO_APPROVE = "auto_approve"
 APPROVAL_MODE_ENV = "NEUROVA_SWARM_APPROVAL_MODE"
 APPROVAL_WAIT_ENV = "NEUROVA_SWARM_APPROVAL_WAIT_S"
 #: 等待预算默认与审批单过期尺度一致（ApprovalManager.DEFAULT_EXPIRY_SECONDS = 300s）

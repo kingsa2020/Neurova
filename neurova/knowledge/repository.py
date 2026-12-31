@@ -1222,47 +1222,64 @@ class KnowledgeRepository:
 
         return departmentScope(user)
 
-    def can_view(self, user: Optional[Dict[str, Any]], item: Dict[str, Any]) -> bool:
-        # 租户先于角色：管理员只在自己租户内全可见，不是跨租户穿透。
-        # 跨租户唯一例外＝源租户显式分享的 tenant:<id> 段（§8-E1），且仅只读
-        # （写权由 can_modify 的租户守卫拦住）。
-        if not tenant_matches(user, item):
-            return tenantSegment(self._tenant(user)) in (item.get("shared_with") or [])
-        if self._is_admin(user):
-            return True
-        # 部门分类白名单（specs/2026-11-07 批 C）：非 admin 且部门受限时，
-        # 白名单外分类不可见——隔离先于归属（属主本人也受约束）。
-        deptScope = self._departmentScope(user)
-        if deptScope is not None and str(item.get("category") or "") not in deptScope["allowed_categories"]:
-            return False
-        if item.get("visibility") == VISIBILITY_PUBLIC:
-            return True
-        uid = self._user_id(user)
-        return uid != "" and (
-            item.get("owner_user_id") == uid or uid in (item.get("shared_with") or [])
+    @staticmethod
+    def _knowledgeResource(
+        item: Dict[str, Any],
+        *,
+        categoryOverride: Optional[str] = None,
+        pagePendingReview: bool = False,
+    ):
+        from neurova.security.access_policy import KnowledgeResource
+
+        return KnowledgeResource(
+            tenantId=resolve_tenant(item),
+            category=str(item.get("category") or "") if categoryOverride is None else str(categoryOverride),
+            visibility=str(item.get("visibility") or ""),
+            ownerUserId=str(item.get("owner_user_id") or ""),
+            sharedWith=tuple(item.get("shared_with") or ()),
+            pagePendingReview=pagePendingReview,
         )
 
+    def _knowledgeAccess(
+        self,
+        user: Optional[Dict[str, Any]],
+        action,
+        item: Dict[str, Any],
+        *,
+        reviewerCategories=frozenset(),
+        categoryOverride: Optional[str] = None,
+        pagePendingReview: bool = False,
+    ) -> bool:
+        from neurova.security.access_policy import decideAccess
+        from neurova.security.principal_resolver import principalFromIdentity, resolveAccessContext
+
+        return decideAccess(
+            action=action,
+            principal=principalFromIdentity(user, reviewerCategories=reviewerCategories),
+            resource=self._knowledgeResource(
+                item,
+                categoryOverride=categoryOverride,
+                pagePendingReview=pagePendingReview,
+            ),
+            context=resolveAccessContext(user),
+        ).allowed
+
+    def can_view(self, user: Optional[Dict[str, Any]], item: Dict[str, Any]) -> bool:
+        from neurova.security.access_policy import AccessAction
+
+        return self._knowledgeAccess(user, AccessAction.VIEW_KNOWLEDGE, item)
+
     def can_modify(self, user: Optional[Dict[str, Any]], item: Dict[str, Any]) -> bool:
-        # 租户守卫：跨租户（含租户段只读分享与外发副本）一律不可写，admin 不例外。
-        if not tenant_matches(user, item):
-            return False
-        if self._is_admin(user):
-            return True
-        deptScope = self._departmentScope(user)
-        if deptScope is not None and str(item.get("category") or "") not in deptScope["allowed_categories"]:
-            return False
-        return self._user_id(user) != "" and item.get("owner_user_id") == self._user_id(user)
+        from neurova.security.access_policy import AccessAction
+
+        return self._knowledgeAccess(user, AccessAction.MODIFY_KNOWLEDGE, item)
 
     def can_categorize(self, user: Optional[Dict[str, Any]], item: Dict[str, Any]) -> bool:
         """分类字段的写权限（用户裁定 2026-11-09）：公共库归属主/管理员，
-        私有条目（含被共享）已由可见性按用户隔离——可见即可改分类。
-        部门白名单由 can_view/can_modify 原样继承，不在此重复。
-        跨租户分享是只读语义（§8-E1），分类写权同样不外放。"""
-        if not tenant_matches(user, item):
-            return False
-        if item.get("visibility") == VISIBILITY_PUBLIC:
-            return self.can_modify(user, item)
-        return self.can_view(user, item)
+        私有条目（含被共享）已由可见性按用户隔离——可见即可改分类（策略 R5 同口径）。"""
+        from neurova.security.access_policy import AccessAction
+
+        return self._knowledgeAccess(user, AccessAction.CATEGORIZE_KNOWLEDGE, item)
 
     # ── 业务域 curator（UO-5）：域＝既有 category，审核员映射在 categories_registry ──
 
@@ -1295,32 +1312,37 @@ class KnowledgeRepository:
     def canReview(self, user: Optional[Dict[str, Any]], item: Dict[str, Any]) -> bool:
         """域审核权限：同租户 admin，或同租户且被指派为该分类审核员。
 
-        部门分类白名单仍先于授权（隔离先于归属）：白名单外分类审核员也拒绝。
+        部门分类白名单仍先于授权（隔离先于归属）；判据委托 decideAccess R5。
         """
-        if not tenant_matches(user, item):
-            return False
-        if self._is_admin(user):
-            return True
-        uid = self._user_id(user)
-        if not uid:
-            return False
+        from neurova.security.access_policy import AccessAction
         from .categories_registry import normalizeCategoryId
 
+        uid = self._user_id(user)
+        reviewers = frozenset(self._reviewerCategories(uid)) if uid else frozenset()
         category = normalizeCategoryId(str(item.get("category") or ""))
-        if not category:
-            return False
-        deptScope = self._departmentScope(user)
-        if deptScope is not None and category not in deptScope["allowed_categories"]:
-            return False
-        return category in self._reviewerCategories(uid)
+        return self._knowledgeAccess(
+            user,
+            AccessAction.REVIEW_KNOWLEDGE,
+            item,
+            reviewerCategories=reviewers,
+            categoryOverride=category,
+        )
 
     def _canViewPage(self, user: Optional[Dict[str, Any]], item: Dict[str, Any]) -> bool:
         """页面可见：常规可见，或本分类审核员读待审提交（只限 pending，决策后收回）。"""
-        if self.can_view(user, item):
-            return True
+        from neurova.security.access_policy import AccessAction
+
         submission = item.get("submission") or {}
-        return (submission.get("status") == _SUBMISSION_PENDING
-                and self.canReview(user, item))
+        pending = submission.get("status") == _SUBMISSION_PENDING
+        uid = self._user_id(user)
+        reviewers = frozenset(self._reviewerCategories(uid)) if pending and uid else frozenset()
+        return self._knowledgeAccess(
+            user,
+            AccessAction.READ_PAGE,
+            item,
+            reviewerCategories=reviewers,
+            pagePendingReview=pending,
+        )
 
     def pageView(self, user: Optional[Dict[str, Any]], knowledge_id: str) -> Dict[str, Any]:
         """知识页面视图：条目 + 域 + 术语链接 + 派生页面状态；不可见按 PermissionError。"""
@@ -1355,8 +1377,12 @@ class KnowledgeRepository:
         索引检索之前，否则候选集已经带着不该出现的条目，下游再截断就会把
         标签/来源/时间窗外的内容挤进 top-k。
         """
+        from neurova.security.access_policy import AccessAction, decideAccess
+        from neurova.security.principal_resolver import principalFromIdentity, resolveAccessContext
+
+        principal = principalFromIdentity(user)
+        accessContext = resolveAccessContext(user)
         uid = self._user_id(user)
-        deptScope = None if self._is_admin(user) else self._departmentScope(user)
         with self._lock:
             groups = self._items.items() if not agent_id else [(agent_id, self._items.get(agent_id, []))]
             snapshot = [(aid, [dict(i) for i in items]) for aid, items in groups]
@@ -1366,19 +1392,20 @@ class KnowledgeRepository:
             for item in items:
                 if agent_id and aid != agent_id:
                     continue
-                itemTenant = resolve_tenant(item)
-                # §8-E1：跨租户条目仅当源租户显式分享 tenant:<id> 段时，
-                # 才放行进后续 scope 过滤；否则维持租户硬隔离。
-                sharedAcrossTenants = (
-                    itemTenant != userTenant
-                    and tenantSegment(userTenant) in (item.get("shared_with") or [])
+                decision = decideAccess(
+                    action=AccessAction.VIEW_KNOWLEDGE,
+                    principal=principal,
+                    resource=self._knowledgeResource(item),
+                    context=accessContext,
                 )
-                if itemTenant != userTenant and not sharedAcrossTenants:
+                if not decision.allowed:
                     continue
-                # 部门分类白名单（specs/2026-11-07 批 C）：admin 不受限（上面已排除），
-                # 非 admin 且部门受限 → 白名单外条目先于一切检索被剔除（先筛后检）
-                if deptScope is not None and str(item.get("category") or "") not in deptScope["allowed_categories"]:
-                    continue
+                itemTenant = resolve_tenant(item)
+                # §8-E1：跨租户条目仅当策略 R1 授予只读分享时，才放行进后续 scope 过滤；
+                # 否则维持租户硬隔离（同一判据由 decideAccess 给出，不再手写第二份）。
+                sharedAcrossTenants = (
+                    itemTenant != userTenant and "read_only" in decision.obligations
+                )
                 if not isRetrievable(item):
                     continue
                 if scope == "public" and item.get("visibility") != VISIBILITY_PUBLIC:
@@ -1392,8 +1419,6 @@ class KnowledgeRepository:
                     item.get("visibility") == VISIBILITY_PRIVATE
                     and (uid in (item.get("shared_with") or []) or sharedAcrossTenants)
                 ):
-                    continue
-                if scope == "all" and not self.can_view(user, item):
                     continue
                 if category and item.get("category") != category:
                     continue

@@ -46,10 +46,40 @@ def allowedCategories(user: Optional[Dict[str, Any]]) -> Optional[List[str]]:
 
 
 def categoryAllowed(category: Any, allowed: Optional[List[str]]) -> bool:
-    """事实业务分类是否在调用者可见分类内（allowed=None 不受限）。"""
+    """事实业务分类是否在调用者可见分类内（allowed=None 不受限；决策委托 AccessPolicy）。"""
+    from neurova.security.access_policy import (
+        AccessAction,
+        AccessContext,
+        DepartmentFacts,
+        KnowledgeResource,
+        PrincipalFacts,
+        PrincipalKind,
+        decideAccess,
+    )
+
+    principal = PrincipalFacts(
+        kind=PrincipalKind.USER,
+        userId="",
+        username="",
+        role="user",
+        tenantId="default",
+    )
     if allowed is None:
-        return True
-    return str(category or "") in {str(c) for c in allowed if str(c)}
+        context = AccessContext()
+    else:
+        context = AccessContext(
+            department=DepartmentFacts(
+                restricted=True,
+                allowedCategories=tuple(str(c) for c in allowed if str(c)),
+            )
+        )
+    resource = KnowledgeResource(tenantId="default", category=str(category or ""))
+    return decideAccess(
+        action=AccessAction.READ_KNOWLEDGE_FACT,
+        principal=principal,
+        resource=resource,
+        context=context,
+    ).allowed
 
 
 def sourceCategory(descriptor: Optional[Dict[str, Any]]) -> str:
@@ -59,17 +89,34 @@ def sourceCategory(descriptor: Optional[Dict[str, Any]]) -> str:
 
 def resolveReadAgent(user: Optional[Dict[str, Any]], agentId: Optional[str] = None,
                      *, deniedError: Any = None) -> str:
-    """解析可读 Agent 域：复用平台唯一属主门，越权即抛（默认 PermissionError）。
+    """解析可读 Agent 域：复用统一策略属主门，越权即抛（默认 PermissionError）。
 
     target 取显式 agentId > 身份自带 agent_id > "default"；与既有 MCP
     `_agentIdOf` 语义一致（本函数是该判据唯一实现）。
     """
-    from neurova.api.agent_access import agentOwnerById, can_access_agent
+    from neurova.api.agent_access import agentOwnerById
+    from neurova.security.access_policy import (
+        AccessAction,
+        AccessContext,
+        AgentResource,
+        decideAccess,
+    )
+    from neurova.security.principal_resolver import principalFromIdentity
 
     target = str(agentId or (user or {}).get("agent_id") or "default").strip() or "default"
-    userId = str((user or {}).get("user_id") or "")
-    role = str((user or {}).get("role") or "user")
-    if not can_access_agent(userId, role, agentOwnerById(target)):
+    principal = principalFromIdentity(user)
+    decision = decideAccess(
+        action=AccessAction.READ_AGENT,
+        principal=principal,
+        resource=AgentResource(
+            tenantId=principal.tenantId,
+            agentId=target,
+            ownerUserId=agentOwnerById(target),
+            deptRootId=None,
+        ),
+        context=AccessContext(),
+    )
+    if not decision.allowed:
         message = "无权访问 Agent『%s』（仅属主或管理员可操作）" % target
         if deniedError is not None:
             raise deniedError(message)

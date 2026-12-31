@@ -753,12 +753,9 @@ class ToolGovernanceMixin:
         - auto：预留位未实现，诚实按 build 走。
         本方法只保留日志与既有审批理由文案（按 reason 展示，不改变文案）。
         """
-        from neurova.security.access_policy import applyPermissionMode
+        from neurova.security.access_policy import FILE_EDIT_TOOLS, applyPermissionMode
         from neurova.security.decision import GovernanceDecision, PermissionMode
-        from neurova.security.permission_mode import (
-            FILE_EDIT_TOOLS,
-            resolveEffectivePermissionMode,
-        )
+        from neurova.security.permission_mode import resolveEffectivePermissionMode
 
         mode = resolveEffectivePermissionMode(self._agent)
         isReadOnly = bool(
@@ -775,22 +772,14 @@ class ToolGovernanceMixin:
         if newDecision is verdict.decision:
             return verdict
 
-        if mode is PermissionMode.YOLO:
-            logger.info("权限模式 yolo：ASK 自动放行 %s", tool_name)
-            return self._verdictWithDecision(
-                verdict, newDecision, "yolo 模式自动放行（拒绝/沙箱裁决不受影响）"
-            )
-        if mode is PermissionMode.EDIT:
-            logger.info("权限模式 edit：文件编辑免确认 %s", tool_name)
-            return self._verdictWithDecision(
-                verdict, newDecision, "edit 模式：工作区文件编辑免确认"
-            )
-        if mode is PermissionMode.PLAN:
-            logger.info("权限模式 plan：非只读操作转确认 %s", tool_name)
-            return self._verdictWithDecision(
-                verdict, newDecision, "plan 模式：非只读操作需人工确认"
-            )
-        return self._verdictWithDecision(verdict, newDecision, "权限模式落裁决")
+        reasonByMode = {
+            PermissionMode.YOLO: "yolo 模式自动放行（拒绝/沙箱裁决不受影响）",
+            PermissionMode.EDIT: "edit 模式：工作区文件编辑免确认",
+            PermissionMode.PLAN: "plan 模式：非只读操作需人工确认",
+        }
+        reason = reasonByMode.get(mode, "权限模式落裁决")
+        logger.info("权限模式 %s 落裁决 %s：%s", mode.value, tool_name, reason)
+        return self._verdictWithDecision(verdict, newDecision, reason)
 
 
     @staticmethod

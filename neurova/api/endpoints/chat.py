@@ -155,43 +155,63 @@ def _user_can_access_agent(user_id: str, agent_id: str, role: str = "user") -> b
     )
 
 
-def _speakerAllowedCategories(current_user: Dict[str, Any]) -> Optional[list]:
+def _speakerAllowedCategories(
+    current_user: Dict[str, Any], accessContext=None
+) -> Optional[list]:
     """说话人部门分类白名单（specs/2026-11-07 批 E）：受限部门才返回列表。
 
     无部门/未配置白名单 → None（调用方不注键，读面行为与今天逐字一致）；
-    解析异常同 None——与服务端"不猜部门"的缺省语义一致。
+    部门事实与会话元数据共用同一份 AccessContext（不重复解析）。
     """
-    try:
-        username = str((current_user or {}).get("username") or "")
-        if not username:
-            return None
-        from neurova.auth.user_group_model import resolveUserDepartment
+    from neurova.security.principal_resolver import resolveAccessContext
 
-        dept = resolveUserDepartment(username)
-        if dept.get("restricted"):
-            return list(dept.get("allowed_categories") or [])
-    except Exception:  # noqa: BLE001 - 白名单解析失败按未启用处理
+    context = accessContext if accessContext is not None else resolveAccessContext(current_user)
+    department = context.department
+    if department is None or not department.restricted:
         return None
-    return None
+    return list(department.allowedCategories)
 
 
-def _deptGate(agent_id: str, current_user: Dict[str, Any]) -> Optional[str]:
+def _deptGate(agent_id: str, current_user: Dict[str, Any], accessContext=None) -> Optional[str]:
     """部门根对账门（specs/2026-11-07 批 D，T-D 严格绑定已裁）。
 
-    - admin 不设门（管理面全量语义）；
+    - admin 不设门（策略 R2 放行）；
     - agent 未绑定部门组（或绑定组已删/非部门组）不设门——缺配不锁人；
     - 说话人部门根 ≠ agent 部门根（含无部门用户使用部门 agent）→ 拒绝文案。
-    存量行为反向钉：未绑部门的 agent（全部存量）与 admin 的对话零变化。
+    决策委托 AccessPolicy（R6 部门门），既有中文文案由本适配层按 reasonCode 映射。
     """
-    if str((current_user or {}).get("role") or "") == "admin":
-        return None
+    from dataclasses import replace
     from neurova.api.agent_access import agentDeptRootById
+    from neurova.security.access_policy import (
+        AccessAction,
+        AgentResource,
+        decideAccess,
+    )
+    from neurova.security.principal_resolver import principalFromIdentity, resolveAccessContext
 
     agent_dept = agentDeptRootById(agent_id)
     if not agent_dept:
         return None
-    speaker_dept = str((current_user or {}).get("tenant_id") or "default")
-    if speaker_dept != agent_dept:
+    principal = principalFromIdentity(current_user)
+    # 本门只管部门对账；属主门由调用方前置 _user_can_access_agent 负责。
+    # 无 user_id 的旧调用方（测试/内部）以中性 actorId 占位，保证 R6 只拦部门不拦空身份。
+    if not principal.userId:
+        principal = replace(principal, userId="__dept_gate__")
+    context = accessContext if accessContext is not None else resolveAccessContext(current_user)
+    decision = decideAccess(
+        action=AccessAction.USE_AGENT,
+        principal=principal,
+        resource=AgentResource(
+            tenantId=principal.tenantId,
+            agentId=agent_id,
+            ownerUserId=principal.userId,
+            deptRootId=agent_dept,
+        ),
+        context=context,
+    )
+    if decision.allowed:
+        return None
+    if "AGENT_DEPT_MISMATCH" in decision.reasonCodes:
         return f"跨部门使用智能体被拒绝（说话人部门 ≠ 智能体部门 '{agent_dept}'）"
     return None
 
@@ -319,7 +339,10 @@ async def chat(
             },
         )
     # 部门根对账门（specs/2026-11-07 批 D，T-D 严格绑定）
-    deptDenial = _deptGate(body.agent_id, current_user)
+    from neurova.security.principal_resolver import resolveAccessContext
+
+    accessContext = resolveAccessContext(current_user)
+    deptDenial = _deptGate(body.agent_id, current_user, accessContext)
     if deptDenial:
         return JSONResponse(
             status_code=403,
@@ -406,7 +429,7 @@ async def chat(
         call_metadata["role"] = role
         call_metadata["tenant_id"] = str(current_user.get("tenant_id") or "default")
         # 部门分类白名单（specs/2026-11-07 批 E）：受限部门才注键，三条事实读面同口径收口
-        speakerCats = _speakerAllowedCategories(current_user)
+        speakerCats = _speakerAllowedCategories(current_user, accessContext)
         if speakerCats is not None:
             call_metadata["allowed_categories"] = speakerCats
 
@@ -536,7 +559,10 @@ async def chat_stream(
             },
         )
     # 部门根对账门（specs/2026-11-07 批 D，T-D 严格绑定）
-    deptDenial = _deptGate(body.agent_id, current_user)
+    from neurova.security.principal_resolver import resolveAccessContext
+
+    accessContext = resolveAccessContext(current_user)
+    deptDenial = _deptGate(body.agent_id, current_user, accessContext)
     if deptDenial:
         return JSONResponse(
             status_code=403,
@@ -630,7 +656,7 @@ async def chat_stream(
         call_metadata["user_id"] = user_id
         call_metadata["tenant_id"] = str(current_user.get("tenant_id") or "default")
         # 部门分类白名单（specs/2026-11-07 批 E）：受限部门才注键，三条事实读面同口径收口
-        speakerCats = _speakerAllowedCategories(current_user)
+        speakerCats = _speakerAllowedCategories(current_user, accessContext)
         if speakerCats is not None:
             call_metadata["allowed_categories"] = speakerCats
         from neurova.core.build_context import setCurrentBuildSessionId

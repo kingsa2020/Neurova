@@ -65,6 +65,7 @@ def _resolveIdentityFromHeaders(headers: Dict[str, str]) -> Optional[Dict[str, A
     from neurova.api.auth import (
         _API_KEY_HEADER,
         _SERVICE_TOKEN_HEADER,
+        _apiKeyIdentity,
         service_token_matches,
     )
 
@@ -78,14 +79,7 @@ def _resolveIdentityFromHeaders(headers: Dict[str, str]) -> Optional[Dict[str, A
     if rawKey:
         apiKey = get_api_key_manager().validate_key(rawKey)
         if apiKey is not None:
-            return {
-                "user_id": apiKey.user_id, "username": f"apikey:{apiKey.name}",
-                "role": "user", "neuser_id": apiKey.user_id,
-                "agent_id": apiKey.agent_id, "key_id": apiKey.key_id,
-                # M3：租户段取自密钥本体（签发者租户），不再硬编码 default
-                "tenant_id": str(getattr(apiKey, "tenant_id", "") or "default"),
-                "auth_source": "api_key",
-            }
+            return _apiKeyIdentity(apiKey)
     bearer = (headers.get("authorization") or "").strip()
     if bearer.lower().startswith("bearer "):
         return None  # JWT 走异步校验（见 asgi_entry），此处同步段不处理

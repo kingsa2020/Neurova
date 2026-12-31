@@ -251,8 +251,25 @@ def require_role(required_role: str):
     async def check_role(
         user: Dict[str, Any] = Depends(strictIdentityGate),
     ) -> Dict[str, Any]:
-        user_role = user.get("role", "user")
-        if user_role != required_role and user_role != "admin":
+        from neurova.security.access_policy import (
+            AccessAction,
+            AccessContext,
+            RoleResource,
+            decideAccess,
+        )
+        from neurova.security.principal_resolver import principalFromIdentity
+
+        principal = principalFromIdentity(user)
+        decision = decideAccess(
+            action=AccessAction.CHECK_ROLE,
+            principal=principal,
+            resource=RoleResource(
+                tenantId=principal.tenantId,
+                requiredRole=str(required_role),
+            ),
+            context=AccessContext(),
+        )
+        if not decision.allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Insufficient permissions. Required role: {required_role}",

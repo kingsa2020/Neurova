@@ -37,13 +37,31 @@ __all__ = [
 
 
 def can_access_agent(user_id: str, role: str, owner: Optional[str]) -> bool:
-    """访问/管理判定单源：admin 全量；owner 匹配；无主仅 admin。"""
-    if role == "admin":
-        return True
-    owner_s = str(owner or "").strip()
-    if not owner_s:
-        return False
-    return owner_s == str(user_id or "").strip()
+    """访问/管理判定单源：决策委托统一 AccessPolicy（admin 全量；owner 匹配；无主仅 admin）。"""
+    from neurova.security.access_policy import (
+        AccessAction,
+        AccessContext,
+        AgentResource,
+        decideAccess,
+    )
+    from neurova.security.principal_resolver import principalFromIdentity
+
+    principal = principalFromIdentity({
+        "user_id": str(user_id or "").strip(),
+        "role": str(role if role is not None else "user"),
+        "tenant_id": "default",
+    })
+    return decideAccess(
+        action=AccessAction.READ_AGENT,
+        principal=principal,
+        resource=AgentResource(
+            tenantId=principal.tenantId,
+            agentId="",
+            ownerUserId=owner,
+            deptRootId=None,
+        ),
+        context=AccessContext(),
+    ).allowed
 
 
 def userCanAccessAgent(
@@ -204,9 +222,27 @@ def requireAgentOwner(agent_id: str, current_user: Any, *, action: str = "访问
     变成绕过口的旁路。
     """
     identity = current_user if isinstance(current_user, Mapping) else {}
-    uid = str(identity.get("user_id") or "")
-    role = str(identity.get("role") or "user")
-    if can_access_agent(uid, role, agentOwnerById(agent_id)):
+    from neurova.security.access_policy import (
+        AccessAction,
+        AccessContext,
+        AgentResource,
+        decideAccess,
+    )
+    from neurova.security.principal_resolver import principalFromIdentity
+
+    principal = principalFromIdentity(identity)
+    decision = decideAccess(
+        action=AccessAction.USE_AGENT,
+        principal=principal,
+        resource=AgentResource(
+            tenantId=principal.tenantId,
+            agentId=agent_id,
+            ownerUserId=agentOwnerById(agent_id),
+            deptRootId=None,
+        ),
+        context=AccessContext(),
+    )
+    if decision.allowed:
         return
     raise HTTPException(
         status_code=403,
