@@ -152,4 +152,20 @@ def test_defaultRegistryUsesRealKnownTables():
     assert auditTenantSql("SELECT * FROM knowledge_facts WHERE tenant_id = :__tenantScope") == ()
     assert auditTenantSql("SELECT * FROM knowledge_facts")[0].code == "missing_tenant_predicate"
     assert auditTenantSql("SELECT * FROM users WHERE id = :id") == ()
-    assert auditTenantSql("SELECT * FROM agent_runs")[0].code == "pending_table"
+    assert auditTenantSql("SELECT * FROM agent_runs")[0].code == "missing_tenant_predicate"
+    from neurova.core.tenant_registry import (
+        TENANT_TABLE_REGISTRY,
+        TableScopeSpec,
+        TableTenancy,
+    )
+
+    pending_registry = dict(
+        TENANT_TABLE_REGISTRY,
+        legacy_pending=TableScopeSpec(
+            table="legacy_pending", tenancy=TableTenancy.PENDING, reason="迁移期样例"
+        ),
+    )
+    assert (
+        auditTenantSql("SELECT * FROM legacy_pending", registry=pending_registry)[0].code
+        == "pending_table"
+    )

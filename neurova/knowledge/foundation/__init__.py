@@ -18,6 +18,7 @@ from .admission import (
 from .knowledge_facts import (
     ADOPTION_OUTCOMES,
     DEFAULT_FACT_DB,
+    KnowledgeFactRepository,
     KnowledgeFactStore,
     get_knowledge_fact_store,
     normalizeLabel,
@@ -39,6 +40,7 @@ __all__ = [
     "DEFAULT_FACT_DB",
     "KnowledgeAdmissionGate",
     "KnowledgeConflictJudge",
+    "KnowledgeFactRepository",
     "KnowledgeFactStore",
     "CONFLICT_KINDS",
     "RESOLUTION_POLICIES",

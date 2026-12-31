@@ -30,7 +30,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from neurova.core.logger import get_logger
-from neurova.core.tenant_scope import resolve_tenant, tenant_matches
+from neurova.core.tenant_repository import TenantScopedRepository, TenantScopeMismatch
+from neurova.core.tenant_scope import TenantScope, resolve_tenant, tenant_matches
 from neurova.knowledge.foundation.entry_ledger import EntryLedger
 from neurova.knowledge.foundation.erasure import eraseEntryInAuthority, isComplete
 from neurova.knowledge.foundation.knowledge_facts import (
@@ -3036,6 +3037,74 @@ class KnowledgeRepository:
                 self._save()
                 self._record_index_op("remove", rec["old_id"])
             return True
+
+
+class ScopedKnowledgeRepository(TenantScopedRepository):
+    """知识条目仓储的租户绑定门面（specs/2026-12-31 §7 Batch 3）。
+
+    构造必传 `TenantScope`；条目创建强制落 scope 租户，读写入口校验传入 user 的租户
+    必须等于 scope（不匹配 raise TenantScopeMismatch），避免调用方绕过单源口径。
+    """
+
+    def __init__(self, repository: KnowledgeRepository, *, scope: TenantScope) -> None:
+        if not isinstance(repository, KnowledgeRepository):
+            raise TypeError("KnowledgeRepository is required")
+        super().__init__(scope=scope)
+        self._repository = repository
+
+    def _scopedUser(self, user: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        if user is None:
+            return {
+                "user_id": "",
+                "username": "",
+                "role": "user",
+                "tenant_id": self.scope.tenantId,
+            }
+        if str(resolve_tenant(user)).strip() != self.scope.tenantId:
+            raise TenantScopeMismatch("user_tenant_mismatch:%s" % self.scope.tenantId)
+        return user
+
+    def visible_items(self, user=None, **kwargs):
+        return self._repository.visible_items(self._scopedUser(user), **kwargs)
+
+    def search_visible_items(self, query, user=None, **kwargs):
+        return self._repository.search_visible_items(self._scopedUser(user), query, **kwargs)
+
+    def can_view(self, user, item):
+        return self._repository.can_view(self._scopedUser(user), item)
+
+    def can_modify(self, user, item):
+        return self._repository.can_modify(self._scopedUser(user), item)
+
+    def can_categorize(self, user, item):
+        return self._repository.can_categorize(self._scopedUser(user), item)
+
+    def canReview(self, user, item):
+        return self._repository.canReview(self._scopedUser(user), item)
+
+    def find_item(self, knowledge_id):
+        return self._repository.find_item(knowledge_id)
+
+    def get_item(self, agent_id, knowledge_id):
+        return self._repository.get_item(agent_id, knowledge_id)
+
+    def create_knowledge(self, *args, **kwargs):
+        requested = kwargs.get("tenant_id", _TENANT_UNSET)
+        if requested is not _TENANT_UNSET:
+            if requested not in (None, "") and str(requested).strip() not in ("", self.scope.tenantId):
+                raise TenantScopeMismatch("create_knowledge_tenant_mismatch:%s" % self.scope.tenantId)
+        kwargs["tenant_id"] = self.scope.tenantId
+        return self._repository.create_knowledge(*args, **kwargs)
+
+    def list_deleted(self, tenantId=None):
+        if tenantId is not None and str(tenantId) != self.scope.tenantId:
+            raise TenantScopeMismatch("list_deleted_tenant_mismatch:%s" % self.scope.tenantId)
+        return self._repository.list_deleted(tenantId=self.scope.tenantId)
+
+    def documentStats(self, tenantId=None):
+        if tenantId is not None and str(tenantId) != self.scope.tenantId:
+            raise TenantScopeMismatch("documentStats_tenant_mismatch:%s" % self.scope.tenantId)
+        return self._repository.documentStats(tenantId=self.scope.tenantId)
 
 
 _singleton: Optional[KnowledgeRepository] = None

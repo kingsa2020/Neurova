@@ -8,18 +8,27 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import inspect
 import json
 import re
 import sqlite3
 import threading
 import uuid
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurova.core.logger import get_logger
-from neurova.core.tenant_scope import requireTenant, resolve_tenant, tenant_sql_where
+from neurova.core.tenant_repository import TenantScopedRepository, TenantScopeMismatch
+from neurova.core.tenant_scope import (
+    TenantScope,
+    TenantScopeError,
+    requireTenant,
+    resolve_tenant,
+    tenant_sql_where,
+)
 from neurova.core.time_utils import nowIso as _now
 
 from .credibility import ConfidenceAggregator
@@ -3205,6 +3214,95 @@ class KnowledgeFactStore(UsageLedgerMixin):
                 "UPDATE knowledge_facts SET evidence_state = ? WHERE fact_id = ?",
                 (evidenceState, factId),
             )
+
+
+class KnowledgeFactRepository(TenantScopedRepository):
+    """事实底座租户绑定仓储（specs/2026-12-31 §4.3/§7 Batch 3）。
+
+    构造期必传 `TenantScope`；对 store 公开方法统一注入 scope.tenantId，调用方传其他
+    租户即 `TenantScopeMismatch`（仓储上无 tenantId 覆盖入口）。`queryReadOnly` 走
+    `TenantConnection`（AST 审计 + 绑定 `:__tenantScope`），不再裸调连接。
+    """
+
+    def __init__(self, store: "KnowledgeFactStore", *, scope: TenantScope) -> None:
+        if not isinstance(store, KnowledgeFactStore):
+            raise TypeError("KnowledgeFactStore is required")
+        super().__init__(scope=scope)
+        self._store = store
+
+    def _owned(self, row: Optional[Dict[str, Any]]) -> bool:
+        return row is not None and resolve_tenant(row) == self.scope.tenantId
+
+    def queryReadOnly(
+        self, sql: str, params: Optional[Mapping[str, Any]] = None
+    ) -> List[Dict[str, Any]]:
+        from neurova.core.tenant_db import TenantConnection
+
+        connection = TenantConnection(self._store.connection, scope=self.scope)
+        try:
+            rows = connection.fetchAll(sql, params or {})
+        finally:
+            connection.close()
+        return [dict(row) for row in rows]
+
+    def fact(self, factId: str) -> Optional[Dict[str, Any]]:
+        row = self._store.fact(factId)
+        return row if self._owned(row) else None
+
+    def factsByIds(self, factIds: List[str]) -> List[Dict[str, Any]]:
+        return [row for row in self._store.factsByIds(factIds) if self._owned(row)]
+
+    def factsForSubject(
+        self, subjectKey: str, includeInactive: bool = False, includeEvents: bool = False
+    ) -> List[Dict[str, Any]]:
+        rows = self._store.factsForSubject(
+            subjectKey, includeInactive=includeInactive, includeEvents=includeEvents
+        )
+        return [row for row in rows if self._owned(row)]
+
+    def activeNarrativeFacts(self, agentId: Optional[str] = None) -> List[Dict[str, Any]]:
+        rows = self._store.activeNarrativeFacts(agentId)
+        return [row for row in rows if self._owned(row)]
+
+    def subjectFor(self, subjectKey: str) -> Optional[Dict[str, Any]]:
+        row = self._store.subjectFor(subjectKey)
+        return row if self._owned(row) else None
+
+    def factCount(self) -> int:
+        rows = self.queryReadOnly(
+            "SELECT COUNT(*) AS n FROM knowledge_facts WHERE tenant_id = :__tenantScope"
+        )
+        return int(rows[0]["n"] or 0) if rows else 0
+
+    def subjectCount(self) -> int:
+        rows = self.queryReadOnly(
+            "SELECT COUNT(*) AS n FROM knowledge_subjects WHERE tenant_id = :__tenantScope"
+        )
+        return int(rows[0]["n"] or 0) if rows else 0
+
+    def __getattr__(self, name: str):
+        if name.startswith("_") or name in ("connection", "close", "batchScope"):
+            raise AttributeError(name)
+        target = getattr(self._store, name, None)
+        if not callable(target):
+            raise AttributeError(name)
+        signature = inspect.signature(target)
+        if "tenantId" not in signature.parameters:
+            raise TenantScopeError("method_requires_tenant_scope:%s" % name)
+
+        def scoped(*args, **kwargs):
+            bound = signature.bind_partial(*args, **kwargs)
+            requested = bound.arguments.get("tenantId", inspect._empty)
+            if requested is not inspect._empty and requested is not None:
+                if str(requested) != self.scope.tenantId:
+                    raise TenantScopeMismatch(
+                        "scoped_repository_tenant_override:%s" % name
+                    )
+            bound.apply_defaults()
+            bound.arguments["tenantId"] = self.scope.tenantId
+            return target(*bound.args, **bound.kwargs)
+
+        return scoped
 
 
 _store_singleton: Optional[KnowledgeFactStore] = None

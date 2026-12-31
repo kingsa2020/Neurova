@@ -19,10 +19,10 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 from neurova.core.logger import get_logger
-from neurova.core.tenant_scope import resolve_tenant, tenant_sql_where
+from neurova.core.tenant_db import TenantConnection
+from neurova.core.tenant_scope import TenantScope, resolve_tenant, tenantSqlReadClause
 from neurova.knowledge.lifecycle import isRetrievable
 from neurova.knowledge.search import tokenize
-from neurova.knowledge.share_segment import tenantSegment
 from neurova.knowledge.splitter import build_entry_index_text
 from neurova.core.time_utils import nowIso as _nowIso
 
@@ -210,50 +210,42 @@ class KnowledgeFtsIndex:
             return []
         match = " OR ".join('"%s"' % term for term in terms)
         clauses = [
-            "knowledge_fts MATCH ?",
+            "knowledge_fts MATCH :pMatch",
             "d.lifecycle_status = 'active'",
-            "(d.valid_until = '' OR d.valid_until > ?)",
+            "(d.valid_until = '' OR d.valid_until > :pNow)",
         ]
-        params: List[Any] = [match, _nowIso()]
+        params: Dict[str, Any] = {"pMatch": match, "pNow": _nowIso()}
         user = user or {}
         uid = str(user.get("user_id") or "")
-        tenant = resolve_tenant(user)
-        # §8-E1：本租户条目 + 显式分享给本租户的条目（shared_with 的 tenant:<id> 段）
-        tenantSeg = tenantSegment(tenant)
-        tenantClause, tenantParams = tenant_sql_where(tenant, alias="d")
-        clauses.append(
-            "(" + tenantClause + " OR EXISTS"
-            " (SELECT 1 FROM json_each(d.shared_with_json) WHERE value = ?))"
-        )
-        params.extend([*tenantParams, tenantSeg])
+        tenant = str(resolve_tenant(user)).strip() or "default"
+        # §8-E1：本租户条目 + 显式分享给本租户的条目（共享子句/命名占位符单源）
+        clauses.append(tenantSqlReadClause("d"))
         admin = str(user.get("role") or "") == "admin"
         if not admin:
+            params["pUid"] = uid
             if scope == "public":
                 clauses.append("d.visibility = 'public'")
             elif scope == "private":
-                clauses.append("d.visibility = 'private' AND d.owner_user_id = ?")
-                params.append(uid)
+                clauses.append("d.visibility = 'private' AND d.owner_user_id = :pUid")
             elif scope == "shared":
                 clauses.append(
                     "d.visibility = 'private' AND EXISTS"
                     " (SELECT 1 FROM json_each(d.shared_with_json)"
-                    " WHERE value IN (?, ?))"
+                    " WHERE value IN (:pUid, :__tenantShareSegment))"
                 )
-                params.extend([uid, tenantSeg])
             else:
                 clauses.append(
                     "(d.visibility = 'public' OR (d.visibility = 'private'"
-                    " AND (d.owner_user_id = ? OR EXISTS"
+                    " AND (d.owner_user_id = :pUid OR EXISTS"
                     " (SELECT 1 FROM json_each(d.shared_with_json)"
-                    " WHERE value IN (?, ?)))))"
+                    " WHERE value IN (:pUid, :__tenantShareSegment)))))"
                 )
-                params.extend([uid, uid, tenantSeg])
         if agent_id:
-            clauses.append("d.agent_id = ?")
-            params.append(str(agent_id))
+            clauses.append("d.agent_id = :pAgent")
+            params["pAgent"] = str(agent_id)
         if category:
-            clauses.append("d.category = ?")
-            params.append(str(category))
+            clauses.append("d.category = :pCategory")
+            params["pCategory"] = str(category)
         # 部门分类白名单（specs/2026-11-07 批 C）：repository 层解析后下推；
         # 空列表 = 受限且无可见分类 → 显式零命中（1=0），不是"不过滤"
         if categories is not None:
@@ -261,20 +253,24 @@ class KnowledgeFtsIndex:
             if not cat_list:
                 clauses.append("1 = 0")
             else:
-                placeholders = ", ".join("?" for _ in cat_list)
-                clauses.append(f"d.category IN ({placeholders})")
-                params.extend(cat_list)
+                names = []
+                for idx, value in enumerate(cat_list):
+                    key = "pCat%d" % idx
+                    names.append(":" + key)
+                    params[key] = value
+                clauses.append("d.category IN (%s)" % ", ".join(names))
         if source:
-            clauses.append("d.source = ?")
-            params.append(str(source))
+            clauses.append("d.source = :pSource")
+            params["pSource"] = str(source)
         if updated_after is not None:
-            clauses.append("d.updated_at >= ?")
-            params.append(float(updated_after))
-        for tag in tags or []:
+            clauses.append("d.updated_at >= :pUpdatedAfter")
+            params["pUpdatedAfter"] = float(updated_after)
+        for idx, tag in enumerate(tags or []):
+            key = "pTag%d" % idx
             clauses.append(
-                "EXISTS (SELECT 1 FROM json_each(d.tags_json) WHERE value = ?)"
+                "EXISTS (SELECT 1 FROM json_each(d.tags_json) WHERE value = :%s)" % key
             )
-            params.append(str(tag))
+            params[key] = str(tag)
         sql = (
             "SELECT d.knowledge_id AS id, d.knowledge_id AS knowledge_id,"
             " -bm25(knowledge_fts) AS score"
@@ -282,11 +278,15 @@ class KnowledgeFtsIndex:
             " WHERE " + " AND ".join(clauses)
             # K-09 源钟消费方：bm25 同分的命中按源文档时间倒序排——确定性 tie-break，
             # 源文档更新者排前；无源钟（空串）排最后，不改变有钟命中的相对序
-            + " ORDER BY bm25(knowledge_fts), d.source_modified_at DESC LIMIT ?"
+            + " ORDER BY bm25(knowledge_fts), d.source_modified_at DESC LIMIT :pLimit"
         )
-        params.append(max(1, int(limit)))
+        params["pLimit"] = max(1, int(limit))
         with self._lock:
-            rows = self._conn.execute(sql, params).fetchall()
+            connection = TenantConnection(self._conn, scope=TenantScope(tenant))
+            try:
+                rows = connection.fetchAll(sql, params)
+            finally:
+                connection.close()
         return [dict(r) for r in rows]
 
     def health(self) -> Dict[str, Any]:

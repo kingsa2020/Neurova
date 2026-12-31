@@ -1,6 +1,6 @@
 {
  "schema": "neurova.tenantSqlAllowlist/v1",
- "ratchetCeiling": 1194,
+ "ratchetCeiling": 1193,
  "entries": [
   {
    "file": "neurova/agent/approval_chain.py",
@@ -6926,7 +6926,7 @@
    "file": "neurova/knowledge/fts_index.py",
    "symbol": "KnowledgeFtsIndex._deleteDoc",
    "kind": "const_sql",
-   "count": 3,
+   "count": 2,
    "ownerBatch": 0,
    "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
   },
@@ -6934,7 +6934,7 @@
    "file": "neurova/knowledge/fts_index.py",
    "symbol": "KnowledgeFtsIndex._upsertDoc",
    "kind": "const_sql",
-   "count": 3,
+   "count": 1,
    "ownerBatch": 0,
    "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
   },
@@ -6958,14 +6958,6 @@
    "file": "neurova/knowledge/fts_index.py",
    "symbol": "KnowledgeFtsIndex.reconcile",
    "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/fts_index.py",
-   "symbol": "KnowledgeFtsIndex.search",
-   "kind": "dynamic",
    "count": 1,
    "ownerBatch": 0,
    "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"

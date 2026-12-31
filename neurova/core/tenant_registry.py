@@ -69,6 +69,10 @@ _DEFAULT_SPECS = (
     _scoped("knowledge_conflicts"),
     _scoped("knowledge_baselines"),
     _scoped("knowledge_fts_docs", shareColumn="shared_with_json"),
+    _global(
+        "knowledge_fts",
+        "FTS5 虚拟倒排索引表无租户列；查询经 JOIN knowledge_fts_docs 的租户谓词/分享子句约束",
+    ),
     _scoped("knowledge_pack_registry"),
     _scoped("ontology_terms"),
     _scoped("ontology_rules"),
@@ -76,9 +80,9 @@ _DEFAULT_SPECS = (
     _scoped("ontology_rules_t25"),
     TableScopeSpec(
         table="agent_runs",
-        tenancy=TableTenancy.PENDING,
-        reason="存量 tenant_id 默认空串（agent_run_store.py:158），回填 default 前不得走严格谓词",
+        tenancy=TableTenancy.SCOPED,
         legacyEmptyTenant=True,
+        reason="v7 已回填历史空租户为 default；保留 legacyEmptyTenant 标记给仍未传租户的普通回合写入",
     ),
     _global("users", "全局账号表（tenant 归属由分组/部门解析派生，无行级租户列）"),
     _global("knowledge_categories", "受控分类注册表（全局清单，不做租户切分，见 categories_registry.py:1-11）"),

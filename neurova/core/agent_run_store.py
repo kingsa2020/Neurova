@@ -163,6 +163,23 @@ def _migrateToV6(conn: sqlite3.Connection) -> None:
 
 register_migration(6, _migrateToV6, domain="agent_runs")
 
+
+def _migrateToV7(conn: sqlite3.Connection) -> None:
+    """v7：回填 v6 之前/普通回合遗留的空租户为 default（specs/2026-12-31 §7.6）。
+
+    空串/null 与 default 同义（resolve_tenant 口径），但严格租户谓词按字面比较；
+    回填后 `agent_runs` 才可从 PENDING 升为 SCOPED（legacyEmptyTenant 仍标给
+    尚未接线租户的普通回合写入，后续批次收口 intake 默认值）。
+    """
+    conn.execute(
+        "UPDATE agent_runs SET tenant_id = 'default'"
+        " WHERE tenant_id = :__tenantScope",
+        {"__tenantScope": ""},
+    )
+
+
+register_migration(7, _migrateToV7, domain="agent_runs")
+
 TERMINAL_STATUSES = ("completed", "failed", "cancelled")
 
 # 挂起态：非终态。它的存在意义就是"活过进程、等人点续跑"，因此
