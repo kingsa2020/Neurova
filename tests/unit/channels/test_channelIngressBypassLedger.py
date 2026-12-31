@@ -43,8 +43,11 @@ class _HealthyQueue:
     def ack(self, event_id, claim_token=None):
         return True
 
-    def nack(self, event_id, reason="", claim_token=None):
+    def nack(self, event_id, reason="", claim_token=None, retryable=True):
         return True
+
+    async def runWithHeartbeat(self, ev, handler):
+        return await handler(ev.message)
 
 
 @pytest.fixture()

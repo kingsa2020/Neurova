@@ -1,8 +1,9 @@
 """渠道入站持久化队列
 
 入站消息先持久化
-再分发——SQLite channel_ingress_events 表 + claim 租约 + tombstone 幂等
-去重 + attempt 计数 + dead-letter + requeue，重启不丢消息。
+再分发——SQLite channel_ingress_events 表 + claim 租约（执行期心跳续租）
++ 同实例活跃 claim 保护 + tombstone 幂等去重 + attempt 计数 + dead-letter + requeue，
+重启不丢消息；长回合（>120 秒）不再被后台排水误当崩溃遗留重领。
 
   - OC 是多 lane 串行排水 + ack 策略四档；Neurova 14 渠道适配器入站是
     单线程事件回调，这里提供 start_drain 单排水循环（按 chat_id lane
@@ -180,6 +181,8 @@ class ChannelIngressQueue:
         self.lease_seconds = lease_seconds
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        # 本实例仍在执行中的 claim token：即便时间上租约过期也不得被自己重领。
+        self._activeClaimTokens: set[str] = set()
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")
         with self._lock, self._conn:
@@ -228,6 +231,7 @@ class ChannelIngressQueue:
 
     def close(self):
         with self._lock:
+            self._activeClaimTokens.clear()
             self._conn.close()
 
     # ------------------------------------------------------------------
@@ -241,13 +245,15 @@ class ChannelIngressQueue:
         渠道实例由 (channel_type, agent_id) 唯一确定；平台消息 ID 只在聊天内
         唯一时，跨聊天或跨 agent 的相同 ID 是不同消息，不得误去重。
 
-        已 done 的重复投递（平台消息重发）重开为 pending 再投一次。
+        同键已存在即去重（pending/processing/done/dead 一视同仁）：平台重投
+        已完成的 `done` 消息不得再驱动 Agent；死信重排只走 `requeue_dead_letters`
+        显式入口。
         priority：显式参数优先；缺省取消息 metadata.priority，再缺省 0（FIFO）。
         agent_id/tenant_id（KNOW-12）：来源实例边界——共享捕获库里多实例并存，
         行带归属后企业源消费面才能按实例精确过滤；缺省空串=未归因（存量语义）。
 
         Returns:
-            True=新入队/重开；False=重复消息（去重忽略）
+            True=新入队；False=已存在重复消息（去重忽略）
         Raises:
             IngressQueueUnavailable: DB 故障（调用方 fail-open 直发，勿与去重混淆）
         """
@@ -287,18 +293,6 @@ class ChannelIngressQueue:
                     )
                     if cur.rowcount > 0:
                         return True
-                    # 已存在：终态 done 的重投重开，其余（pending/processing/dead）去重
-                    row = self._conn.execute(
-                        "SELECT status FROM channel_ingress_events WHERE dedupe_key=?",
-                        (dedupe_key,),
-                    ).fetchone()
-                    if row and row[0] == "done":
-                        self._conn.execute(
-                            "UPDATE channel_ingress_events SET status='pending', attempt=0,"
-                            " updated_at=? WHERE dedupe_key=?",
-                            (_now_iso(), dedupe_key),
-                        )
-                        return True
             except sqlite3.Error as e:
                 logger.error("Ingress enqueue failed (queue unavailable): %s", e)
                 raise IngressQueueUnavailable(str(e)) from e
@@ -309,31 +303,44 @@ class ChannelIngressQueue:
     # ------------------------------------------------------------------
 
     def claim(self, worker: str = "drain") -> Optional[IngressEvent]:
-        """按优先级（高先）+ FIFO claim 一条 pending/过期租约的消息（租约防并发重复投递）。"""
+        """按优先级（高先）+ FIFO claim 一条 pending/过期租约的消息（租约防并发重复投递）。
+
+        本队列实例仍在执行中的活跃 claim（`_activeClaimTokens`）即使时间上过期也不重领；
+        其他实例（模拟重启/跨进程）仍可接管过期租约，保留崩溃恢复能力。活跃认领由
+        `runWithHeartbeat` 定时续租。
+        """
         with self._lock, self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
             now = time.time()
-            row = self._conn.execute(
-                "SELECT id, payload, attempt, status, claimed_at FROM channel_ingress_events"
+            rows = self._conn.execute(
+                "SELECT id, payload, attempt, status, claim_token"
+                " FROM channel_ingress_events"
                 " WHERE status='pending'"
-                "    OR (status='processing' AND (claimed_at IS NULL OR claimed_at < ?))"
-                " ORDER BY COALESCE(priority, 0) DESC, id LIMIT 1",
+                "    OR (status='processing' AND (claimed_at IS NULL OR claimed_at <= ?))"
+                " ORDER BY COALESCE(priority, 0) DESC, id",
                 (now - self.lease_seconds,),
-            ).fetchone()
-            if not row:
+            ).fetchall()
+            selected = None
+            for event_id, payload, attempt, status, oldToken in rows:
+                if status == "processing" and oldToken in self._activeClaimTokens:
+                    continue
+                claimToken = uuid.uuid4().hex
+                cur = self._conn.execute(
+                    "UPDATE channel_ingress_events SET status='processing', claimed_by=?,"
+                    " claimed_at=?, attempt=?, updated_at=?, claim_token=? WHERE id=?"
+                    " AND (status='pending' OR (status='processing'"
+                    " AND (claimed_at IS NULL OR claimed_at <= ?)))"
+                    " AND claim_token IS ?",
+                    (worker, now, attempt + 1, _now_iso(), claimToken, event_id,
+                     now - self.lease_seconds, oldToken),
+                )
+                if cur.rowcount == 1:
+                    self._activeClaimTokens.add(claimToken)
+                    selected = (event_id, payload, attempt + 1, claimToken)
+                    break
+            if selected is None:
                 return None
-            event_id, payload, attempt, status, _ = row
-            claimToken = uuid.uuid4().hex
-            cur = self._conn.execute(
-                "UPDATE channel_ingress_events SET status='processing', claimed_by=?,"
-                " claimed_at=?, attempt=?, updated_at=?, claim_token=? WHERE id=?"
-                " AND (status='pending' OR (status='processing'"
-                " AND (claimed_at IS NULL OR claimed_at < ?)))",
-                (worker, now, attempt + 1, _now_iso(), claimToken, event_id,
-                 now - self.lease_seconds),
-            )
-            if cur.rowcount != 1:
-                return None
+        event_id, payload, attempt, claimToken = selected
         try:
             msg = self._payload_to_message(json.loads(payload))
         except Exception as e:
@@ -341,7 +348,7 @@ class ChannelIngressQueue:
             self.nack(event_id, claim_token=claimToken)
             return None
         return IngressEvent(
-            event_id=event_id, message=msg, attempt=attempt + 1, claim_token=claimToken,
+            event_id=event_id, message=msg, attempt=attempt, claim_token=claimToken,
         )
 
     @staticmethod
@@ -368,6 +375,8 @@ class ChannelIngressQueue:
                 " WHERE id=? AND status='processing'" + fence,
                 params,
             )
+            if claim_token:
+                self._activeClaimTokens.discard(claim_token)
         if cur.rowcount == 1:
             self._processed_total += 1
         return cur.rowcount == 1
@@ -394,7 +403,64 @@ class ChannelIngressQueue:
                 " WHERE id=? AND status='processing'" + fence,
                 params,
             )
+            if claim_token:
+                self._activeClaimTokens.discard(claim_token)
         return cur.rowcount == 1
+
+    def renewLease(self, event_id: int, claim_token: str) -> bool:
+        """心跳续租：仅当行仍 processing 且 claim_token 匹配时推进 claimed_at。"""
+        token = str(claim_token or "")
+        if not token:
+            return False
+        now = time.time()
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "UPDATE channel_ingress_events SET claimed_at=?, updated_at=?"
+                " WHERE id=? AND status='processing' AND claim_token=?",
+                (now, _now_iso(), event_id, token),
+            )
+            return cur.rowcount == 1
+
+    async def runWithHeartbeat(self, ev: IngressEvent, handler: Callable) -> object:
+        """执行 handler 期间定时续租 claim，防止长回合被当过期租约重领。"""
+        interval = max(0.05, float(self.lease_seconds) / 3.0)
+        stopEvent = asyncio.Event()
+
+        async def _heartbeatLoop():
+            while not stopEvent.is_set():
+                try:
+                    await asyncio.wait_for(stopEvent.wait(), timeout=interval)
+                    return
+                except asyncio.TimeoutError:
+                    try:
+                        renewed = await asyncio.to_thread(
+                            self.renewLease, ev.event_id, ev.claim_token
+                        )
+                    except Exception as e:  # noqa: BLE001 - 续租故障留痕退出心跳
+                        logger.warning(
+                            "Ingress lease renew failed: event=%s attempt=%s: %s",
+                            ev.event_id, ev.attempt, e,
+                        )
+                        return
+                    if not renewed:
+                        logger.warning(
+                            "Ingress lease renew lost claim: event=%s attempt=%s",
+                            ev.event_id, ev.attempt,
+                        )
+                        return
+
+        beatTask = asyncio.create_task(_heartbeatLoop())
+        try:
+            return await handler(ev.message)
+        finally:
+            stopEvent.set()
+            beatTask.cancel()
+            try:
+                await beatTask
+            except (asyncio.CancelledError, Exception):
+                pass
+            with self._lock:
+                self._activeClaimTokens.discard(ev.claim_token)
 
     # ------------------------------------------------------------------
     # 排水循环
@@ -422,7 +488,7 @@ class ChannelIngressQueue:
                 await asyncio.sleep(poll_interval)
                 continue
             try:
-                await handler(ev.message)
+                await self.runWithHeartbeat(ev, handler)
             except Exception as e:  # noqa: BLE001 - 失败 nack；非重试失败直接死信
                 logger.warning("Ingress handler failed (attempt=%s): %s", ev.attempt, e)
                 await asyncio.to_thread(

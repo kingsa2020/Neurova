@@ -658,7 +658,7 @@ class ChannelManager:
                     ev = queue.claim(worker="inline")
                     if ev is not None:
                         try:
-                            await self._dispatch_message(ev.message)
+                            await queue.runWithHeartbeat(ev, self._dispatch_message)
                         except Exception as e:  # noqa: BLE001 - 分发失败 nack 重试
                             queue.nack(ev.event_id, str(e), claim_token=ev.claim_token,
                                        retryable=bool(getattr(e, "retryable", True)))

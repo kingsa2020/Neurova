@@ -56,9 +56,8 @@ class TestC07DedupeNoDoubleDispatch:
             queue.close()
 
     @pytest.mark.asyncio
-    async def test_done_redelivery_reopens_by_design(self, tmp_path):
-        """文档化既有语义：已 done 的平台重发重开为 pending 再投一次
-        （channel_ingress_queue.enqueue 注释声明的设计行为）。"""
+    async def test_done_redelivery_isIgnoredWithoutRedispatch(self, tmp_path):
+        """已 done 的平台重投必须去重丢弃：不得重开 pending 再次驱动 Agent。"""
         manager = ChannelManager()
         handler = AsyncMock(return_value=None)
         manager.set_message_handler(handler)
@@ -67,8 +66,10 @@ class TestC07DedupeNoDoubleDispatch:
         try:
             await manager._on_channel_event(ChannelEventType.MESSAGE_RECEIVED, _msg())
             assert handler.await_count == 1
-            # done 后重投 → 重开 → 再次投递（设计行为）
-            assert queue.enqueue(_msg()) is True
+            # done 后同 message_id 平台重投：enqueue 去重 False、不得再次分发
+            assert queue.enqueue(_msg()) is False
+            await manager._on_channel_event(ChannelEventType.MESSAGE_RECEIVED, _msg())
+            assert handler.await_count == 1, "已 done 消息被平台重投再次送入 handler"
         finally:
             queue.close()
 
