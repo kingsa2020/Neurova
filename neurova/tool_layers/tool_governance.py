@@ -745,49 +745,52 @@ class ToolGovernanceMixin:
     def _applyPermissionMode(self, tool_name: str, verdict):
         """P1-4：权限模式落到治理裁决（只收敛，不放宽 DENY/SANDBOX）。
 
+        裁决语义单源已迁到 `security.access_policy.applyPermissionMode`（纯函数）：
         - yolo：ASK→ALLOW（拒绝/沙箱裁决恒不动）；
         - edit：仅工作区文件编辑三工具 ASK→ALLOW；
         - plan：非只读工具的 ALLOW→ASK（规划态不改世界）；
         - guarded：裁决不变（其差异在 governance 侧强制语法门）；
         - auto：预留位未实现，诚实按 build 走。
+        本方法只保留日志与既有审批理由文案（按 reason 展示，不改变文案）。
         """
-        from neurova.security.governance import GovernanceDecision
+        from neurova.security.access_policy import applyPermissionMode
+        from neurova.security.decision import GovernanceDecision, PermissionMode
         from neurova.security.permission_mode import (
             FILE_EDIT_TOOLS,
-            PermissionMode,
             resolveEffectivePermissionMode,
         )
 
         mode = resolveEffectivePermissionMode(self._agent)
-        if mode == PermissionMode.AUTO:
-            mode = PermissionMode.BUILD
-        if mode == PermissionMode.BUILD:
+        isReadOnly = bool(
+            mode is PermissionMode.PLAN
+            and verdict.decision is GovernanceDecision.ALLOW
+            and self._toolIsReadonly(tool_name)
+        )
+        newDecision = applyPermissionMode(
+            mode,
+            verdict.decision,
+            isReadOnly=isReadOnly,
+            isFileEditTool=tool_name in FILE_EDIT_TOOLS,
+        )
+        if newDecision is verdict.decision:
             return verdict
 
-        if mode == PermissionMode.YOLO and verdict.decision == GovernanceDecision.ASK:
+        if mode is PermissionMode.YOLO:
             logger.info("权限模式 yolo：ASK 自动放行 %s", tool_name)
             return self._verdictWithDecision(
-                verdict, GovernanceDecision.ALLOW, "yolo 模式自动放行（拒绝/沙箱裁决不受影响）"
+                verdict, newDecision, "yolo 模式自动放行（拒绝/沙箱裁决不受影响）"
             )
-        if (
-            mode == PermissionMode.EDIT
-            and verdict.decision == GovernanceDecision.ASK
-            and tool_name in FILE_EDIT_TOOLS
-        ):
+        if mode is PermissionMode.EDIT:
             logger.info("权限模式 edit：文件编辑免确认 %s", tool_name)
             return self._verdictWithDecision(
-                verdict, GovernanceDecision.ALLOW, "edit 模式：工作区文件编辑免确认"
+                verdict, newDecision, "edit 模式：工作区文件编辑免确认"
             )
-        if (
-            mode == PermissionMode.PLAN
-            and verdict.decision == GovernanceDecision.ALLOW
-            and not self._toolIsReadonly(tool_name)
-        ):
+        if mode is PermissionMode.PLAN:
             logger.info("权限模式 plan：非只读操作转确认 %s", tool_name)
             return self._verdictWithDecision(
-                verdict, GovernanceDecision.ASK, "plan 模式：非只读操作需人工确认"
+                verdict, newDecision, "plan 模式：非只读操作需人工确认"
             )
-        return verdict
+        return self._verdictWithDecision(verdict, newDecision, "权限模式落裁决")
 
 
     @staticmethod

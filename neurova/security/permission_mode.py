@@ -17,19 +17,12 @@
 from __future__ import annotations
 
 import contextvars
-import enum
 import os
 from contextlib import contextmanager
 from typing import Any, Dict, Optional
 
-
-class PermissionMode(str, enum.Enum):
-    PLAN = "plan"
-    BUILD = "build"
-    EDIT = "edit"
-    YOLO = "yolo"
-    GUARDED = "guarded"
-    AUTO = "auto"  # 预留：未实现，按 BUILD 走
+# 枚举单一事实源已下沉到 security/decision.py；此处 re-export 保持既有导入面。
+from neurova.security.decision import PermissionMode
 
 
 VALID_MODE_VALUES = frozenset(m.value for m in PermissionMode)

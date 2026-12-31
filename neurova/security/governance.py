@@ -145,14 +145,9 @@ def check_outbound_url(url: str, *, allow_private: bool = False) -> bool:
     assert_public_url(url, allow_private=allow_private)
     return True
 
+from neurova.security.decision import GovernanceDecision
+
 logger = get_logger(__name__)
-
-
-class GovernanceDecision(str, Enum):
-    ALLOW = "allow"
-    DENY = "deny"
-    ASK = "ask"
-    SANDBOX = "sandbox"
 
 
 # P0-6 分段审批适用面：shell 方言工具。run_code 的 code 是 Python/脚本
