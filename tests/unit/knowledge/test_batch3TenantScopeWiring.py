@@ -189,6 +189,11 @@ def test_factGovernanceEndpointsUseScopedFactRepository():
     helperSource = inspect.getsource(knowledge_core._scopedFactRepository)
     assert "KnowledgeFactRepository" in inspect.getsource(knowledge_core._scopedFactRepo)
     assert "_scopedFactRepo(" in helperSource
+    subjectEndpoints = {
+        knowledge_core.list_subject_source_ids,
+        knowledge_core.add_subject_source_ids,
+        knowledge_core.remove_subject_source_id,
+    }
     for fn in (
         knowledge_core.record_fact_adoption,
         knowledge_core.get_fact_history,
@@ -196,11 +201,19 @@ def test_factGovernanceEndpointsUseScopedFactRepository():
         knowledge_core.list_fact_baselines,
         knowledge_core.create_fact_baseline,
         knowledge_core.run_foundation_expiry,
+        knowledge_core.list_identity_reviews,
+        knowledge_core.scan_identity_reviews,
+        knowledge_core.resolve_identity_review,
+        *subjectEndpoints,
     ):
         source = inspect.getsource(fn)
-        assert "_scopedFactRepo(" in source or "_scopedFactRepository(" in source, (
-            "%s 未走 KnowledgeFactRepository" % fn.__name__
-        )
+        if fn in subjectEndpoints:
+            assert "_subjectForTenant(" in source, "%s 未经主体 scoped 门" % fn.__name__
+        else:
+            assert "_scopedFactRepo(" in source or "_scopedFactRepository(" in source, (
+                "%s 未走 KnowledgeFactRepository" % fn.__name__
+            )
+    assert "_scopedFactRepo(" in inspect.getsource(knowledge_core._subjectForTenant)
 
 
 def test_agentRunsEmptyTenantBackfilledAndRegistryScoped(tmp_path):

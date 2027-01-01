@@ -127,13 +127,11 @@ class IdentityReviewScanRequest(BaseModel):
 
 def _subjectForTenant(subject_key: str, current_user: Dict[str, Any]):
     """主体读面租户门：跨租户与不存在统一 404（不泄露存在性）。"""
-    from neurova.knowledge.foundation import get_knowledge_fact_store
-
-    store = get_knowledge_fact_store()
-    subject = store.subjectFor(subject_key)
-    if subject is None or not tenant_matches(current_user, subject):
+    repo = _scopedFactRepo(current_user)
+    subject = repo.subjectFor(subject_key)
+    if subject is None:
         raise HTTPException(status_code=404, detail="主体不存在: %s" % subject_key)
-    return store, subject
+    return repo, subject
 
 
 @router.get("/subjects/{subject_key}/source-ids")
@@ -209,14 +207,10 @@ async def list_identity_reviews(
     """事实侧低置信身份待审队列（OC-2，管理员，租户隔离）。"""
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="身份评审队列仅管理员可查看")
-    from neurova.knowledge.foundation import get_knowledge_fact_store
-
-    store = get_knowledge_fact_store()
+    store = _scopedFactRepo(current_user)
     try:
         items = store.listIdentityReviews(
-            status=status, agentId=str(agent_id or ""),
-            tenantId=str(current_user.get("tenant_id") or "default"),
-            limit=limit)
+            status=status, agentId=str(agent_id or ""), limit=limit)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"code": 0, "message": "ok", "data": {
@@ -231,14 +225,11 @@ async def scan_identity_reviews(
     """存量主体身份扫描（OC-2，管理员）：灰区对入队，auto 对只报告不自动合并。"""
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="身份评审队列仅管理员可操作")
-    from neurova.knowledge.foundation import get_knowledge_fact_store
-
     payload = body or IdentityReviewScanRequest()
-    store = get_knowledge_fact_store()
+    store = _scopedFactRepo(current_user)
     try:
         result = store.scanIdentityReviewCandidates(
             str(payload.agent_id or "default"),
-            tenantId=str(current_user.get("tenant_id") or "default"),
             dryRun=bool(payload.dry_run), limit=int(payload.limit))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -254,14 +245,11 @@ async def resolve_identity_review(
     """裁决低置信身份评审项（OC-2，管理员）：merged 走主体合并原语并留痕。"""
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="身份评审队列仅管理员可操作")
-    from neurova.knowledge.foundation import get_knowledge_fact_store
-
-    store = get_knowledge_fact_store()
+    store = _scopedFactRepo(current_user)
     operator = str(current_user.get("user_id") or current_user.get("username") or "")
     try:
         result = store.resolveIdentityReview(
-            review_id, body.decision, decidedBy=operator, reason=body.reason,
-            tenantId=str(current_user.get("tenant_id") or "default"))
+            review_id, body.decision, decidedBy=operator, reason=body.reason)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
