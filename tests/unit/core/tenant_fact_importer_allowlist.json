@@ -1,0 +1,432 @@
+{
+  "schema": "neurova.tenantFactImporterAllowlist/v1",
+  "ratchetCeiling": 70,
+  "entries": [
+    {
+      "file": "neurova/agent/chat_finalization.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/agent/chat_retrieval.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/agent/knowledge_retriever_adapter.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/agent/memory_retrieval_chain.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/agent/prediction_gate.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/app.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/app_lifecycle.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/console_feedback.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_categories_api.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_common.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_core.py",
+      "symbols": [
+        "KnowledgeFactRepository",
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_enterprise.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_graph_api.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_mcp_source.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_nl2sql.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_observability.py",
+      "symbols": [
+        "KnowledgeFactStore",
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_okf.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_ontology.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_ontology_common.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_ontology_graph_io.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_ontology_iri.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_ontology_pipeline.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_ontology_read.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_ontology_registry.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_ontology_write.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_ossie.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_schema_suggester.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/knowledge_sharing.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/api/endpoints/quality.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/auth/user_group_model.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/benchmark/cq_accuracy.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/benchmark/cq_simulated_domain.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/benchmark/cq_simulated_sources.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/benchmark/multihop_eval.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/builtin_tools.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/cognitive_layers/memory_layer/modules/tkg_module.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/community_graph.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/foundation/__init__.py",
+      "symbols": [
+        "KnowledgeFactRepository",
+        "KnowledgeFactStore",
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/foundation/backfill.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/foundation/graph_walk.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/foundation/read_surface.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/foundation/reconcile.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/foundation/temporal_facts.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/graph_bridge.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/abduction.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/action_registry.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/action_runtime.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/backward_chaining.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/cli.py",
+      "symbols": [
+        "KnowledgeFactStore",
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/conflict_advice.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/cq_matrix.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/function_eval.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/function_registry.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/gap_mining.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/graph_analytics.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/graph_backend.py",
+      "symbols": [
+        "KnowledgeFactStore",
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/graph_projection_cache.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/knowledge_pack_import.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/pipeline.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/query_cache.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/query_relaxation.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/rule_engine.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/simulation.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/ontology/state_machine_registry.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/repository.py",
+      "symbols": [
+        "KnowledgeFactStore"
+      ]
+    },
+    {
+      "file": "neurova/knowledge/result_feedback.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/mcp_agent_tools_server.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/mcp_ontology_server.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/post_chat_session.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    },
+    {
+      "file": "neurova/tool_layers/memory_tools.py",
+      "symbols": [
+        "get_knowledge_fact_store"
+      ]
+    }
+  ]
+}
