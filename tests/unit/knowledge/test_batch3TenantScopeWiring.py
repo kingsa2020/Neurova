@@ -171,6 +171,18 @@ def test_ftsSearchUsesSharedTenantReadClauseAndAuditedConnection(tmp_path):
         index.close()
 
 
+def test_knowledgeReadEndpointsUseScopedRepository():
+    from neurova.api.endpoints import knowledge_core
+
+    for fn in (
+        knowledge_core.get_knowledge,
+        knowledge_core.search_knowledge,
+        knowledge_core.get_knowledge_page,
+    ):
+        source = inspect.getsource(fn)
+        assert "_scopedRepository(" in source, "%s 未走 ScopedKnowledgeRepository" % fn.__name__
+
+
 def test_agentRunsEmptyTenantBackfilledAndRegistryScoped(tmp_path):
     from neurova.core import agent_run_store as ars
 

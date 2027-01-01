@@ -280,6 +280,17 @@ def _factStoreForTenant(fact_id: str, current_user: Dict[str, Any]):
     return store
 
 
+def _scopedRepository(current_user: Dict[str, Any]):
+    """当前请求身份租户绑定的条目仓储（Batch 3：列表/搜索/页面读面走 scoped 门面）。"""
+    from neurova.core.tenant_scope import TenantScope, resolve_tenant
+    from neurova.knowledge.repository import ScopedKnowledgeRepository
+
+    return ScopedKnowledgeRepository(
+        get_repository(),
+        scope=TenantScope(str(resolve_tenant(current_user)).strip() or "default"),
+    )
+
+
 class ConflictEvalCase(BaseModel):
     case_id: str = ""
     left: str
@@ -348,7 +359,7 @@ async def get_knowledge(
     page/page_size 优先；未传时回退 limit/offset。响应为
     {items, total, page, page_size} 信封（total 供前端分页器）。
     """
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     items = repo.visible_items(current_user, scope=scope, category=category, agent_id=agent_id)
     total = len(items)
     if page is not None or page_size is not None:
@@ -452,7 +463,7 @@ async def search_knowledge(
             })
         return items[: max(1, int(body.limit or 20))]
 
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     results = repo.search_visible_items(
         current_user,
         body.query,
@@ -1466,7 +1477,7 @@ async def get_knowledge_page(
 
     域审核员可读本分类待审页面（pending 状态），其余不可见一律 404 不泄露存在性。
     """
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     try:
         return repo.pageView(current_user, knowledge_id)
     except (LookupError, PermissionError):

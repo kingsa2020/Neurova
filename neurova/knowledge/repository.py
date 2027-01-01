@@ -3047,7 +3047,10 @@ class ScopedKnowledgeRepository(TenantScopedRepository):
     """
 
     def __init__(self, repository: KnowledgeRepository, *, scope: TenantScope) -> None:
-        if not isinstance(repository, KnowledgeRepository):
+        if repository is None or not (
+            hasattr(repository, "visible_items")
+            or hasattr(repository, "search_visible_items")
+        ):
             raise TypeError("KnowledgeRepository is required")
         super().__init__(scope=scope)
         self._repository = repository
@@ -3067,7 +3070,7 @@ class ScopedKnowledgeRepository(TenantScopedRepository):
     def visible_items(self, user=None, **kwargs):
         return self._repository.visible_items(self._scopedUser(user), **kwargs)
 
-    def search_visible_items(self, query, user=None, **kwargs):
+    def search_visible_items(self, user, query, **kwargs):
         return self._repository.search_visible_items(self._scopedUser(user), query, **kwargs)
 
     def can_view(self, user, item):
@@ -3081,6 +3084,9 @@ class ScopedKnowledgeRepository(TenantScopedRepository):
 
     def canReview(self, user, item):
         return self._repository.canReview(self._scopedUser(user), item)
+
+    def pageView(self, user, knowledge_id):
+        return self._repository.pageView(self._scopedUser(user), knowledge_id)
 
     def find_item(self, knowledge_id):
         return self._repository.find_item(knowledge_id)
