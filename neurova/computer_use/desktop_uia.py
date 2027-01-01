@@ -1281,6 +1281,24 @@ class UiautomationBackend:
         """跨平台 backend 统一口（与 macOS/Linux 后端同面；manager 选后端读本口）。"""
         return self.available()
 
+    def getFocusedEntry(self) -> Optional[Dict[str, Any]]:
+        """当前焦点控件原生口令证据（受保护输入门 AS-2 单源）。"""
+        try:
+            ensureComApartment()
+            import uiautomation as auto
+
+            ctrl = auto.GetFocusedControl()
+            if ctrl is None:
+                return None
+            return {
+                "protected": bool(self._isPasswordControl(ctrl)),
+                "role": str(getattr(ctrl, "ControlTypeName", "") or ""),
+                "name": str(getattr(ctrl, "Name", "") or ""),
+            }
+        except Exception as e:  # noqa: BLE001 - 原生读取失败按未知证据
+            logger.debug("focused entry 探测失败: %s", e)
+            return None
+
     def getFocusedText(self) -> Optional[str]:
         """焦点控件文本兜底读取：ValuePattern 优先，其次 TextPattern.DocumentRange。
 

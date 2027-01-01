@@ -60,11 +60,13 @@ def _invalidateSessionFrames(sessionKey: Optional[str]) -> None:
 
 def pauseSession(
     tenantId: str, sessionKey: str, ownerKey: str,
-    *, ttlSeconds: Optional[float] = None,
+    *, ttlSeconds: Optional[float] = None, cause: str = "",
+    handoffReady: bool = False, localResumeRequired: bool = False,
 ) -> bool:
     """置暂停位（幂等；已暂停时保留首次 owner，不覆盖他人标志）。
 
     ttlSeconds=None 用默认 24h；<=0 表示不过期（显式持久暂停）。
+    cause/handoffReady/localResumeRequired 记录物理接管等来源与 handoff 元数据。
     """
     key = (str(tenantId or ""), str(sessionKey or ""))
     if not key[1]:
@@ -84,6 +86,9 @@ def pauseSession(
                 "owner": str(ownerKey or ""),
                 "at": now,
                 "expiresAt": (now + ttl) if ttl > 0 else None,
+                "cause": str(cause or "manual"),
+                "handoff_ready": bool(handoffReady),
+                "local_resume_required": bool(localResumeRequired),
             }
     if key[1] != ALL_SESSIONS_KEY:
         _invalidateSessionFrames(key[1])
@@ -136,6 +141,19 @@ def pausedOwner(tenantId: str, sessionKey: str) -> Optional[str]:
             or _paused.get((tenant, ALL_SESSIONS_KEY))
         )
         return entry["owner"] if entry else None
+
+
+def pausedCause(tenantId: str, sessionKey: str) -> Optional[str]:
+    """暂停来源（物理解管/人工等）；未暂停返回 None。"""
+    tenant = str(tenantId or "")
+    now = _now()
+    with _lock:
+        _purgeExpiredLocked(now)
+        entry = (
+            _paused.get((tenant, str(sessionKey or "")))
+            or _paused.get((tenant, ALL_SESSIONS_KEY))
+        )
+        return str(entry.get("cause") or "manual") if entry else None
 
 
 def pausedDetail(tenantId: str, sessionKey: str) -> Optional[Dict[str, Any]]:
@@ -200,6 +218,22 @@ def currentPausedOwner() -> Optional[str]:
         return None
 
 
+def currentPausedCause() -> Optional[str]:
+    """当前请求上下文暂停来源（未暂停/上下文缺失返回 None）。"""
+    with _lock:
+        if not _paused:
+            return None
+    try:
+        from neurova.auth.user_group_model import currentUserTenantId
+        from neurova.core.turn_context import get_turn_session_id
+
+        return pausedCause(
+            str(currentUserTenantId() or ""), get_turn_session_id() or ""
+        )
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def resetForTest() -> None:
     """测试隔离：清空全部暂停位并恢复系统时钟（生产勿调）。"""
     global _clockFn
@@ -223,8 +257,10 @@ __all__ = [
     "resumeAll",
     "checkPaused",
     "pausedOwner",
+    "pausedCause",
     "pausedDetail",
     "currentPaused",
     "currentPausedOwner",
+    "currentPausedCause",
     "resetForTest",
 ]

@@ -68,6 +68,9 @@ class StepReceipt:
     plan_digest: str
     authorization_id: str
     consumed: bool = False
+    tenant_id: str = ""
+    session_key: str = ""
+    policy_version: str = ""
 
 
 def _routeForTool(toolName: str) -> Tuple[str, str]:
@@ -114,6 +117,27 @@ async def runStep(
         raise StepRefusal("permission_required", "授权凭证未登记或已失效")
     if desktop_authorizer.authorizationDigest(receipt.authorization_id) != receipt.plan_digest:
         raise StepRefusal("permission_required", "授权凭证与计划摘要不一致")
+    from neurova.computer_use import desktop_policy
+
+    gate = desktop_policy.preDispatchGate(
+        step.tool,
+        step.params,
+        tenantId=receipt.tenant_id,
+        sessionKey=receipt.session_key,
+        expectedVersion=receipt.policy_version or None,
+    )
+    if gate is not None:
+        route, _delivery = _routeForTool(step.tool)
+        out: Dict[str, Any] = {
+            "success": False,
+            "error": gate["message"],
+            "code": gate["code"],
+            "action_result": ar.refused(route, gate["code"]),
+        }
+        for key in ("policy", "hit_test", "protected_entry"):
+            if key in gate:
+                out[key] = gate[key]
+        return out
     methodName = executor._builtin_dispatch.get(step.tool)
     if not methodName:
         raise StepRefusal("unsupported_method", f"执行体未注册: {step.tool}")
@@ -147,7 +171,11 @@ def _preStepStop(tenantId: str, sessionKey: str, targetWindowTitle: Optional[str
         from neurova.computer_use import desktop_pause
 
         if desktop_pause.checkPaused(tenantId, sessionKey):
-            return "paused"
+            try:
+                cause = desktop_pause.pausedCause(tenantId, sessionKey)
+            except Exception:  # noqa: BLE001 - 原因读取失败按普通暂停
+                cause = None
+            return "physical_takeover" if cause == "physical_takeover" else "paused"
     except Exception as exc:  # noqa: BLE001 - 安全护栏不可判定时 fail-closed
         logger.warning("暂停位读取失败，按拒绝执行处理: %s", exc, exc_info=True)
         return "pause_guard_error"
@@ -202,6 +230,8 @@ def _nextHint(stopReason: str, needsObservation: bool) -> str:
         return "安全护栏不可用，已拒绝执行剩余步骤；待护栏恢复后重新授权再继续，不要重放已执行步骤"
     if stopReason in ("cancelled", "paused", "user_control", "authorization_missing"):
         return "已停止剩余步骤；待恢复/重新授权后再继续，不要重放已执行步骤"
+    if stopReason == "physical_takeover":
+        return "本地用户已接管输入（物理接管）：Agent 已暂停并释放按住输入；需用户在本地恢复后才可继续"
     if stopReason == "suspected_noop":
         return effect_check.NO_CHANGE_HINT + "；已停止剩余步骤"
     if stopReason:
@@ -524,7 +554,12 @@ async def runFastPlan(
             return out
 
     receipt = StepReceipt(
-        plan_digest=plan.digest, authorization_id=auth.auth_id, consumed=True
+        plan_digest=plan.digest,
+        authorization_id=auth.auth_id,
+        consumed=True,
+        tenant_id=tenantId,
+        session_key=sessionKey,
+        policy_version=str(getattr(auth, "policy_version", "") or ""),
     )
     try:
         targetWindowTitle = user_activity.foregroundWindowTitle()

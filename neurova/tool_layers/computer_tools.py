@@ -2203,6 +2203,17 @@ class ComputerToolsMixin:
                 if capability is not None and capability.readOnly:
                     return None
             owner = desktop_pause.currentPausedOwner()
+            cause = (
+                desktop_pause.currentPausedCause()
+                if hasattr(desktop_pause, "currentPausedCause")
+                else None
+            )
+            if cause == "physical_takeover":
+                return self._gate_refusal(
+                    tool_name,
+                    "physical_takeover",
+                    "本地用户已物理接管输入：Agent 已暂停并释放按住输入；需用户在本地恢复后再继续",
+                )
             message = (
                 "用户已暂停 Agent 控制" + (f"（{owner}）" if owner else "")
                 + "：观察类照常；变更类工具（含 shell/SSH/设备桥）暂停期间拒绝新调用，恢复后再试"

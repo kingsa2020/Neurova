@@ -20,6 +20,7 @@ Execution Runtime Abstraction v1.0.0
 
 from neurova.core.logger import get_logger
 from neurova.core.process_output import decodeProcessOutput
+from neurova.execution_layers.subprocess_env import buildSubprocessEnv
 import asyncio
 import os
 import subprocess as _subprocess
@@ -266,7 +267,9 @@ class LocalExecutor(ExecutionRuntime):
             )
 
             cmd = commandOrArgv
-            merged_env = {**os.environ, **(env or {})}
+            # AS-5：子进程只继承白名单系统键（剥离宿主凭据/NEUROVA_*），
+            # 显式 env 参数作为可信注入通道保留。
+            merged_env = buildSubprocessEnv(os.environ, env)
 
             process = await _spawnProcess(
                 cmd,

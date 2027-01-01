@@ -21,6 +21,7 @@ import os
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from neurova.computer_use import action_result as ar
+from neurova.computer_use import effect_verifier
 from neurova.computer_use import evidence_frames
 
 __all__ = [
@@ -152,6 +153,7 @@ def checkStepEffect(
     *,
     semanticProbe: Optional[Callable[[Any, Dict[str, Any]], Sequence[str]]] = None,
     precomputedDiff: Any = None,
+    verifier: Optional[Callable[..., Any]] = None,
 ) -> Dict[str, Any]:
     """按 A5 契约核验单步效果；返回新的 action_result（不改写入参）。
 
@@ -197,6 +199,26 @@ def checkStepEffect(
         if diff is True and "screenshot_diff" not in evidence:
             evidence.append("screenshot_diff")
         return ar.build(route, "confirmed", delivery=delivery, evidence=evidence)
+    try:
+        verdict = effect_verifier.verifyStepEffect(
+            step, beforeBytes, afterBytes, verifier=verifier
+        )
+    except Exception:  # noqa: BLE001 - 验证器异常回退确定性路径
+        verdict = None
+    if (
+        isinstance(verdict, dict)
+        and float(verdict.get("confidence") or 0.0) >= effect_verifier.VERIFIER_MIN_CONFIDENCE
+    ):
+        kind = str(verdict.get("verdict") or "")
+        if kind == "effect":
+            evidence = ["verifier_ack"]
+            if diff is True:
+                evidence.append("screenshot_diff")
+            return ar.build(route, "confirmed", delivery=delivery, evidence=evidence)
+        if kind == "noop":
+            return ar.build(route, "suspected_noop", delivery=delivery, retry="reobserve")
+        if kind == "stop":
+            return ar.build(route, "outcome_unknown", delivery=delivery, retry="reobserve")
     if diff is True:
         return ar.build(
             route, "partial", delivery=delivery,

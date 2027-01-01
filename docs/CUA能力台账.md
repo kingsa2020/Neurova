@@ -65,6 +65,18 @@
 | `task_window_required` | 设备桥：未携带显式任务窗口 | 须先开始任务 |
 | `task_window_expired` | 设备桥：显式任务窗口已到期 | 须重新开始任务 |
 | `task_window_mismatch` | 设备桥：task_id 与当前窗口不匹配 | 禁止越窗执行 |
+| `frame_expired` | 观测帧离开快速窗且无法核验/超过弹性窗上限 | 帧生命周期校验 |
+| `frame_epoch_changed` | 观测帧代次失效（暂停/接管/远程切换/元数据变化） | 帧代次变化 |
+| `frame_changed` | 观测帧画面已变化（弹性窗指纹超阈值） | 弹性窗校验 |
+| `operation_in_flight` | 操作幂等缓存同 ID 同参仍在执行 | 并发同 ID 占位 |
+| `operation_indeterminate` | 操作幂等缓存上次结果不确定（dirty） | 须先观察再继续 |
+| `mode_view_only` | 控制模式 view（只读观察） | 变更类动作被拒；等待升档 |
+| `mode_background_no_gui` | 控制模式 background（终端/远程/设备） | GUI 动作被拒；需 operate 档 |
+| `mode_guide_only` | 控制模式 guide（向导/只观察，AS-6） | 只允许观察/标注，变更动作被拒 |
+| `policy_blocked` | AS-1 声明式桌面策略拒绝 | app 清单/动作黑名单/区域/URL host/密码管理器/策略漂移或配置非法 |
+| `protected_entry` | AS-2 受保护输入框输入门 | 焦点为口令/安全控件，禁止 Agent 直接键入/粘贴/按键/赋值 |
+| `hit_test_failed` | AS-3 指针命中预检失败 | 命中窗/前台窗/目标窗几何不一致或不可判定 |
+| `physical_takeover` | AS-4 物理输入接管（handoff） | 本地物理输入触发暂停并释放按住输入，需本地人工恢复 |
 
 ## 重试建议（retry 词表，随 action_result 回灌模型）
 
@@ -102,12 +114,24 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | `task_window_required` | `never` |
 | `task_window_expired` | `never` |
 | `task_window_mismatch` | `never` |
+| `frame_expired` | `reobserve` |
+| `frame_epoch_changed` | `reobserve` |
+| `frame_changed` | `reobserve` |
+| `operation_in_flight` | `retry` |
+| `operation_indeterminate` | `reobserve` |
+| `mode_view_only` | `never` |
+| `mode_background_no_gui` | `never` |
+| `mode_guide_only` | `never` |
+| `policy_blocked` | `never` |
+| `protected_entry` | `never` |
+| `hit_test_failed` | `reobserve` |
+| `physical_takeover` | `never` |
 
 ## 效果证据与诚实反馈契约（A5）
 
 | 档位 | 含义 | evidence 约束 |
 |---|---|---|
-| `confirmed` | 语义目标已确认（UIA 控件值/窗口变化/定位器/后端投递回执） | 至少一条**语义证据**（`value_readback` / `window_change` / `locator_ack` / `delivery_ack`）；仅 `screenshot_diff` 由构造器拒收（`ActionResultError`） |
+| `confirmed` | 语义目标已确认（UIA 控件值/窗口变化/定位器/后端回执/可选验证器） | 至少一条**语义证据**（`value_readback` / `window_change` / `locator_ack` / `delivery_ack` / `verifier_ack`）；仅 `screenshot_diff` 由构造器拒收（`ActionResultError`） |
 | `partial` | 画面/区域已变化，但未证明语义完成 | 可带 `screenshot_diff`；`retry=reobserve` |
 | `unverifiable` | 已尝试投递，无可用验证手段或前后帧不可比（缺帧/坏帧/尺寸不可比） | 无 evidence；None 不当作 False |
 | `suspected_noop` | 前后帧目标区域差分无变化（疑似空操作） | 禁止 evidence；`retry=reobserve`；`next_hint` 附 `NO_CHANGE_HINT`（未见变化/勿重放/先重新观察或语义核验） |
@@ -227,12 +251,61 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
   fast（2 步/2 调用/0 未核实）、fast-失败回退 slow（4 步/5 调用/2 未核实），三路得分均 1.0。
 - `cua_eval` 记录字段（不改评分口径）：per-task `mode/mode_reason/steps/stopped_at/
   unverified_count` + `unverified_total`；显式字段优先，缺省从 fast 信封/慢模 action_result 保守推导。
+- 2027-01-02 速度批（AS-E1..AS-E9，详见报告 §8.4）：真机 Notepad 快批 3 步键盘尾链
+  从 717.4ms 降到 530.3ms（`waitForActionRefresh` 0 次、`checkStepEffect` 0.1ms、
+  `captureFrame` 7 次、`_emit_action_refreshed_screenshot` 32.5ms 且 2 个 refreshed 事件带图）；
+  非 vision 后端命令 1154.2/423.3ms → 496.6/375.5ms；OCR 引擎按种类单例缓存、
+  PAUSE 归零、拖拽默认 0.25s、键入默认 0.01s、按键默认 0.05s、聚焦子树优先等待。
+  短文本 UIA 读回补 CR/LF 归一 + 焦点文本兜底（真 Notepad 读回 `PROBE ONE
+PROBE TWO`
+  命中 `value_readback`）。
 - 真机 Notepad fixture（固定 gpt-4o 画像，3 次/路径）：自动模式 `fast/fast_vision_ready`
   fast 批 3/3 confirmed（平均 2860.9ms；单步含前后帧/核验开销）、slow 3/3 confirmed（平均 1107.3ms）；
   `force_slow` 读数 `slow/config_off`、fast 调用被拒（首条 `unsupported_method`，同参复调被 retry 门抑制）、
   慢模 3/3 confirmed（平均 ~1104ms）。完整读数报告见本地 `docs/05-reports/computer-use-mode-ab-eval-2026-12-20.md`
   （该目录为 gitignore，关键读数已并入本台账）。自动断路器阈值保持单源默认，回归即自动降 slow 且
   `NEUROVA_CU_MODE=off` 可一键回退。
+
+## 声明式治理与安全自研批（AS-1..AS-7，2027-01-02）
+
+- **AS-1 声明式策略门** `computer_use/desktop_policy.py`：配置单源 `app_settings.advanced.computer_use_policy`
+  （默认 `{"password_manager_protection": true}` 强安全默认，其余清单为空=存量行为不变；
+  env `NEUROVA_CU_POLICY_JSON` 覆盖）；11 个原因（invalid_policy/policy_changed/
+  app_blocked/app_not_allowed/app_unverifiable/action_blocked/region_blocked/region_unverifiable/
+  url_host_blocked/url_host_unverifiable/password_manager_protected）；观察类与清理/停止/释放绕过；
+  慢模 `authorizeSingle`、快模 `authorizePlan`、快批逐步 `step_executor.runStep` 派发前复核，授权凭证绑定
+  策略指纹（`policy_version`）漂移即 `policy_blocked`。
+- **AS-2 受保护输入框输入门** `computer_use/protected_entry.py`：复用 UIA `IsPassword` / 跨平台
+  `elementIsPassword`；`computer_type/paste/key/set_value` 在焦点为口令控件时拒绝 `protected_entry`；
+  保护按 (tenant,session) 记忆，仅更新的 Clear 证据解除，未知证据不误放；显式审批重放（skip_governance）
+  是唯一批准路径。
+- **AS-3 指针命中预检** `computer_use/hit_test.py`：策略 `hit_test: true` 或 `NEUROVA_CU_HIT_TEST=on` 启用；
+  Windows `WindowFromPoint`/`GetForegroundWindow`/`GetWindowRect` 比对根祖先与点几何，拖拽校验起终点；
+  缺几何/无命中窗 fail-closed `hit_test_failed`；macOS/Linux 诚实 gap。
+- **AS-4 物理输入即时接管** `computer_use/physical_takeover.py`：Windows 低层键鼠钩子过滤注入事件
+  （不可用降级 `GetLastInputInfo` 轮询+合成静默窗）；触发即 `desktop_pause` cause=`physical_takeover`、
+  `handoff_ready/local_resume_required`、释放按住键鼠（keyUp/mouseUp），快批/动作停步 `physical_takeover`，
+  本地人工恢复前拒绝新调用。
+- **AS-5 子进程环境隔离** `execution_layers/subprocess_env.py`：`LocalExecutor._run` 白名单继承系统键
+  （PATH/USERPROFILE/TEMP 等），剥离 `NEUROVA_*` 与 `*_API_KEY/*_TOKEN/*_SECRET/*_PASSWORD/*_ACCESS_KEY`
+  等宿主凭据；显式 `env` 参数保留为可信注入通道；真子进程 `computer_shell` 活验证书不可见。
+- **AS-6 向导/只观察模式** `computer_use/control_mode.py` 新增 `guide` 档：只允许 readOnly 观察/标注
+  （含 `computer_point_at`），一切变更拒绝 `mode_guide_only`；租约到期回落 view，不落 operate。
+- **AS-7 可选外部验证器接口** `computer_use/effect_verifier.py`：可调用或 HTTP JSON
+  （`NEUROVA_CU_VERIFIER_URL`，schema `neurova.cu.verify.v1`，PNG base64 before/after）；默认关、超时/异常/
+  非法输出/低置信度为 fail-soft 回退确定性差分；命中 effect 产 `verifier_ack` 语义证据（confirmed），
+  noop→suspected_noop，stop→outcome_unknown。
+- live-verify（2027-01-02 真机真链路）：真 Notepad 上 `blocked_apps`→`policy_blocked/app_blocked`、
+  `only_apps` 放行、`blocked_regions`→`region_blocked`、`open_url_hosts`→`url_host_blocked`、
+  `computer_remote_clear` 绕过；真 WinForms 口令框原生 `protected=True` 拒绝 `protected_entry`
+  且显式审批重放放行；真 `WindowFromPoint`/`GetWindowRect` 目标内放行、越界 `hit_test_mismatch`；
+  真 `keybd_event` 触发 `physical_takeover`（cause/handoff/preStepStop）且 Windows 低层钩子
+  `hook_install=true`；真 `computer_shell` 子进程 `NEUROVA_LIVE_SECRET/LIVE_API_KEY` 为空、`PATH=true`；
+  真 `ToolExecutor` guide 门 `mode_guide_only`；真本地 HTTP 验证器返回 `confirmed` +
+  `["verifier_ack","screenshot_diff"]`（schema `neurova.cu.verify.v1`，PNG base64 回传）。
+- 测试：`tests/unit/computer_use/test_desktop_policy_as1.py`、`test_protected_entry_as2.py`、
+  `test_hit_test_as3.py`、`test_physical_takeover_as4.py`、`tests/unit/execution/test_subprocess_env_isolation_as5.py`、
+  `test_control_mode_guide_as6.py`、`test_effect_verifier_as7.py`、`test_as_governance_wiring.py`。
 
 ## 能力驱动流式观察 / 语音 / 覆盖层（B5）
 

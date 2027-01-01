@@ -59,6 +59,7 @@ class PlanAuthorization:
     approval_id: str = ""
     tenant_id: str = ""
     session_key: str = ""
+    policy_version: str = ""
     consumed: bool = False
 
 
@@ -102,6 +103,7 @@ def _issueAuthorization(
     requires_sandbox: bool,
     tenant_id: str,
     session_key: str,
+    policy_version: str = "",
 ) -> PlanAuthorization:
     auth = PlanAuthorization(
         auth_id=uuid.uuid4().hex,
@@ -112,6 +114,7 @@ def _issueAuthorization(
         requires_sandbox=bool(requires_sandbox),
         tenant_id=str(tenant_id or ""),
         session_key=str(session_key or ""),
+        policy_version=str(policy_version or ""),
     )
     return _registerAuthorization(auth)
 
@@ -197,12 +200,29 @@ def authorizePlan(
     ctx: AuthorizationContext,
 ) -> Tuple[Optional[PlanAuthorization], Optional[Dict[str, Any]]]:
     """整批授权（纯函数为主）：返回 (授权凭证, None) 或 (None, 拒绝/待批描述)。"""
+    from neurova.computer_use import desktop_policy
     from neurova.computer_use import fast_risk
+
+    policy = desktop_policy.loadPolicy()
+    policyVersion = desktop_policy.policyFingerprint(policy)
+    foregroundTitle = None
+    if isinstance(ctx.extra, dict):
+        foregroundTitle = ctx.extra.get("foreground_title")
+    policyVerdict = desktop_policy.evaluatePlanPolicy(
+        plan, policy=policy, foregroundTitle=foregroundTitle
+    )
+    if policyVerdict is not None:
+        return None, {
+            "code": "policy_blocked",
+            "message": policyVerdict["message"],
+            "policy": policyVerdict,
+        }
 
     if ctx.gate_bypassed:
         auth = _issueAuthorization(
             plan, action="proceed", risk="bypassed", signals=(),
-            requires_sandbox=False, tenant_id=ctx.tenant_id, session_key=ctx.session_key,
+            requires_sandbox=False, tenant_id=ctx.tenant_id,
+            session_key=ctx.session_key, policy_version=policyVersion,
         )
         return auth, None
 
@@ -279,6 +299,7 @@ def authorizePlan(
         requires_sandbox=requiresSandbox,
         tenant_id=ctx.tenant_id,
         session_key=ctx.session_key,
+        policy_version=policyVersion,
     )
     return auth, None
 
@@ -288,8 +309,22 @@ def authorizePlan(
 
 def authorizeSingle(executor: Any, tool_name: str, params: Dict) -> Optional[Dict]:
     """慢模逐工具门（原 `_desktop_runtime_gate` 的等价实现，慢/快同一模块）。"""
+    from neurova.computer_use import desktop_policy
     from neurova.computer_use import runtime_policy as rp
 
+    manager = None
+    try:
+        from neurova.computer_use import get_computer_use_manager
+
+        manager = get_computer_use_manager()
+    except Exception:  # noqa: BLE001 - 管理器不可用由 hit_test 按几何缺失处置
+        manager = None
+    gate = desktop_policy.preDispatchGate(
+        tool_name, params, tenantId=_currentTenantId(), manager=manager
+    )
+    if gate is not None:
+        extra = {key: value for key, value in gate.items() if key not in ("code", "message")}
+        return executor._gate_refusal(tool_name, gate["code"], gate["message"], **extra)
     if rp.is_gate_bypassed():
         return None
     mode = rp.get_runtime_mode()
@@ -490,6 +525,13 @@ def gateFastPlan(
     from neurova.computer_use.session_pool import get_default_desktop_pool
 
     runtime_mode = rp.get_runtime_mode()
+    foregroundTitle = None
+    try:
+        from neurova.computer_use import user_activity
+
+        foregroundTitle = user_activity.foregroundWindowTitle()
+    except Exception:  # noqa: BLE001 - 标题未知时策略按 app_unverifiable 处置
+        foregroundTitle = None
     ctx = AuthorizationContext(
         runtime_mode=runtime_mode,
         gate_bypassed=rp.is_gate_bypassed(),
@@ -498,6 +540,7 @@ def gateFastPlan(
         tenant_id=tenantId,
         session_key=sessionKey,
         approval_minter=_makeApprovalMinter(executor, toolName, params),
+        extra={"foreground_title": foregroundTitle},
     )
     auth, refusal = authorizePlan(plan, ctx)
     if refusal is not None:
@@ -505,6 +548,8 @@ def gateFastPlan(
             "plan_digest": plan.digest,
             "risk": refusal.get("risk"),
         }
+        if refusal.get("policy") is not None:
+            extra["policy"] = refusal.get("policy")
         if refusal.get("pending_approval"):
             extra.update(
                 pending_approval=True,

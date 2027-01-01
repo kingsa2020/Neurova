@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 from typing import Mapping, Optional
 
+from neurova.execution_layers.subprocess_env import buildSubprocessEnv
+
 
 def projectVenvScriptsDir() -> str:
     """项目 `.venv` 的解释器目录（Windows=Scripts，POSIX=bin；不存在返回空串）。"""
@@ -39,8 +41,12 @@ def _pathKey(env: Mapping[str, str]) -> str:
 def shellEnvWithProjectVenv(
     baseEnv: Optional[Mapping[str, str]] = None,
 ) -> dict:
-    """复制环境并把项目 .venv 解释器目录前置到 PATH（已在前则不重复）。"""
-    env = dict(baseEnv if baseEnv is not None else os.environ)
+    """白名单复制环境并把项目 .venv 解释器目录前置到 PATH（已在前则不重复）。
+
+    AS-5：先经 `buildSubprocessEnv` 剥离宿主凭据与 `NEUROVA_*`，避免这条
+    显式 env 通道把完整 os.environ 又带回子进程。
+    """
+    env = buildSubprocessEnv(baseEnv if baseEnv is not None else os.environ)
     scriptsDir = projectVenvScriptsDir()
     if not scriptsDir:
         return env

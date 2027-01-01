@@ -205,6 +205,24 @@ class AccessibilityBackendBase:
             out.append(public)
         return out
 
+    def getFocusedEntry(self) -> Optional[Dict[str, Any]]:
+        """当前焦点控件原生口令证据（受保护输入门 AS-2 跨平台口）。"""
+        try:
+            client = self._requireClient()
+            handle = client.focusedElement()
+            if handle is None:
+                return None
+            info = client.elementInfo(handle)
+            if not isinstance(info, dict):
+                return None
+            return {
+                "protected": bool(elementIsPassword(info)),
+                "role": str(info.get("role") or ""),
+                "name": str(info.get("name") or ""),
+            }
+        except Exception:  # noqa: BLE001 - 原生读取失败按未知证据
+            return None
+
     def get_focused_editable(self) -> Optional[Dict[str, Any]]:
         client = self._requireClient()
         try:

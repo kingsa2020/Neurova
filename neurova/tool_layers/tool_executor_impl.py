@@ -1169,8 +1169,41 @@ class ToolExecutor(
                 from neurova.computer_use import desktop_authorizer as _da
 
                 _fastAuthTok = _da.bindPlanAuthorization(_fastAuth)
+            _takeoverCtx = None
             try:
-                result = await getattr(self, method_name)(params)
+                from contextlib import nullcontext
+                from neurova.computer_use import (
+                    foregroundDesktopTools,
+                    get_active_remote_desktop,
+                    physical_takeover,
+                )
+
+                if (
+                    (tool_name in foregroundDesktopTools() or tool_name == "computer_fast")
+                    and get_active_remote_desktop() is None
+                ):
+                    try:
+                        from neurova.auth.user_group_model import currentUserTenantId
+
+                        _takeoverTenant = str(currentUserTenantId() or "")
+                    except Exception:  # noqa: BLE001
+                        _takeoverTenant = ""
+                    _takeoverSession = str(
+                        self._somSessionKey() if hasattr(self, "_somSessionKey") else ""
+                    )
+                    _takeoverCtx = physical_takeover.monitorAction(
+                        _takeoverTenant, _takeoverSession
+                    )
+                else:
+                    _takeoverCtx = nullcontext(False)
+            except Exception:  # noqa: BLE001 - 接管监视器装配失败不阻断主执行
+                _takeoverCtx = None
+            try:
+                if _takeoverCtx is not None:
+                    with _takeoverCtx:
+                        result = await getattr(self, method_name)(params)
+                else:
+                    result = await getattr(self, method_name)(params)
             except Exception:
                 self._record_desktop_audit(tool_name, params, {"success": False}, (_t.time() - _t0) * 1000)
                 raise

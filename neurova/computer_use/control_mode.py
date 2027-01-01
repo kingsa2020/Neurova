@@ -22,13 +22,14 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 MODE_VIEW = "view"
+MODE_GUIDE = "guide"
 MODE_BACKGROUND = "background"
 MODE_OPERATE = "operate"
-MODES = (MODE_VIEW, MODE_BACKGROUND, MODE_OPERATE)
+MODES = (MODE_VIEW, MODE_GUIDE, MODE_BACKGROUND, MODE_OPERATE)
 FALLBACK_MODES = (MODE_VIEW, MODE_BACKGROUND)
 DEFAULT_MODE = MODE_OPERATE
 
-_MODE_RANK = {MODE_VIEW: 0, MODE_BACKGROUND: 1, MODE_OPERATE: 2}
+_MODE_RANK = {MODE_VIEW: 0, MODE_GUIDE: 0, MODE_BACKGROUND: 1, MODE_OPERATE: 2}
 _MAX_TTL_SECONDS = 86_400.0
 _DEFAULT_CACHE_TTL_SECONDS = 2.0
 
@@ -138,7 +139,10 @@ def fastPathAllows(
         except Exception:  # noqa: BLE001
             channel = None
     current = float(_clockFn()) if now is None else float(now)
-    return modeAllows(defaultModeFor(channel, now=current), toolRequirement(toolName))
+    defaultMode = defaultModeFor(channel, now=current)
+    if defaultMode == MODE_GUIDE:
+        return toolRequirement(toolName) == MODE_VIEW
+    return modeAllows(defaultMode, toolRequirement(toolName))
 
 
 def setMode(
@@ -280,6 +284,21 @@ def gateTool(
     state = getMode(tenantId, sessionKey, channel=channel, now=current)
     mode = str(state["mode"])
     required = toolRequirement(toolName)
+    if mode == MODE_GUIDE:
+        if required == MODE_VIEW:
+            _touchLease(tenantId, sessionKey, current)
+            return None
+        return {
+            "code": "mode_guide_only",
+            "message": (
+                f"当前控制模式为 guide（向导/只观察：只允许观察与标注）：{toolName} "
+                "属于变更动作被拒；请由人工操作或显式切换到 operate 档"
+            ),
+            "mode": mode,
+            "required": required,
+            "fallback": state.get("fallback"),
+            "lease_remaining_seconds": state.get("lease_remaining_seconds", 0.0),
+        }
     if modeAllows(mode, required):
         _touchLease(tenantId, sessionKey, current)
         return None
@@ -340,6 +359,7 @@ def _setClockForTest(fn) -> None:
 
 __all__ = [
     "MODE_VIEW",
+    "MODE_GUIDE",
     "MODE_BACKGROUND",
     "MODE_OPERATE",
     "MODES",

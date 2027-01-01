@@ -49,6 +49,10 @@ ADVANCED_DEFAULTS: Dict[str, Any] = {
     # 沙箱会话提供方（sandbox/rdp），默认空=无池：sandbox/auto 档变更动作
     # fail-closed 拒绝（诚实降级，不误跑本机）。env NEUROVA_DESKTOP_PROVIDER 显式优先。
     "desktop_provider": "",
+    # AS-1 声明式桌面策略门（app 白/黑名单、动作黑名单、区域屏蔽、URL host
+    # 白名单、密码管理器保护、hit_test 启用）；默认只开密码管理器保护，
+    # 其余清单为空=不改变既有行为（能力更强的安全默认）。
+    "computer_use_policy": {"password_manager_protection": True},
     # ── 技能召回与进化三开关──
     # 技能目录常驻系统提示（便宜的全量发现面：名字+描述，超预算别名压缩）
     "skill_catalog_enabled": True,

@@ -452,6 +452,12 @@ class ComputerUseManager:
     def markDesktopAction(self) -> None:
         """前台注入动作完成打点（动作方法成功路径消费）。"""
         self.stallGuard().markAction()
+        try:
+            from neurova.computer_use import physical_takeover
+
+            physical_takeover.noteSyntheticInput()
+        except Exception:  # noqa: BLE001 - 合成输入打点失败不影响动作
+            pass
 
     def _grabScreenImage(
         self,

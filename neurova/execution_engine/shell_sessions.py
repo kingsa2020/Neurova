@@ -114,11 +114,13 @@ class _ShellSession:
         self.created_at = time.time()
         self.finished_at: Optional[float] = None
         self.decoder = ProcessOutputDecoder()
+        from neurova.execution_layers.subprocess_env import buildSubprocessEnv
+
         self.proc = subprocess.Popen(
             argv if argv is not None else command,
             shell=argv is None,
             cwd=cwd or None,
-            env={**os.environ, **(env or {})},
+            env=buildSubprocessEnv(os.environ, env),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             stdin=subprocess.PIPE,

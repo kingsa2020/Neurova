@@ -59,13 +59,14 @@ EVIDENCE_KINDS = frozenset(
         "window_change",     # 窗口/控件状态变化验证
         "locator_ack",       # 定位器等待并确认交付（Playwright actionability 等）
         "delivery_ack",      # 后端返回的投递确认（如 camofox click 200）
+        "verifier_ack",      # 可选外部验证器（前后帧 → effect）确认（AS-7）
         "screenshot_diff",   # 动作前后截图差异（观察变化证据；最多 partial，不单独升 confirmed）
     }
 )
 #: 语义证据（能证明动作产生了目标语义效果）；confirmed 必须至少含一条。
 #: `screenshot_diff` 不在其中——它只证明画面变了，不证明语义完成。
 SEMANTIC_EVIDENCE_KINDS = frozenset(
-    {"value_readback", "window_change", "locator_ack", "delivery_ack"}
+    {"value_readback", "window_change", "locator_ack", "delivery_ack", "verifier_ack"}
 )
 REFUSAL_CODES = frozenset(
     {
@@ -102,6 +103,11 @@ REFUSAL_CODES = frozenset(
         "desktop_paused",          # 人工暂停（C1-1）：用户已暂停 Agent 桌面操作（观察类照常）
         "cursor_unavailable",      # 光标定位被拒（安全桌面/提权窗口），禁止在错位置点击
         "user_control",            # 用户正在操作（J3）：前台输入让位，后台路线照常
+        "policy_blocked",          # AS-1 声明式桌面策略拒绝（app/action/region/url/漂移）
+        "protected_entry",         # AS-2 受保护输入框（口令/安全控件）禁止 Agent 直接输入
+        "hit_test_failed",         # AS-3 指针命中预检失败（命中窗/前台/几何不一致或不可判定）
+        "physical_takeover",       # AS-4 物理输入接管：需本地人工恢复（handoff）
+        "mode_guide_only",         # AS-6 控制模式 guide：只观察/标注，变更动作被拒
     }
 )
 
@@ -147,6 +153,11 @@ REFUSAL_RETRY_ADVICE = {
     "desktop_paused": "never",
     "cursor_unavailable": "never",
     "user_control": "retry",
+    "policy_blocked": "never",
+    "protected_entry": "never",
+    "hit_test_failed": "reobserve",
+    "physical_takeover": "never",
+    "mode_guide_only": "never",
 }
 
 

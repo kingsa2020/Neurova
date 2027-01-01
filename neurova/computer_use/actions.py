@@ -47,7 +47,16 @@ def _holdDesktopLane(action: str):
     from neurova.core.turn_context import get_turn_session_id
 
     if desktop_pause.checkPaused(str(currentUserTenantId() or ""), get_turn_session_id() or ""):
-        owner = desktop_pause.pausedOwner(str(currentUserTenantId() or ""), get_turn_session_id() or "")
+        tenant = str(currentUserTenantId() or "")
+        session = get_turn_session_id() or ""
+        owner = desktop_pause.pausedOwner(tenant, session)
+        cause = desktop_pause.pausedCause(tenant, session) if hasattr(desktop_pause, "pausedCause") else None
+        if cause == "physical_takeover":
+            raise LaneRefusal(
+                "physical_takeover",
+                DESKTOP_LANE,
+                "本地用户已物理接管输入：Agent 已暂停并释放按住输入，需用户本地恢复后再试",
+            )
         raise LaneRefusal(
             "desktop_paused",
             DESKTOP_LANE,

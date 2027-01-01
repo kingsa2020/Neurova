@@ -56,8 +56,9 @@ class TestSemanticEvidenceInvariant:
     def test_semanticEvidenceKindsVocabulary(self):
         assert ar.SEMANTIC_EVIDENCE_KINDS == frozenset({
             "value_readback", "window_change", "locator_ack", "delivery_ack",
+            "verifier_ack",
         })
-        assert len(ar.EVIDENCE_KINDS) == 5
+        assert len(ar.EVIDENCE_KINDS) == 6
         assert "screenshot_diff" in ar.EVIDENCE_KINDS
         assert "screenshot_diff" not in ar.SEMANTIC_EVIDENCE_KINDS
 
