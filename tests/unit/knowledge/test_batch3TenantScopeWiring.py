@@ -182,6 +182,9 @@ def test_knowledgeReadEndpointsUseScopedRepository():
         knowledge_core.list_knowledge_geo,
         knowledge_core.post_conflict_metrics,
         knowledge_core.get_conflict_metrics,
+        knowledge_core.get_knowledge_item,
+        knowledge_core.update_knowledge,
+        knowledge_core.delete_knowledge,
     ):
         source = inspect.getsource(fn)
         assert "_scopedRepository(" in source, "%s 未走 ScopedKnowledgeRepository" % fn.__name__

@@ -3136,6 +3136,17 @@ class ScopedKnowledgeRepository(TenantScopedRepository):
             raise TenantScopeMismatch("conflictRecords_tenant_mismatch:%s" % self.scope.tenantId)
         return self._repository.conflictRecords(tenantId=self.scope.tenantId)
 
+    def unpublish(self, knowledge_id, reviewed_by="", note=""):
+        return self._repository.unpublish(knowledge_id, reviewed_by=reviewed_by, note=note)
+
+    def delete_knowledge(self, agent_id, knowledge_id, deleted_by=""):
+        return self._repository.delete_knowledge(
+            agent_id, knowledge_id, deleted_by=deleted_by
+        )
+
+    def purge_knowledge(self, agent_id, knowledge_id, reason=""):
+        return self._repository.purge_knowledge(agent_id, knowledge_id, reason=reason)
+
     def find_item(self, knowledge_id):
         return self._repository.find_item(knowledge_id)
 

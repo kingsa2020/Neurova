@@ -1650,7 +1650,7 @@ async def delete_knowledge(
 
     request_id = get_request_id(request)
 
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     _agent_id, item = entry_or_403(repo, knowledge_id, current_user)
     is_owner = str(item.get("owner_user_id") or "") == str(current_user.get("user_id") or "")
 
