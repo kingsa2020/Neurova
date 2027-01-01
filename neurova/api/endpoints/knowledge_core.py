@@ -1147,7 +1147,7 @@ async def get_retrieval_metrics_snapshot(
 
     from neurova.knowledge.retrieval_metrics import get_retrieval_metrics
 
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     data: Dict[str, Any] = {
         "retrieval": get_retrieval_metrics().snapshot(),
         "lifecycle": repo.lifecycleReport()["counts"],
@@ -1236,7 +1236,7 @@ async def list_knowledge_geo(
     复用 visible_items 的可见性边界与 A6 空间过滤；无坐标条目天然不出现。
     radius 与 bbox 同时给时取交集（两道过滤都过才算命中）。
     """
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     geoRadius = (
         {"lat": lat, "lon": lon, "radius_km": radius_km}
         if lat is not None and lon is not None and radius_km is not None else None)
