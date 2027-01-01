@@ -132,7 +132,11 @@ class TestInterpreterConsistency:
     def test_desktop_ops_are_in_process(self):
         from neurova.computer_use import ComputerUseManager
 
-        assert "import pyautogui" in inspect.getsource(ComputerUseManager.click)
+        clickSource = inspect.getsource(ComputerUseManager.click)
+        assert "loadPyAutoGUI()" in clickSource, (
+            "进程内桌面输入必须经输入节奏单源 loadPyAutoGUI()（PAUSE=0 且 FAILSAFE 保留）"
+        )
+        assert "import pyautogui" not in clickSource, "禁止绕过 loadPyAutoGUI 直接裸 import"
         assert "ImageGrab" in inspect.getsource(ComputerUseManager.screenshot)
 
     def test_screenshot_prefers_in_process_pil(self):

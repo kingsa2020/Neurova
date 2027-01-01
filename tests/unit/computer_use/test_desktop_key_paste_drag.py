@@ -145,6 +145,53 @@ class TestManagerKey:
         assert KEY_ALIASES["esc"] == "escape"
 
 
+class TestInputPacing:
+    """AS-E4：pyautogui 默认 PAUSE=0.1 必须在注入前清零；重复按键单次调用。"""
+
+    def test_pyAutoGUIPauseClearedBeforeInject(self, monkeypatch):
+        import pyautogui
+
+        from neurova.computer_use import ComputerUseManager
+
+        monkeypatch.setattr(pyautogui, "PAUSE", 0.1)
+        monkeypatch.setattr("pyautogui.press", lambda k, **kw: None)
+        assert ComputerUseManager().press_key("enter") is True
+        assert pyautogui.PAUSE == 0, "pyautogui PAUSE 未清零：每次注入白等 100ms"
+        assert pyautogui.FAILSAFE is True, "FAILSAFE 必须保留"
+
+    def test_clickAlsoClearsPause(self, monkeypatch):
+        import pyautogui
+
+        from neurova.computer_use import ComputerUseManager
+
+        monkeypatch.setattr(pyautogui, "PAUSE", 0.1)
+        monkeypatch.setattr("pyautogui.click", lambda *a, **kw: None)
+        assert ComputerUseManager().click(10, 20) is True
+        assert pyautogui.PAUSE == 0
+
+    def test_pressKeyRepeatIsOnePyAutoGUICall(self, monkeypatch):
+        from neurova.computer_use import ComputerUseManager
+
+        calls = []
+        monkeypatch.setattr("pyautogui.press", lambda k, **kw: calls.append((k, kw)))
+        assert ComputerUseManager().press_key("enter", repeat=3, interval=0.01) is True
+        assert len(calls) == 1, "重复按键应单次 press(presses=N)，不是 N 次 pyautogui 调用"
+        assert calls[0] == ("enter", {"presses": 3, "interval": 0.01})
+
+    def testAllPyAutoGUIImportsGoThroughPacingLoader(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[3] / "neurova" / "computer_use"
+        offenders = []
+        for path in root.glob("*.py"):
+            if path.name == "input_pacing.py":
+                continue
+            text = path.read_text(encoding="utf-8")
+            if "import pyautogui" in text:
+                offenders.append(path.name)
+        assert not offenders, f"以下模块绕过 input_pacing 直接 import pyautogui: {offenders}"
+
+
 class TestManagerPaste:
     def test_paste_writes_clipboard_then_ctrl_v(self, monkeypatch):
         from neurova.computer_use import ComputerUseManager

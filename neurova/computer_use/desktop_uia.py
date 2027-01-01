@@ -28,6 +28,7 @@ from neurova.computer_use.accessibility_base import (
     PASSWORD_REDACTED,
     maskPasswordElement,
 )
+from neurova.computer_use.input_pacing import loadPyAutoGUI
 
 logger = get_logger(__name__)
 
@@ -1548,7 +1549,7 @@ class UiautomationBackend:
             logger.warning("光标定位失败，拒绝点击: %s", reason)
             return False
         try:
-            import pyautogui
+            pyautogui = loadPyAutoGUI()
 
             pyautogui.click(center_x, center_y, button=button)
             return True
@@ -1583,7 +1584,7 @@ class UiautomationBackend:
     def global_type(self, value: str) -> bool:
         self.last_input_error = ""
         try:
-            import pyautogui
+            pyautogui = loadPyAutoGUI()
 
             pyautogui.write(value)
             return True

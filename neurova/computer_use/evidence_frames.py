@@ -37,6 +37,7 @@ __all__ = [
     "buildEvidenceCrop",
     "buildEvidencePair",
     "framesDiffer",
+    "framesDifferNormalized",
     "storeEvidence",
     "getEvidence",
     "attachToResult",
@@ -61,29 +62,18 @@ def evidenceFramesEnabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
-def framesDiffer(
-    beforeBytes: Optional[bytes],
-    afterBytes: Optional[bytes],
-    threshold: float = 0.01,
-) -> Optional[bool]:
-    """前后帧像素差分判别画面是否变化（C4 卡顿熔断的判别原语）。
-
-    降采样加速 + 抗噪：按像素通道差（>24/通道和）的占比超阈值判变化。
-
-    Returns:
-        True/False＝变化/无变化；任一侧缺失或解码失败＝None（无法判定，
-        调用方不得把 None 当 False 用）。
-    """
-    if not beforeBytes or not afterBytes:
+def _decodeRgbFrame(rawBytes: Optional[bytes]) -> Optional[Image.Image]:
+    if not rawBytes:
         return None
     try:
-        imgA = Image.open(io.BytesIO(beforeBytes)).convert("RGB")
-        imgB = Image.open(io.BytesIO(afterBytes)).convert("RGB")
+        return Image.open(io.BytesIO(rawBytes)).convert("RGB")
     except Exception as exc:  # noqa: BLE001 - 坏帧不阻断动作结果
         logger.debug("帧差分解码失败: %s", exc)
         return None
-    if imgA.size != imgB.size:
-        return True  # 尺寸变化本身就是画面变化（窗口开合/缩放）
+
+
+def _differRgbImages(imgA: Image.Image, imgB: Image.Image, threshold: float) -> Optional[bool]:
+    """同尺寸两帧像素差分（降采样 + 抗噪通道差占比；唯一像素差分实现）。"""
     scale = max(1, imgA.size[0] // 240)
     target = (max(1, imgA.size[0] // scale), max(1, imgA.size[1] // scale))
     smallA = imgA.resize(target)
@@ -99,6 +89,69 @@ def framesDiffer(
     if total == 0:
         return None
     return (changed / total) > threshold
+
+
+def framesDiffer(
+    beforeBytes: Optional[bytes],
+    afterBytes: Optional[bytes],
+    threshold: float = 0.01,
+) -> Optional[bool]:
+    """前后帧像素差分判别画面是否变化（C4 卡顿熔断的判别原语）。
+
+    降采样加速 + 抗噪：按像素通道差（>24/通道和）的占比超阈值判变化。
+
+    Returns:
+        True/False＝变化/无变化；任一侧缺失或解码失败＝None（无法判定，
+        调用方不得把 None 当 False 用）。
+    """
+    if not beforeBytes or not afterBytes:
+        return None
+    imgA = _decodeRgbFrame(beforeBytes)
+    imgB = _decodeRgbFrame(afterBytes)
+    if imgA is None or imgB is None:
+        return None
+    if imgA.size != imgB.size:
+        return True  # 尺寸变化本身就是画面变化（窗口开合/缩放）
+    return _differRgbImages(imgA, imgB, threshold)
+
+
+def framesDifferNormalized(
+    beforeBytes: Optional[bytes],
+    afterBytes: Optional[bytes],
+    threshold: float = 0.01,
+) -> Optional[bool]:
+    """跨尺寸/格式的归一化差分（补拍基线 vs 降档候选帧使用）。
+
+    与 `framesDiffer` 的三值契约同向（True/False/None），差别只在尺寸不同时
+    不直接判变化，而是把两帧按各自宽高比归一到同宽 240px 后再走同一像素
+    差分；归一后尺寸仍不同（宽高比变了）才判 True。
+    """
+    if not beforeBytes or not afterBytes:
+        return None
+    if beforeBytes == afterBytes:
+        return False
+    imgA = _decodeRgbFrame(beforeBytes)
+    imgB = _decodeRgbFrame(afterBytes)
+    if imgA is None or imgB is None:
+        return None
+    if imgA.size == imgB.size:
+        return _differRgbImages(imgA, imgB, threshold)
+
+    def _normalized(img: Image.Image) -> Image.Image:
+        width, height = img.size
+        if width <= 0 or height <= 0:
+            return img
+        targetWidth = min(240, width)
+        targetHeight = max(1, round(height * targetWidth / width))
+        if img.size == (targetWidth, targetHeight):
+            return img
+        return img.resize((targetWidth, targetHeight))
+
+    smallA = _normalized(imgA)
+    smallB = _normalized(imgB)
+    if smallA.size != smallB.size:
+        return True  # 宽高比变化本身即画面变化
+    return _differRgbImages(smallA, smallB, threshold)
 
 
 def buildEvidenceCrop(

@@ -228,6 +228,34 @@ async def _captureStepFrame(scope: Any, manager: Any, source: str) -> Any:
         return None
 
 
+async def _settleStepAfterFrames(
+    scope: Any, manager: Any, beforeBytes: Optional[bytes]
+) -> Optional[bytes]:
+    """AS-E3：动作后自适应抓后帧（替代固定 sleep(settleSeconds)）。
+
+    经 frame_cache.waitForStepSettle：有动作前帧先等最小渲染窗口再抓帧差分，
+    已变化立即返回；未变化/不可判定轮询到 settle 上限返回末帧；无动作前帧
+    保持固定等待语义。任何异常/抓帧失败如实返回 None（不阻断核验）。
+    """
+    if scope is None:
+        return None
+    from neurova.computer_use import frame_cache
+
+    def captureAfter() -> Optional[bytes]:
+        frame = frame_cache.captureFrame(
+            scope, manager, source="fast_step_after", issue=False
+        )
+        return frame.pngBytes if frame is not None else None
+
+    try:
+        return await asyncio.to_thread(
+            frame_cache.waitForStepSettle, beforeBytes, captureAfter
+        )
+    except Exception as exc:  # noqa: BLE001 - settle 失败不阻断核验
+        logger.debug("步骤后自适应 settle 失败，继续核验: %s", exc, exc_info=True)
+        return None
+
+
 def _ledgerSessionKey(executor: Any, fallback: str) -> str:
     """账本会话键与既有 `_emit_computer_event`/`computer_status`/`computer_verify` 对齐。
 
@@ -307,9 +335,18 @@ def _buildSemanticProbe(
 
 
 async def _offerFreshFrame(
-    decision: Any, tenantId: str, sessionKey: str
+    decision: Any,
+    tenantId: str,
+    sessionKey: str,
+    *,
+    reuseBytes: Optional[bytes] = None,
 ) -> Dict[str, Any]:
-    """批末申请一次新鲜帧（仅 vision 模型 / fast 模式；预算已占或被禁则如实回报）。"""
+    """批末申请一次新鲜帧（仅 vision 模型 / fast 模式；预算已占或被禁则如实回报）。
+
+    AS-E3：传入 `reuseBytes`（末步自适应抓到的后帧）时，以它为基线做稳定性
+    等待（`waitForFrameStable`）并由 `issueFrameFromBytes` 签发帧——未变化
+    立即返回（免 300ms 固定睡 + 重抓）；无基线保持存量固定等待+抓帧路径。
+    """
     if not _fastFramesEnabled():
         return {"fresh_frame_offered": False, "fresh_frame_omitted": "frames_disabled",
                 "fresh_frame_id": ""}
@@ -326,17 +363,43 @@ async def _offerFreshFrame(
                 "fresh_frame_id": ""}
     from neurova.computer_use import frame_cache
 
-    await asyncio.sleep(frame_cache.settleSeconds())
-    try:
-        from neurova.computer_use import get_computer_use_manager
+    frame = None
+    manager = None
+    if reuseBytes:
+        try:
+            from neurova.computer_use import get_computer_use_manager
 
-        manager = get_computer_use_manager()
-        frame = await asyncio.to_thread(
-            frame_cache.captureFrame, scope, manager,
-            source="fast_batch", issue=True,
-        )
-    except Exception:  # noqa: BLE001 - 抓帧失败如实回报，不伪造
-        frame = None
+            manager = get_computer_use_manager()
+
+            def captureFresh() -> Optional[bytes]:
+                candidate = frame_cache.captureFrame(
+                    scope, manager, source="fast_batch", issue=False
+                )
+                return candidate.pngBytes if candidate is not None else None
+
+            settled = await asyncio.to_thread(
+                frame_cache.waitForFrameStable, reuseBytes, captureFresh
+            )
+            if settled:
+                frame = await asyncio.to_thread(
+                    frame_cache.issueFrameFromBytes,
+                    scope, manager, settled, source="fast_batch",
+                )
+        except Exception:  # noqa: BLE001 - 复用路径失败回退存量抓帧
+            frame = None
+    if frame is None:
+        await asyncio.sleep(frame_cache.settleSeconds())
+        try:
+            if manager is None:
+                from neurova.computer_use import get_computer_use_manager
+
+                manager = get_computer_use_manager()
+            frame = await asyncio.to_thread(
+                frame_cache.captureFrame, scope, manager,
+                source="fast_batch", issue=True,
+            )
+        except Exception:  # noqa: BLE001 - 抓帧失败如实回报，不伪造
+            frame = None
     if frame is None:
         return {"fresh_frame_offered": False, "fresh_frame_omitted": "capture_failed",
                 "fresh_frame_id": ""}
@@ -421,6 +484,7 @@ async def runFastPlan(
     stoppedAt: Optional[int] = None
     executed = 0
     effects: List[str] = []
+    lastStepAfterBytes: Optional[bytes] = None
     ledgerSessionKey = _ledgerSessionKey(executor, sessionKey)
 
     checkEnabled = effect_check.effectCheckEnabled()
@@ -482,16 +546,13 @@ async def runFastPlan(
             elapsedMs = round((time.perf_counter() - stepStarted) * 1000.0, 2)
             executed += 1
             afterBytes: Optional[bytes] = None
+            lastStepAfterBytes = None
             if useFrames:
-                try:
-                    await asyncio.sleep(frame_cache.settleSeconds())
-                except Exception as exc:  # noqa: BLE001 - settle 等待失败不阻断核验
-                    logger.debug("步骤后 settle 等待失败，继续核验: %s", exc, exc_info=True)
-                afterFrame = await _captureStepFrame(
-                    frameScope, frameManager, "fast_step_after"
+                afterBytes = await _settleStepAfterFrames(
+                    frameScope, frameManager, beforeBytes
                 )
-                if afterFrame is not None:
-                    afterBytes = afterFrame.pngBytes
+                if afterBytes is not None:
+                    lastStepAfterBytes = afterBytes
             actionResult = _extractActionResult(step, result)
             if checkEnabled and isPixel:
                 actionResult = effect_check.checkStepEffect(
@@ -558,7 +619,12 @@ async def runFastPlan(
         "next_hint": _nextHint(stopReason, needsObservation),
     }
     # A4：批末只申请一次新鲜帧（成功或停步；不按步申请、不覆盖已有待取图）
-    envelope.update(await _offerFreshFrame(decision, tenantId, sessionKey))
+    # AS-E3：末步后帧存在时作为基线走稳定性等待/签发复用（免固定 300ms+重抓）
+    envelope.update(
+        await _offerFreshFrame(
+            decision, tenantId, sessionKey, reuseBytes=lastStepAfterBytes
+        )
+    )
     envelope["next_hint"] = _nextHint(stopReason, needsObservation)
     # B2：轮级轻量护栏状态（阈值/快判定器只补 next_hint，不覆盖 action_result）
     try:

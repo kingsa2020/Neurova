@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from neurova.core.logger import get_logger
 from neurova.core.lazy_singleton import lazySingleton
+from .input_pacing import loadPyAutoGUI
 import contextvars
 import threading
 import os
@@ -144,7 +145,7 @@ def normalizeKeyChord(key: typing.Any) -> typing.Optional[typing.List[str]]:
     依赖不可导入/键表为空时 fail-closed 返回 None（不盲发）。
     """
     try:
-        import pyautogui
+        pyautogui = loadPyAutoGUI()
     except Exception:  # noqa: BLE001 - 可选依赖缺失按不可用
         return None
     names: typing.List[str] = []
@@ -346,7 +347,7 @@ class ComputerUseManager:
         )
 
         try:
-            import pyautogui
+            pyautogui = loadPyAutoGUI()
         except Exception as e:  # noqa: BLE001
             return False, CAP_NOT_CONFIGURED, f"pyautogui 不可导入：{type(e).__name__}: {e}"
         try:
@@ -518,7 +519,7 @@ class ComputerUseManager:
             logger.warning("不支持的鼠标按钮: %r", button)
             return False
         try:
-            import pyautogui
+            pyautogui = loadPyAutoGUI()
 
             pyautogui.click(int(x), int(y), button=button)
             self.markDesktopAction()
@@ -533,7 +534,7 @@ class ComputerUseManager:
     def type_text(self, text: str, interval: float = 0.05) -> bool:
         """输入文本（进程内 pyautogui）"""
         try:
-            import pyautogui
+            pyautogui = loadPyAutoGUI()
 
             pyautogui.typewrite(text, interval=interval)
             self.markDesktopAction()
@@ -558,7 +559,7 @@ class ComputerUseManager:
         horizontal_clicks: 水平滚动档数，正=向右、负=向左（R0-1 新增，0=不滚动）。
         """
         try:
-            import pyautogui
+            pyautogui = loadPyAutoGUI()
 
             if horizontal_clicks:
                 if x is None or y is None:
@@ -588,19 +589,21 @@ class ComputerUseManager:
             logger.warning("按键参数为空或不在 pyautogui 键表: %r（合法示例 enter/ctrl+s）", key)
             return False
         try:
-            import pyautogui
+            pyautogui = loadPyAutoGUI()
 
             repeat = max(1, int(repeat or 1))
             interval = max(0.0, float(interval or 0.0))
-            for i in range(repeat):
-                if len(names) == 1:
-                    pyautogui.press(names[0], interval=interval)
-                else:
+            if len(names) == 1:
+                # 单键重复走单次 press(presses=N)：避免 N 次 pyautogui 调用
+                # （每次隐式 PAUSE 虽已归零，但调用本身与间隔语义仍应单次表达）
+                pyautogui.press(names[0], presses=repeat, interval=interval)
+            else:
+                for i in range(repeat):
                     pyautogui.hotkey(*names)
-                if i < repeat - 1 and interval:
-                    import time
+                    if i < repeat - 1 and interval:
+                        import time
 
-                    time.sleep(interval)
+                        time.sleep(interval)
             self.markDesktopAction()
             return True
         except ImportError:
@@ -626,7 +629,7 @@ class ComputerUseManager:
         if not self._setClipboardText(str(text)):
             return False
         try:
-            import pyautogui
+            pyautogui = loadPyAutoGUI()
 
             pyautogui.hotkey("ctrl", "v")
             self.markDesktopAction()
@@ -787,7 +790,7 @@ class ComputerUseManager:
             logger.warning("不支持的拖拽按钮: %r", button)
             return False
         try:
-            import pyautogui
+            pyautogui = loadPyAutoGUI()
 
             sx, sy = self.convert_screenshot_point(start_x, start_y)
             ex, ey = self.convert_screenshot_point(end_x, end_y)

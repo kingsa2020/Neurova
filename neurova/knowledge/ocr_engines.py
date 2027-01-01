@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import os
 import shutil
+import threading
 from typing import Any, List, Optional, Protocol, Tuple
 
 from neurova.core.logger import get_logger
@@ -22,6 +23,14 @@ from neurova.core.logger import get_logger
 logger = get_logger(__name__)
 
 OCR_ENGINE_ENV = "NEUROVA_KB_OCR_ENGINE"
+
+#: 引擎实例单例缓存（AS-E1）：kind → engine 实例；RLock 防并发首建竞态。
+#: 每次调用都 new 实例会让 RapidOcrEngine._engine（实例字段）恒为 None，
+#: 于是每次 recognize 都重新 RapidOCR() 加载模型（实测 ~500ms/次）。
+_ENGINE_INSTANCES: dict = {}
+_ENGINE_INSTANCES_LOCK = threading.RLock()
+#: 模型加载锁：单例内并发首个 recognize 只加载一次（避免双份 ONNX 模型）。
+_ENGINE_MODEL_LOAD_LOCK = threading.RLock()
 
 
 class DocumentParseError(Exception):
@@ -114,22 +123,23 @@ class RapidOcrEngine:
         return self._load() is not None
 
     def _load(self) -> Any:
-        if self._engine is not None:
-            return self._engine
-        try:
-            from rapidocr_onnxruntime import RapidOCR  # type: ignore
-
-            self._engine = RapidOCR()
-            return self._engine
-        except Exception:  # noqa: BLE001 - 新包名/旧包名都试
+        with _ENGINE_MODEL_LOAD_LOCK:
+            if self._engine is not None:
+                return self._engine
             try:
-                from rapidocr import RapidOCR  # type: ignore
+                from rapidocr_onnxruntime import RapidOCR  # type: ignore
 
                 self._engine = RapidOCR()
                 return self._engine
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("RapidOCR 不可用: %s", exc)
-                return None
+            except Exception:  # noqa: BLE001 - 新包名/旧包名都试
+                try:
+                    from rapidocr import RapidOCR  # type: ignore
+
+                    self._engine = RapidOCR()
+                    return self._engine
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("RapidOCR 不可用: %s", exc)
+                    return None
 
     def _rows(self, image: bytes) -> List[Any]:
         engine = self._load()
@@ -176,16 +186,17 @@ class PaddleOcrEngine:
         return self._load() is not None
 
     def _load(self) -> Any:
-        if self._engine is not None:
-            return self._engine
-        try:
-            from paddleocr import PaddleOCR  # type: ignore
+        with _ENGINE_MODEL_LOAD_LOCK:
+            if self._engine is not None:
+                return self._engine
+            try:
+                from paddleocr import PaddleOCR  # type: ignore
 
-            self._engine = PaddleOCR(use_angle_cls=True, lang="ch", show_log=False)
-            return self._engine
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("PaddleOCR 不可用: %s", exc)
-            return None
+                self._engine = PaddleOCR(use_angle_cls=True, lang="ch", show_log=False)
+                return self._engine
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("PaddleOCR 不可用: %s", exc)
+                return None
 
     def _page(self, image: bytes) -> List[Any]:
         engine = self._load()
@@ -336,22 +347,39 @@ _ENGINE_CLASSES = {
 _AUTO_ORDER = ("rapidocr", "paddle", "tesseract")
 
 
+def _engineFor(kind: str) -> OcrEngine:
+    """按 kind 取单例引擎（R6：选择器是唯一出口；测试可经 reset 清缓存）。"""
+    with _ENGINE_INSTANCES_LOCK:
+        engine = _ENGINE_INSTANCES.get(kind)
+        if engine is None:
+            engine = _ENGINE_CLASSES[kind]()
+            _ENGINE_INSTANCES[kind] = engine
+        return engine
+
+
+def _resetEngineCacheForTest() -> None:
+    """测试清理单例缓存（生产路径不调用）。"""
+    with _ENGINE_INSTANCES_LOCK:
+        _ENGINE_INSTANCES.clear()
+
+
 def selectOcrEngine(requested: Optional[str] = None) -> OcrEngine:
     """引擎选择单源：缺省 rapidocr（历史行为逐字不变）。
 
     未知引擎名抛 ValueError——配置错在配置处暴露，回落会让写错的环境变量静默。
+    同 kind 返回同一实例（AS-E1），避免每次 recognize 重建模型。
     """
     name = str(requested or os.environ.get(OCR_ENGINE_ENV) or "rapidocr").strip().lower()
     if name == "auto":
         for kind in _AUTO_ORDER:
-            engine = _ENGINE_CLASSES[kind]()
+            engine = _engineFor(kind)
             if engine.available():
                 return engine
         # 全不可用：返回首选实例，调用点对其 available()/recognize() 显式
         # ocr_unavailable——"都没装"必须是可读的失败，不是静默降级。
-        return RapidOcrEngine()
+        return _engineFor("rapidocr")
     if name not in _ENGINE_CLASSES:
         raise ValueError(
             "未知 OCR 引擎 %r（NEUROVA_KB_OCR_ENGINE 可选：%s；auto 按序取第一个可用）"
             % (name, "/".join(_ENGINE_CLASSES)))
-    return _ENGINE_CLASSES[name]()
+    return _engineFor(name)

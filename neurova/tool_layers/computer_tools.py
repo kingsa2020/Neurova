@@ -2458,6 +2458,11 @@ class ComputerToolsMixin:
         if isinstance(result, dict) and tool_name in _PERCEPTION_SNAPSHOT_TOOLS \
                 and not result.get("success"):
             markTurnPerceptionGap(tool_name)
+        session_id = getattr(self._agent, "current_session_id", None)
+        if session_id and screenshot_base64:
+            from neurova.computer_use import action_refresh
+
+            action_refresh.rememberEmittedShot(session_id, screenshot_base64)
 
         if tool_name not in COMPUTER_USE_TOOLS:
             return
@@ -2469,7 +2474,6 @@ class ComputerToolsMixin:
                 task_state.noteComputerTool(tool_name)
         except Exception:  # noqa: BLE001 - 状态记账失败忽略
             logger.debug("轮级电脑状态记账失败（忽略）", exc_info=True)
-        session_id = getattr(self._agent, "current_session_id", None)
         if not session_id:
             return
         # J7：未核实动作索引——只记账不评判；完成前由 computer_status /
@@ -2630,15 +2634,21 @@ class ComputerToolsMixin:
         except Exception:  # noqa: BLE001 - 标记不可读按原行为刷新
             pass
         try:
-            await asyncio.sleep(ACTION_REFRESH_DELAY_SECONDS)
-            from neurova.computer_use import get_computer_use_manager
+            from neurova.computer_use import action_refresh, get_computer_use_manager
 
             manager = get_computer_use_manager()
+            agent = getattr(self, "_agent", None)
+            sessionId = getattr(agent, "current_session_id", None) if agent is not None else None
+            baselineBytes = action_refresh.lastEmittedShot(sessionId) if sessionId else None
             # E1-0（加固批）：补拍是面板预览（"看变化不看细节"），降档 JPEG+长边
             # 1600——base64 体积约降一个量级；帧权威路径（computer_screenshot/
             # computer_wait）不传降档参数，坐标语义不变
-            data = await asyncio.to_thread(
-                manager.screenshot, None, jpeg_quality=60, max_edge=1600)
+            # AS-E2：画面在首探窗口已变化即返回面板帧；未变化保留既有 500ms 上限
+            data = await action_refresh.waitForActionRefresh(
+                baselineBytes,
+                lambda: manager.screenshot(None, jpeg_quality=60, max_edge=1600),
+                delaySeconds=float(ACTION_REFRESH_DELAY_SECONDS),
+            )
             if not data:
                 return
             import base64

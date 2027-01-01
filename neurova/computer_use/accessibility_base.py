@@ -32,6 +32,7 @@ import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurova.core.logger import get_logger
+from neurova.computer_use.input_pacing import loadPyAutoGUI
 
 logger = get_logger(__name__)
 
@@ -272,7 +273,7 @@ class AccessibilityBackendBase:
         if rect is None:
             return False
         try:
-            import pyautogui
+            pyautogui = loadPyAutoGUI()
 
             x = rect[0] + rect[2] // 2
             y = rect[1] + rect[3] // 2
@@ -304,7 +305,7 @@ class AccessibilityBackendBase:
 
     def global_type(self, value: str) -> bool:
         try:
-            import pyautogui
+            pyautogui = loadPyAutoGUI()
 
             pyautogui.write(str(value), interval=0.02)
             return True

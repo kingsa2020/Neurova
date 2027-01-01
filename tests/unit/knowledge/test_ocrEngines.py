@@ -112,6 +112,43 @@ class TestEngineSelection:
         assert isinstance(selectOcrEngine(), RapidOcrEngine)
 
 
+class TestEngineCaching:
+    """AS-E1：引擎实例按 kind 单例缓存（杜绝每次调用重建 RapidOCR 模型）。
+
+    病根：`selectOcrEngine()` 每次返回新实例，而 `_engine` 是实例字段——每次
+    `recognize` 都重新 `RapidOCR()`（实测 init ~496ms + 推理 ~426ms）；
+    屏幕 OCR 每次 ~1.3s、wait_text 每轮轮询都重建模型。
+    """
+
+    def testSelectOcrEngineReturnsSameInstancePerKind(self, monkeypatch):
+        from neurova.knowledge import ocr_engines as mod
+
+        reset = getattr(mod, "_resetEngineCacheForTest", lambda: None)
+        reset()
+        monkeypatch.delenv(OCR_ENGINE_ENV, raising=False)
+        first = selectOcrEngine()
+        second = selectOcrEngine()
+        assert first is second, "同 kind 必须复用同一引擎实例（否则每次重建模型）"
+
+        monkeypatch.setenv(OCR_ENGINE_ENV, "paddle")
+        third = selectOcrEngine()
+        assert isinstance(third, PaddleOcrEngine)
+        assert third is not first, "不同 kind 各自缓存，不得互相复用"
+        assert selectOcrEngine() is third
+
+    def testAutoPathAlsoReusesCachedEngine(self, monkeypatch):
+        from neurova.knowledge import ocr_engines as mod
+
+        reset = getattr(mod, "_resetEngineCacheForTest", lambda: None)
+        reset()
+        monkeypatch.setenv(OCR_ENGINE_ENV, "auto")
+        monkeypatch.setattr(RapidOcrEngine, "available", lambda self: True)
+        first = selectOcrEngine()
+        second = selectOcrEngine()
+        assert first is second
+        assert isinstance(first, RapidOcrEngine)
+
+
 class TestPipelineUsesTheSelector:
     def testStubEngineFlowsThroughMetadata(self, monkeypatch):
         monkeypatch.delenv(OCR_ENGINE_ENV, raising=False)
