@@ -3131,6 +3131,11 @@ class ScopedKnowledgeRepository(TenantScopedRepository):
             raise TenantScopeMismatch("lifecycleReport_tenant_mismatch:%s" % self.scope.tenantId)
         return self._repository.lifecycleReport(now=now, tenantId=self.scope.tenantId)
 
+    def conflictRecords(self, tenantId=None):
+        if tenantId is not None and str(tenantId) != self.scope.tenantId:
+            raise TenantScopeMismatch("conflictRecords_tenant_mismatch:%s" % self.scope.tenantId)
+        return self._repository.conflictRecords(tenantId=self.scope.tenantId)
+
     def find_item(self, knowledge_id):
         return self._repository.find_item(knowledge_id)
 

@@ -986,9 +986,7 @@ async def post_conflict_metrics(
 
     from neurova.knowledge.evaluation.conflict_metrics import conflictMetrics
 
-    records = get_repository().conflictRecords(
-        tenantId=str(current_user.get("tenant_id") or "default")
-    )
+    records = _scopedRepository(current_user).conflictRecords()
     return {
         "code": 0, "message": "ok",
         "data": conflictMetrics(records, body.labels),
@@ -1047,9 +1045,7 @@ async def get_conflict_metrics(
 
     from neurova.knowledge.evaluation.conflict_metrics import conflictMetrics
 
-    records = get_repository().conflictRecords(
-        tenantId=str(current_user.get("tenant_id") or "default")
-    )
+    records = _scopedRepository(current_user).conflictRecords()
     return {"code": 0, "message": "ok", "data": conflictMetrics(records)}
 
 
