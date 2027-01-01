@@ -1,6 +1,6 @@
 {
  "schema": "neurova.tenantSqlAllowlist/v1",
- "ratchetCeiling": 1193,
+ "ratchetCeiling": 1191,
  "entries": [
   {
    "file": "neurova/agent/approval_chain.py",
@@ -7244,23 +7244,7 @@
   },
   {
    "file": "neurova/knowledge/ontology/action_registry.py",
-   "symbol": "ActionRegistry.action",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/action_registry.py",
    "symbol": "ActionRegistry.drop",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/action_registry.py",
-   "symbol": "ActionRegistry.list",
    "kind": "dynamic",
    "count": 1,
    "ownerBatch": 0,

@@ -139,26 +139,45 @@ class ActionRegistry:
         return self.action(actionId, tenantId=tenantId) or {}
 
     def action(self, actionId: str, tenantId: str = "default") -> Optional[Dict[str, Any]]:
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT * FROM ontology_actions"
+            " WHERE " + tenantSqlPredicate() + " AND action_id = :actionId"
+        )
         with self._store._lock:
-            getClause, getParams = tenant_sql_where(str(tenantId or "default"))
-            row = self._store._conn.execute(
-                "SELECT * FROM ontology_actions WHERE %s AND action_id = ?" % getClause,
-                (*getParams, str(actionId))).fetchone()
+            try:
+                row = connection.fetchOne(sql, {"actionId": str(actionId)})
+            finally:
+                connection.close()
         if row is None:
             return None
         return self._hydrate(row)
 
     def list(self, tenantId: str = "default",
              riskTier: Optional[str] = None) -> List[Dict[str, Any]]:
-        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
-        sql = "SELECT * FROM ontology_actions WHERE " + tenantClause
-        params: List[Any] = list(tenantParams)
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        clauses = [tenantSqlPredicate()]
+        params: Dict[str, Any] = {}
         if riskTier:
-            sql += " AND risk_tier = ?"
-            params.append(riskTier)
+            clauses.append("risk_tier = :riskTier")
+            params["riskTier"] = riskTier
+        sql = (
+            "SELECT * FROM ontology_actions WHERE " + " AND ".join(clauses)
+            + " ORDER BY action_id"
+        )
         with self._store._lock:
-            rows = self._store._conn.execute(sql + " ORDER BY action_id",
-                                             params).fetchall()
+            try:
+                rows = connection.fetchAll(sql, params)
+            finally:
+                connection.close()
         return [self._hydrate(r) for r in rows]
 
     def drop(self, actionId: str, tenantId: str = "default") -> bool:
