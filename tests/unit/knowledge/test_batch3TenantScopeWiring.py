@@ -224,6 +224,43 @@ def test_factGovernanceEndpointsUseScopedFactRepository():
     assert "_scopedFactRepo(" in inspect.getsource(knowledge_core._subjectForTenant)
 
 
+def test_knowledgeCoreRawRepositoryCallsFrozenToGlobalOps():
+    """knowledge_core 裸 `get_repository()` 只允许无租户参数的整库/运维读数，
+    所有租户读写端点必须走 `_scopedRepository`；新增裸调用即红。
+    """
+    source = (REPO / "neurova/api/endpoints/knowledge_core.py").read_text(encoding="utf-8")
+    tree = parseSource(source)
+    calls = set()
+    stack = []
+
+    def visit(node: ast.AST) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            stack.append(node.name)
+            for child in ast.iter_child_nodes(node):
+                visit(child)
+            stack.pop()
+            return
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "get_repository":
+            calls.add(stack[-1] if stack else "<module>")
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(tree)
+    assert calls <= {
+        "_scopedRepository",
+        "get_redundancy_audit",
+        "get_knowledge_index_health",
+        "get_entry_feedback_audit",
+    }, "knowledge_core 新增裸 get_repository() 调用：%r" % sorted(
+        calls - {
+            "_scopedRepository",
+            "get_redundancy_audit",
+            "get_knowledge_index_health",
+            "get_entry_feedback_audit",
+        }
+    )
+
+
 def test_agentRunsEmptyTenantBackfilledAndRegistryScoped(tmp_path):
     from neurova.core import agent_run_store as ars
 
