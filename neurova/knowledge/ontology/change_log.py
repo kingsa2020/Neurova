@@ -77,10 +77,18 @@ class ChangeLog:
         return changeId
 
     def list(self, tenantId: str = "default", limit: int = 200) -> List[Dict[str, Any]]:
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT * FROM ontology_change_log WHERE " + tenantSqlPredicate()
+            + " ORDER BY created_at, change_id LIMIT :limit"
+        )
         with self._store._lock:
-            listClause, listParams = tenant_sql_where(str(tenantId or "default"))
-            rows = self._store._conn.execute(
-                "SELECT * FROM ontology_change_log WHERE %s"
-                " ORDER BY created_at, change_id LIMIT ?" % listClause,
-                (*listParams, int(limit))).fetchall()
+            try:
+                rows = connection.fetchAll(sql, {"limit": int(limit)})
+            finally:
+                connection.close()
         return [dict(r) for r in rows]
