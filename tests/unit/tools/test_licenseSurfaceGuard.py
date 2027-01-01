@@ -11,7 +11,7 @@ Artifex 商业双许可，审计侧归并口径 GPL-3.0-PLUS）被标高风险�
   「引用不构成分发」姿态钉成本守卫，发行物一旦混入第三方 wheel/二进制即红；
 - npm 锁许可面（2026-11-09 ua-parser-js 审计批）：NeurUI 与 tools/npx-runtime
   两把 package-lock.json 的 license 字段不得出现 AGPL/GPL/SSPL 族——
-  ua-parser-js 2.x 全线 AGPL（审计高风险）经 overrides 钉到 MIT 线 0.7.39 的
+  ua-parser-js 2.x 全线 AGPL（审计高风险）经 overrides 钉到 MIT 线 0.7.42（原 0.7.39）的
   先例收口后，把「能许可过」钉成 CI 判据，防止下一个 copyleft npm 依赖混进来。
 - mermaid 12.x 采纳（2026-12-15 用户拍板，**推翻** 2026-11-30「留 11.x 线」条）：
   12.0.0 起重新引入 elkjs（EPL-2.0 OR GPL-3.0-or-later）。旧条要求「升级到
@@ -195,6 +195,6 @@ class TestNpmLocksNoHighRiskCopyleft:
         assert not hit, (
             "npm 锁里出现 AGPL/GPL/SSPL 族许可:\n  "
             + "\n  ".join(hit[:20])
-            + "\n  处置：优先 overrides 钉 MIT 线（ua-parser-js 0.7.39 先例，"
+            + "\n  处置：优先 overrides 钉 MIT 线（ua-parser-js 0.7.42（MIT 线）先例，"
             "降级属许可合规方向、与 CVE 只抬不降口径相反）；不能平替的走商业许可"
             "并在模块 docstring 登记关注")

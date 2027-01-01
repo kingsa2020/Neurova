@@ -168,33 +168,32 @@ class TestNoKnownVulnerableRuntimePackages:
     # 包名 → (修复下界, 允许的引入链, CVE, 说明)
     _KNOWN_FLOORS = {
         "yaml": ("2.8.3", ("node_modules/swagger-jsdoc",), "CVE-2026-33532", "CVE-2026-33532"),
-        # 2026-11 公告（用户通告，未附 GHSA/CVE 编号）：minimatch 10.2.6 第一阶段
-        # 预处理（firstPhasePreProcess）在 **/../ 转换里向 globParts 克隆追加条目
-        # （do...while 不动点循环内可再被处理），第二阶段成对比较 O(n²)——攻击者
-        # 可控的模式放大 ⇒ CPU/内存耗尽 DoS。修复线 11.0.1；三条引入链
-        # （@modelcontextprotocol/server-filesystem、glob、swagger-jsdoc/glob）
-        # 都声明 `^10` 顶不到，由 tools/npx-runtime/package.json 顶层 overrides
-        # 抬到 `^11.0.8`（实解 11.0.10）。
-        # 2026-12 同树三条（OSV 实查，并集下界 11.0.8）：
-        # ① mergeRows() 对含通配符的行按「部分位置」复制整行并连接成 Map 键——纯 `*`
-        #    部分构成的长模式即使只有一行也呈二次方，8000 段实测 805ms，外推 64KB
-        #    （约 32000 段）单次编译约 13s（GHSA-cf2h-pxjq-68xw，CVE-2026-140008，
-        #    introduced 11.0.0，fixed 11.0.7）；
-        # ② escape() 的输出匹配范围与字面量不一致（GHSA-c859-jr93-m5j4，
-        #    CVE-2026-140006，introduced 7.4.0，fixed 11.0.8）；
-        # ③ 全局 pattern cache 保留大展开后的条目，可致内存耗尽
-        #    （GHSA-hqmv-qgp3-jx75，CVE-2026-140007，introduced 11.0.3，fixed 11.0.8）。
-        # 用户对 ① 给出的修复线是 11.0.7，但同树 ②③ 的修复线是 11.0.8——按
-        # 「同一审计树全命中点」取并集 11.0.8，7.x 现行补丁版为 11.0.10。
+        # 2027-01 公告批（GitHub Dependabot 13 条里的五条 minimatch）：
+        # GHSA-2mvf-44v5-7m6v（defaults() optionsKey 漏继承选项，修复线 11.0.11）、
+        # GHSA-49wm-jrhm-7jr8（optionsKey JSON 键冲突，11.0.12）、
+        # GHSA-x3pc-7mcg-p4r2（cache weight 忽略 optimizationLevel 2 行展开，
+        # 50MB/144B 模式耗尽堆，11.0.14）、GHSA-69rp-mmxg-f33g（DFA cache eviction
+        # bypass 内存滞留，11.0.23）、GHSA-p9q2-3w37-w9wr（mergeRows 重复键重算
+        # 超线性 CPU DoS，11.0.25）——并集下界 11.0.25。
         "minimatch": (
-            "11.0.8",
+            "11.0.25",
             ("node_modules/@modelcontextprotocol/server-filesystem", "node_modules/glob",
              "node_modules/swagger-jsdoc/node_modules/glob"),
             "公告未附编号（ReDoS：firstPhasePreProcess 模式放大 → secondPhasePreProcess 二次方）/ "
             "GHSA-cf2h-pxjq-68xw（CVE-2026-140008）/ GHSA-c859-jr93-m5j4（CVE-2026-140006）/ "
-            "GHSA-hqmv-qgp3-jx75（CVE-2026-140007）",
+            "GHSA-hqmv-qgp3-jx75（CVE-2026-140007）/ GHSA-2mvf-44v5-7m6v / "
+            "GHSA-49wm-jrhm-7jr8 / GHSA-x3pc-7mcg-p4r2 / GHSA-69rp-mmxg-f33g / "
+            "GHSA-p9q2-3w37-w9wr",
             "glob 模式预处理模式放大致二次方开销（DoS）；mergeRows 长通配符模式二次方"
-            "编译；escape() 输出匹配范围偏差；全局 pattern cache 内存耗尽",
+            "编译；escape() 输出匹配范围偏差；全局 pattern cache 内存耗尽；optionsKey "
+            "继承选项与 JSON 键冲突缓存投毒；cache weight 忽略 optimizationLevel 2 堆耗尽；"
+            "DFA cache eviction 内存滞留；mergeRows 重复键重算 CPU DoS",
+        ),
+        "@isaacs/nonrecursive-glob-match": (
+            "1.1.11",
+            ("node_modules/minimatch",),
+            "GHSA-69rp-mmxg-f33g（CVE-2026-162208）",
+            "minimatch DFA cache eviction bypass 导致固定模式内存滞留（minimatch ^1.1.0 引入）",
         ),
         # 2026-11 公告（用户通告，未附 GHSA/CVE 编号）：glob 的 walker 四个中止分支
         # （walkCB / walkCB2 / walkCBSync / walkCB2Sync）写成 `if (this.signal?.aborted)
@@ -213,15 +212,36 @@ class TestNoKnownVulnerableRuntimePackages:
         # 修复线 14.0.6）；同一区间的另一条根因是 root/cwd 含花括号时绝对 ignore
         # 模式被静默绕过（GHSA-c6wh-w8c3-cv3g，CVE-2026-144291，同修复线）。下界
         # 由 14.0.2 抬到 14.0.6。
+        # 2027-01 公告批：GHSA-c2rc-mfgr-7g6v（root 含 POSIX 字面反斜杠时绝对 ignore
+        # 模式被绕过，修复线 14.0.9）；与既有 GHSA-hp5p-9wvv-f553（修复线 14.0.8）合并
+        # 下界取 14.0.9。
         "glob": (
-            "14.0.6",
+            "15.0.14",
             ("node_modules/@modelcontextprotocol/server-filesystem", "node_modules/camoufox-js",
              "node_modules/swagger-jsdoc"),
             "GHSA-3g3m-2fjr-6pw4 / GHSA-qxr8-q827-836c（CVE-2026-137196）/ "
-            "GHSA-c6wh-w8c3-cv3g（CVE-2026-144291）",
+            "GHSA-c6wh-w8c3-cv3g（CVE-2026-144291）/ GHSA-hp5p-9wvv-f553（CVE-2026-162277）/ "
+            "GHSA-c2rc-mfgr-7g6v（CVE-2026-162274）/ GHSA-ph72-6qx5-m2gq / "
+            "GHSA-w4g8-mp59-hhc3",
             "ignore 路径缺 braceExpandMax 限制（100_000 vs 模式路径 10_000）且强制 "
             "optimizationLevel 2，`**/..` 放大载荷经 O(n²) 成对比较耗 CPU（DoS）；"
-            "root/cwd 含花括号时绝对 ignore 模式被静默绕过；叠加早前遍历中止失效",
+            "root/cwd 含花括号时绝对 ignore 模式被静默绕过；POSIX root 含字面反斜杠时"
+            "绝对 ignore 模式被绕过；includeChildMatches:false 未转义目录名泄漏子项并"
+            "压制兄弟项；字面路径前缀绕过 childrenIgnored（2027-01 npm audit 新两条并集"
+            "下界 15.0.14，实解 15.0.21）",
+        ),
+        "js-yaml": (
+            "4.3.3",
+            ("node_modules/@apidevtools/json-schema-ref-parser",),
+            "GHSA-2xrw-5p2q-h55j",
+            "js-yaml 不可控资源消耗（4.0.0–4.3.2）；parent ^4.1.0 可达但锁粘性，"
+            "由 overrides 抬到 ^4.3.3",
+        ),
+        "ua-parser-js": (
+            "0.7.42",
+            ("node_modules/camoufox-js",),
+            "GHSA-xmcr-vgrj-vxj8（CVE-2026-162117）",
+            "Naver/Archos 检测正则 ReDoS；许可合规钉在 MIT 0.7 线，仅抬不降",
         ),
         # 2026-10 公告批：MCP TS server SDK 2.0.0（`@modelcontextprotocol/server-filesystem`
         # 的传递依赖）落在三条公告的区间内，修复版自 2.3.0 起；`ip-address` 10.7.2 的
@@ -376,6 +396,10 @@ class TestNoKnownVulnerableRuntimePackages:
         "glob": (
             "node_modules/glob",
             "node_modules/swagger-jsdoc/node_modules/glob",
+        ),
+        "ua-parser-js": (
+            "node_modules/ua-parser-js",
+            "node_modules/camoufox-js/node_modules/ua-parser-js",
         ),
     }
 
@@ -584,14 +608,33 @@ class TestNonPipAuditTreesStayAtTheAdvisoryFloors:
         # 三处引入，其中 swagger-jsdoc 用**精确版本** `11.1.0` 声明子依赖，
         # `npm install` 原地不动 ⇒ 只能 overrides 顶替（与本文件其余条同一根因）。
         "glob": (
-            "14.0.2",
-            "GHSA-3g3m-2fjr-6pw4",
-            "AbortSignal 取消被绕过：超时后继续遍历文件系统",
+            "15.0.14",
+            "GHSA-3g3m-2fjr-6pw4 / GHSA-qxr8-q827-836c（CVE-2026-137196）/ "
+            "GHSA-c6wh-w8c3-cv3g（CVE-2026-144291）/ GHSA-hp5p-9wvv-f553（CVE-2026-162277）/ "
+            "GHSA-c2rc-mfgr-7g6v（CVE-2026-162274）/ GHSA-ph72-6qx5-m2gq / "
+            "GHSA-w4g8-mp59-hhc3",
+            "AbortSignal 取消被绕过；braceExpandMax 缺失与 optimizationLevel 2 导致 "
+            "`**/..` 放大 DoS；root/cwd 含花括号或 POSIX 字面反斜杠时绝对 ignore 被绕过；"
+            "includeChildMatches:false 泄漏子项；字面路径前缀绕过 childrenIgnored",
+        ),
+        "js-yaml": (
+            "4.3.3",
+            "GHSA-2xrw-5p2q-h55j",
+            "js-yaml 不可控资源消耗（4.0.0–4.3.2）",
         ),
         "minimatch": (
-            "11.0.1",
-            "GHSA-g3hv-75wg-m249",
-            "globparts 放大导致拒绝服务",
+            "11.0.25",
+            "GHSA-g3hv-75wg-m249 / GHSA-cf2h-pxjq-68xw（CVE-2026-140008）/ "
+            "GHSA-c859-jr93-m5j4（CVE-2026-140006）/ GHSA-hqmv-qgp3-jx75（CVE-2026-140007）/ "
+            "GHSA-2mvf-44v5-7m6v / GHSA-49wm-jrhm-7jr8 / GHSA-x3pc-7mcg-p4r2 / "
+            "GHSA-69rp-mmxg-f33g（CVE-2026-162208）/ GHSA-p9q2-3w37-w9wr（CVE-2026-162207）",
+            "globparts 放大 DoS、mergeRows 重复键重算 CPU DoS、escape 范围偏差、"
+            "缓存内存滞留/堆耗尽与 optionsKey 缓存投毒",
+        ),
+        "@isaacs/nonrecursive-glob-match": (
+            "1.1.11",
+            "GHSA-69rp-mmxg-f33g（CVE-2026-162208）",
+            "minimatch DFA cache eviction bypass 内存滞留",
         ),
     }
 

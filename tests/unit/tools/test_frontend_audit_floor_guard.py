@@ -72,24 +72,35 @@ _KNOWN_FLOORS = {
         "Host/origin 不一致缓存串读 / ProxyAgent 共享 headers 泄露代理凭证",
     ),
     "minimatch": (
-        "11.0.8",
+        "11.0.25",
         "GHSA-g3hv-75wg-m249 / GHSA-cf2h-pxjq-68xw（CVE-2026-140008）/ "
-        "GHSA-c859-jr93-m5j4（CVE-2026-140006）/ GHSA-hqmv-qgp3-jx75（CVE-2026-140007）",
+        "GHSA-c859-jr93-m5j4（CVE-2026-140006）/ GHSA-hqmv-qgp3-jx75（CVE-2026-140007）/ "
+        "GHSA-2mvf-44v5-7m6v / GHSA-49wm-jrhm-7jr8 / GHSA-x3pc-7mcg-p4r2 / "
+        "GHSA-69rp-mmxg-f33g（CVE-2026-162208）/ GHSA-p9q2-3w37-w9wr（CVE-2026-162207）",
         "globparts 放大 DoS；mergeRows 对长通配符模式按部分位置连接整行成 Map 键，"
         "纯 `*` 长模式即使单行也二次方（8000 段 805ms，64KB 外推约 13s）；"
-        "escape() 输出匹配范围偏差；全局 pattern cache 内存耗尽——三父包"
-        "（@vue/language-core 2.x / editorconfig 1.x / glob 10.x）全声明 ^9 顶不到，"
-        "overrides 顶替（与 tools/npx-runtime 侧同公告同处置）",
+        "escape() 输出匹配范围偏差；全局 pattern cache 内存耗尽；optionsKey 缓存投毒；"
+        "cache weight 堆耗尽；DFA cache 内存滞留；mergeRows 重复键重算 CPU DoS——"
+        "父包全部顶不到修复版，overrides 顶替（与 tools/npx-runtime 侧同公告同处置）",
     ),
     "glob": (
-        "14.0.6",
+        "15.0.14",
         "GHSA-3g3m-2fjr-6pw4 / GHSA-qxr8-q827-836c（CVE-2026-137196）/ "
-        "GHSA-c6wh-w8c3-cv3g（CVE-2026-144291）",
+        "GHSA-c6wh-w8c3-cv3g（CVE-2026-144291）/ GHSA-hp5p-9wvv-f553（CVE-2026-162277）/ "
+        "GHSA-c2rc-mfgr-7g6v（CVE-2026-162274）/ GHSA-ph72-6qx5-m2gq / "
+        "GHSA-w4g8-mp59-hhc3",
         "AbortSignal 取消绕过，超时后仍遍历文件系统；Ignore 路径缺 braceExpandMax "
         "限制（100_000 vs 模式路径 10_000）且强制 optimizationLevel 2，`**/..` "
-        "放大载荷经 O(n²) 成对比较耗 CPU（DoS）；root/cwd 含花括号时绝对 ignore "
-        "模式被静默绕过——唯一父包 js-beautify ^10.4.2 顶不到修复版，overrides "
-        "顶替（与 tools/npx-runtime 侧同公告同处置）",
+        "放大载荷经 O(n²) 成对比较耗 CPU（DoS）；root/cwd 含花括号或 POSIX 字面反斜杠时"
+        "绝对 ignore 模式被静默绕过；includeChildMatches:false 未转义目录名泄漏子项；"
+        "字面路径前缀绕过 childrenIgnored——父包顶不到修复版，overrides 顶替"
+        "（与 tools/npx-runtime 侧同公告同处置）",
+    ),
+    "@isaacs/nonrecursive-glob-match": (
+        "1.1.11",
+        "GHSA-69rp-mmxg-f33g（CVE-2026-162208）",
+        "minimatch DFA cache eviction bypass 内存滞留——随 minimatch 11.0.33 的 "
+        "^1.1.15 依赖自动抬升，仅钉下界",
     ),
     "follow-redirects": (
         "1.16.2",
@@ -134,7 +145,9 @@ _KNOWN_FLOORS = {
 }
 
 #: 修复版落在父包声明区间内、靠刷锁即可到达的登记——只钉锁内下界，**不**要求 overrides。
-_OVERRIDE_OPTIONAL_FLOORS = {"follow-redirects", "cross-spawn", "vue-i18n"}
+_OVERRIDE_OPTIONAL_FLOORS = {
+    "follow-redirects", "cross-spawn", "vue-i18n", "@isaacs/nonrecursive-glob-match",
+}
 
 #: 必须在 `overrides` 里被顶替的包（父包声明区间顶不到修复版，靠 install 抬不动）。
 _REQUIRED_OVERRIDES = set(_KNOWN_FLOORS) - _OVERRIDE_OPTIONAL_FLOORS
