@@ -108,13 +108,23 @@ class RelationCandidateStore:
         if status not in _CANDIDATE_STATUSES:
             raise ValueError(
                 "未知候选状态 %r（有效值: %s）" % (status, " / ".join(_CANDIDATE_STATUSES)))
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT * FROM ontology_relation_candidates"
+            " WHERE " + tenantSqlPredicate() + " AND status = :status"
+            " ORDER BY created_at, candidate_id LIMIT :limit"
+        )
         with self._store._lock:
-            listClause, listParams = tenant_sql_where(str(tenantId or "default"))
-            rows = self._store._conn.execute(
-                "SELECT * FROM ontology_relation_candidates"
-                " WHERE %s AND status = ?"
-                " ORDER BY created_at, candidate_id LIMIT ?" % listClause,
-                (*listParams, status, int(limit))).fetchall()
+            try:
+                rows = connection.fetchAll(
+                    sql, {"status": status, "limit": int(limit)}
+                )
+            finally:
+                connection.close()
         return [dict(r) for r in rows]
 
     def approve(self, candidateId: str, tenantId: str = "default",
@@ -176,12 +186,20 @@ class RelationCandidateStore:
                 % (row["candidate_id"], expected, str(evidenceHash).strip()))
 
     def get(self, candidateId: str, tenantId: str = "default") -> Optional[Dict[str, Any]]:
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT * FROM ontology_relation_candidates"
+            " WHERE " + tenantSqlPredicate() + " AND candidate_id = :candidateId"
+        )
         with self._store._lock:
-            getClause, getParams = tenant_sql_where(str(tenantId or "default"))
-            row = self._store._conn.execute(
-                "SELECT * FROM ontology_relation_candidates"
-                " WHERE %s AND candidate_id = ?" % getClause,
-                (*getParams, candidateId)).fetchone()
+            try:
+                row = connection.fetchOne(sql, {"candidateId": str(candidateId or "")})
+            finally:
+                connection.close()
         return dict(row) if row else None
 
     def _requireCandidate(self, candidateId: str, tenantId: str) -> Dict[str, Any]:
