@@ -1,6 +1,6 @@
 {
  "schema": "neurova.tenantSqlAllowlist/v1",
- "ratchetCeiling": 1189,
+ "ratchetCeiling": 1187,
  "entries": [
   {
    "file": "neurova/agent/approval_chain.py",
@@ -7404,24 +7404,8 @@
   },
   {
    "file": "neurova/knowledge/ontology/decision_ledger.py",
-   "symbol": "DecisionLedger.get",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/decision_ledger.py",
    "symbol": "DecisionLedger.linkDecisions",
    "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/decision_ledger.py",
-   "symbol": "DecisionLedger.list",
-   "kind": "dynamic",
    "count": 1,
    "ownerBatch": 0,
    "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"

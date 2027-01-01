@@ -125,20 +125,39 @@ class DecisionLedger:
         return self.get(decisionId, tenantId=tenantId) or {}
 
     def get(self, decisionId: str, tenantId: str = "default") -> Optional[Dict[str, Any]]:
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT * FROM ontology_decisions"
+            " WHERE " + tenantSqlPredicate() + " AND decision_id = :decisionId"
+        )
         with self._store._lock:
-            getClause, getParams = tenant_sql_where(str(tenantId or "default"))
-            row = self._store._conn.execute(
-                "SELECT * FROM ontology_decisions WHERE %s AND decision_id = ?" % getClause,
-                (*getParams, str(decisionId or "").strip())).fetchone()
+            try:
+                row = connection.fetchOne(
+                    sql, {"decisionId": str(decisionId or "").strip()}
+                )
+            finally:
+                connection.close()
         return self._hydrate(row) if row is not None else None
 
     def list(self, tenantId: str = "default", limit: int = 50) -> List[Dict[str, Any]]:
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT * FROM ontology_decisions WHERE " + tenantSqlPredicate()
+            + " ORDER BY created_at DESC LIMIT :limit"
+        )
         with self._store._lock:
-            listClause, listParams = tenant_sql_where(str(tenantId or "default"))
-            rows = self._store._conn.execute(
-                "SELECT * FROM ontology_decisions WHERE %s"
-                " ORDER BY created_at DESC LIMIT ?" % listClause,
-                (*listParams, int(limit))).fetchall()
+            try:
+                rows = connection.fetchAll(sql, {"limit": int(limit)})
+            finally:
+                connection.close()
         return [self._hydrate(r) for r in rows]
 
     # ── 链接 ──────────────────────────────────────────────────
