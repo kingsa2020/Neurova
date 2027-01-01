@@ -1281,6 +1281,37 @@ class UiautomationBackend:
         """跨平台 backend 统一口（与 macOS/Linux 后端同面；manager 选后端读本口）。"""
         return self.available()
 
+    def getFocusedText(self) -> Optional[str]:
+        """焦点控件文本兜底读取：ValuePattern 优先，其次 TextPattern.DocumentRange。
+
+        口令控件直接返回 None（不读秘密）；两路都失败如实返回 None。
+        """
+        try:
+            ensureComApartment()
+            import uiautomation as auto
+
+            ctrl = auto.GetFocusedControl()
+            if ctrl is None:
+                return None
+            if self._isPasswordControl(ctrl):
+                return None
+            try:
+                value = ctrl.GetValuePattern().Value
+                if value is not None:
+                    return str(value)
+            except Exception:  # noqa: BLE001 - 无 ValuePattern 时走 TextPattern
+                pass
+            try:
+                pattern = ctrl.GetTextPattern()
+                text = pattern.DocumentRange.GetText(-1)
+                if text is not None:
+                    return str(text)
+            except Exception:  # noqa: BLE001 - 无 TextPattern 按不可读
+                pass
+        except Exception as e:  # noqa: BLE001 - 焦点读取失败按无可佐证
+            logger.debug("focused text 探测失败: %s", e)
+        return None
+
     def get_focused_editable(self) -> Optional[Dict[str, Any]]:
         """当前焦点控件（仅当其为 ValuePattern 可写元素时返回元素事实）"""
         try:

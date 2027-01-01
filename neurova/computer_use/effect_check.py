@@ -210,8 +210,16 @@ def checkStepEffect(
 # ── 自动语义佐证探针（全部 fail-soft，读不到按无证据）────────────────────
 
 
+def _normalizeReadbackText(value: Optional[str]) -> str:
+    """读回文本换行归一：UIA RichEdit/ValuePattern 常以 CR 分行，目标文本为 LF。"""
+    return str(value or "").replace(chr(13) + chr(10), chr(10)).replace(chr(13), chr(10))
+
+
 def readFocusedEditableValue() -> Optional[str]:
-    """读当前焦点可编辑控件值（经既有语义后端的 get_focused_editable）；不可用→None。"""
+    """读当前焦点控件值：ValuePattern 可编辑值优先，缺失时 TextPattern/焦点文本兜底。
+
+    两者都不可用/读取失败 → None（无佐证，交给 OCR 兜底）。口令控件不读文本。
+    """
     try:
         from neurova.computer_use.desktop_uia import get_desktop_uia_manager
 
@@ -220,13 +228,18 @@ def readFocusedEditableValue() -> Optional[str]:
         if backend is None:
             return None
         getter = getattr(backend, "get_focused_editable", None)
-        if not callable(getter):
-            return None
-        element = getter()
-        if not isinstance(element, dict):
-            return None
-        value = element.get("value")
-        return None if value is None else str(value)
+        if callable(getter):
+            element = getter()
+            if isinstance(element, dict):
+                value = element.get("value")
+                if value is not None:
+                    return str(value)
+        fallback = getattr(backend, "getFocusedText", None)
+        if callable(fallback):
+            text = fallback()
+            if text is not None:
+                return str(text)
+        return None
     except Exception:  # noqa: BLE001 - 语义后端不可用/读取失败 → 无佐证
         return None
 
@@ -241,12 +254,19 @@ def probeEditableReadback(step: Any, beforeValue: Optional[str] = None) -> List[
     afterValue = readFocusedEditableValue()
     if afterValue is None or not text:
         return []
-    if beforeValue is not None and afterValue == beforeValue:
+    normalizedAfter = _normalizeReadbackText(afterValue)
+    normalizedText = _normalizeReadbackText(text)
+    if beforeValue is not None and normalizedAfter == _normalizeReadbackText(beforeValue):
         return []
-    if text not in afterValue:
+    if normalizedText not in normalizedAfter:
         return []
-    if beforeValue is not None and text in beforeValue and beforeValue.count(text) >= afterValue.count(text):
-        return []
+    if beforeValue is not None:
+        normalizedBefore = _normalizeReadbackText(beforeValue)
+        if (
+            normalizedText in normalizedBefore
+            and normalizedBefore.count(normalizedText) >= normalizedAfter.count(normalizedText)
+        ):
+            return []
     return ["value_readback"]
 
 
