@@ -143,6 +143,30 @@ def test_unsupportedAndMalformedStatementsFailClosed():
     assert codes("NOT VALID SQL (((")[0] in ("unparsable_sql", "unsupported_statement")
 
 
+def test_ontologyTenantTablesAreRegisteredScoped():
+    from neurova.core.tenant_registry import TableTenancy, getTableSpec
+
+    tables = (
+        "ontology_actions", "ontology_artifacts", "ontology_change_log",
+        "ontology_decisions", "ontology_decision_links", "ontology_functions",
+        "ontology_answerability_misses", "ontology_relation_candidates",
+        "ontology_schema_suggestions", "ontology_shapes", "ontology_simulations",
+        "ontology_state_machines", "ontology_chunk_strategies",
+        "ontology_communities", "ontology_query_history",
+        "ontology_catalog_tables", "ontology_catalog_columns",
+        "ontology_terms_t25", "ontology_rules_t25",
+    )
+    for table in tables:
+        spec = getTableSpec(table)
+        assert spec is not None and spec.tenancy is TableTenancy.SCOPED, (
+            "本体租户表 %s 未入 SCOPED 注册表" % table
+        )
+        assert auditTenantSql("SELECT * FROM %s" % table)[0].code == "missing_tenant_predicate"
+        assert auditTenantSql(
+            "SELECT * FROM %s WHERE tenant_id = :__tenantScope" % table
+        ) == ()
+
+
 def test_defaultRegistryUsesRealKnownTables():
     # knowledge_fts_docs 登记了 shareColumn；knowledge_facts 是 SCOPED
     sql = (
