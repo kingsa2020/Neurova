@@ -1593,7 +1593,7 @@ async def get_knowledge_item(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
 ):
     """获取单个知识详情（仅可见条目；不可见 404 不泄露存在性）"""
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     _agent_id, item = entry_or_404(repo, knowledge_id, current_user)
     return item_response(item)
 
@@ -1607,7 +1607,7 @@ async def update_knowledge(
 ):
     """更新知识（属主/管理员；被共享者只读——分类字段例外：私有条目可见即可改，
     公共条目分类仍归属主/管理员，见 entry_for_update）"""
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     updatedBody = body.dict(exclude_unset=True)
     agent_id, _item = entry_for_update(repo, knowledge_id, current_user, updatedBody)
     try:

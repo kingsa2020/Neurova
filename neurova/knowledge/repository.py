@@ -3111,6 +3111,9 @@ class ScopedKnowledgeRepository(TenantScopedRepository):
             expected_revision=expected_revision,
         )
 
+    def update_knowledge(self, agent_id, knowledge_id, fields):
+        return self._repository.update_knowledge(agent_id, knowledge_id, fields)
+
     def find_item(self, knowledge_id):
         return self._repository.find_item(knowledge_id)
 
