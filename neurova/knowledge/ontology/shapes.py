@@ -163,21 +163,40 @@ class ShapeRegistry:
         return afterShape
 
     def list(self, tenantId: str = "default", enabledOnly: bool = False) -> List[Dict[str, Any]]:
-        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
-        sql = "SELECT * FROM ontology_shapes WHERE " + tenantClause
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        clauses = [tenantSqlPredicate()]
         if enabledOnly:
-            sql += " AND enabled = 1"
-        sql += " ORDER BY shape_id"
+            clauses.append("enabled = 1")
+        sql = (
+            "SELECT * FROM ontology_shapes WHERE " + " AND ".join(clauses)
+            + " ORDER BY shape_id"
+        )
         with self._store._lock:
-            rows = self._store._conn.execute(sql, tenantParams).fetchall()
+            try:
+                rows = connection.fetchAll(sql)
+            finally:
+                connection.close()
         return [self._hydrate(r) for r in rows]
 
     def get(self, shapeId: str, tenantId: str = "default") -> Optional[Dict[str, Any]]:
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT * FROM ontology_shapes"
+            " WHERE " + tenantSqlPredicate() + " AND shape_id = :shapeId"
+        )
         with self._store._lock:
-            getClause, getParams = tenant_sql_where(str(tenantId or "default"))
-            row = self._store._conn.execute(
-                "SELECT * FROM ontology_shapes WHERE %s AND shape_id = ?" % getClause,
-                (*getParams, str(shapeId or ""))).fetchone()
+            try:
+                row = connection.fetchOne(sql, {"shapeId": str(shapeId or "")})
+            finally:
+                connection.close()
         return self._hydrate(row) if row else None
 
     def setEnabled(self, shapeId: str, enabled: bool, tenantId: str = "default",
