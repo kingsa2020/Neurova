@@ -3047,10 +3047,7 @@ class ScopedKnowledgeRepository(TenantScopedRepository):
     """
 
     def __init__(self, repository: KnowledgeRepository, *, scope: TenantScope) -> None:
-        if repository is None or not (
-            hasattr(repository, "visible_items")
-            or hasattr(repository, "search_visible_items")
-        ):
+        if repository is None:
             raise TypeError("KnowledgeRepository is required")
         super().__init__(scope=scope)
         self._repository = repository
@@ -3121,6 +3118,18 @@ class ScopedKnowledgeRepository(TenantScopedRepository):
         if tenantId is not None and str(tenantId) != self.scope.tenantId:
             raise TenantScopeMismatch("getConflict_tenant_mismatch:%s" % self.scope.tenantId)
         return self._repository.getConflict(conflictId, tenantId=self.scope.tenantId)
+
+    def expireDueEntries(self, now=None, apply=False, tenantId=None):
+        if tenantId is not None and str(tenantId) != self.scope.tenantId:
+            raise TenantScopeMismatch("expireDueEntries_tenant_mismatch:%s" % self.scope.tenantId)
+        return self._repository.expireDueEntries(
+            now=now, apply=apply, tenantId=self.scope.tenantId
+        )
+
+    def lifecycleReport(self, now=None, tenantId=None):
+        if tenantId is not None and str(tenantId) != self.scope.tenantId:
+            raise TenantScopeMismatch("lifecycleReport_tenant_mismatch:%s" % self.scope.tenantId)
+        return self._repository.lifecycleReport(now=now, tenantId=self.scope.tenantId)
 
     def find_item(self, knowledge_id):
         return self._repository.find_item(knowledge_id)

@@ -949,9 +949,7 @@ async def get_ingest_audit(
     from neurova.knowledge.ingest_bridge import get_ingest_bridge
 
     stats = get_ingest_bridge().stats()
-    stats["documents"] = get_repository().documentStats(
-        str(current_user.get("tenant_id") or "default")
-    )
+    stats["documents"] = _scopedRepository(current_user).documentStats()
     return {"code": 0, "message": "ok", "data": stats}
 
 
@@ -1297,7 +1295,7 @@ async def get_knowledge_index_health(
 
     data = {
         "vector": get_knowledge_vector_index().health(),
-        "lifecycle": get_repository().lifecycleReport()["counts"],
+        "lifecycle": _scopedRepository(current_user).lifecycleReport()["counts"],
     }
     try:
         data["fts"] = get_repository().ftsHealth()
@@ -1319,9 +1317,8 @@ async def run_knowledge_expiry(
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="到期归档是整库动作，仅管理员可执行")
     return {"code": 0, "message": "ok",
-            "data": get_repository().expireDueEntries(
+            "data": _scopedRepository(current_user).expireDueEntries(
                 apply=body.apply,
-                tenantId=str(current_user.get("tenant_id") or "default"),
             )}
 
 
@@ -1336,9 +1333,7 @@ async def get_lifecycle_audit(
     """
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="生命周期审计是整库只读报告，仅管理员可查看")
-    return {"code": 0, "message": "ok", "data": get_repository().lifecycleReport(
-        tenantId=str(current_user.get("tenant_id") or "default")
-    )}
+    return {"code": 0, "message": "ok", "data": _scopedRepository(current_user).lifecycleReport()}
 
 
 @router.get("/audit/entry-feedback")
