@@ -600,7 +600,7 @@ async def create_knowledge(
     if visibility == "public" and current_user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="仅管理员可直接创建公开知识")
 
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     try:
         item = repo.create_knowledge(
             agent_id=agent_id,
@@ -612,7 +612,6 @@ async def create_knowledge(
             confidence=body.confidence,
             visibility=visibility,
             owner_user_id=str(current_user.get("user_id", "")),
-            tenant_id=str(current_user.get("tenant_id") or "default"),
             valid_until=body.valid_until,
             lifecycle_status=body.lifecycle_status,
             author=body.author,
