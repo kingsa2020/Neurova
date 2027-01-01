@@ -234,13 +234,18 @@ async def _captureStepFrame(scope: Any, manager: Any, source: str) -> Any:
 
 
 async def _settleStepAfterFrames(
-    scope: Any, manager: Any, beforeFrame: Any
+    scope: Any,
+    manager: Any,
+    beforeFrame: Any,
+    *,
+    diffOut: Optional[Dict[str, Any]] = None,
 ) -> Optional[Any]:
-    """AS-E3/E5：动作后自适应抓后帧（内存 PIL 图或字节载荷贯穿后续核验）。
+    """AS-E3/E5/E9：动作后自适应抓后帧（内存 PIL 图或字节载荷贯穿后续核验）。
 
     经 frame_cache.waitForStepSettle：有动作前帧先等最小渲染窗口再抓帧差分，
     已变化立即返回；未变化/不可判定轮询到 settle 上限返回末帧；无动作前帧
-    保持固定等待语义。任何异常/抓帧失败如实返回 None（不阻断核验）。
+    保持固定等待语义。`diffOut` 透传收集对 before 的差分结果供 effect_check 复用。
+    任何异常/抓帧失败如实返回 None（不阻断核验）。
     """
     if scope is None:
         return None
@@ -256,10 +261,36 @@ async def _settleStepAfterFrames(
 
     try:
         return await asyncio.to_thread(
-            frame_cache.waitForStepSettle, beforePayload, captureAfter
+            frame_cache.waitForStepSettle,
+            beforePayload,
+            captureAfter,
+            diffOut=diffOut,
         )
     except Exception as exc:  # noqa: BLE001 - settle 失败不阻断核验
         logger.debug("步骤后自适应 settle 失败，继续核验: %s", exc, exc_info=True)
+        return None
+
+
+async def _settledRefreshPayload(
+    scope: Any, manager: Any, reusePayload: Any, *, source: str = "fast_batch"
+) -> Optional[Any]:
+    """AS-E9：批末把末步后帧稳定性等待到一张 settled 图（供面板补拍复用）。"""
+    if scope is None or manager is None or reusePayload is None:
+        return None
+    from neurova.computer_use import frame_cache
+
+    def captureFresh() -> Optional[Any]:
+        candidate = frame_cache.captureFrame(
+            scope, manager, source=source, issue=False, cache=False
+        )
+        return frame_cache.framePayload(candidate) if candidate is not None else None
+
+    try:
+        return await asyncio.to_thread(
+            frame_cache.waitForFrameStable, reusePayload, captureFresh
+        )
+    except Exception as exc:  # noqa: BLE001 - 稳定性等待失败按无 settled 帧
+        logger.debug("批末 settled 面板帧失败: %s", exc, exc_info=True)
         return None
 
 
@@ -347,18 +378,33 @@ async def _offerFreshFrame(
     sessionKey: str,
     *,
     reuseBytes: Optional[Any] = None,
+    refreshOut: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """批末申请一次新鲜帧（仅 vision 模型 / fast 模式；预算已占或被禁则如实回报）。
 
     AS-E3/E5：传入 `reuseBytes`（末步自适应抓到的后帧载荷：bytes 或内存 PIL 图）
     时，以它为基线做稳定性等待（`waitForFrameStable`），未变化立即签发——内存图
     仅在签发时编一次 PNG（`issueFrameFromImage`）；无基线保持存量固定等待+抓帧路径。
+    AS-E9：传入 `refreshOut` 时把 settled 帧写入 `refreshOut["payload"]`（vision/非
+    vision 均可用），供 `computer_fast` 面板补拍直接复用，免再抓一次 JPEG + 等待。
     """
     if not _fastFramesEnabled():
         return {"fresh_frame_offered": False, "fresh_frame_omitted": "frames_disabled",
                 "fresh_frame_id": ""}
     profile = getattr(decision, "profile", None) or {}
     if not bool(profile.get("vision")):
+        if refreshOut is not None and reuseBytes is not None:
+            try:
+                from neurova.computer_use import get_computer_use_manager
+                from neurova.computer_use.scoped_state import SessionScope
+
+                scope = SessionScope(tenantId, sessionKey)
+                manager = get_computer_use_manager()
+                settled = await _settledRefreshPayload(scope, manager, reuseBytes)
+                if settled is not None:
+                    refreshOut["payload"] = settled
+            except Exception as exc:  # noqa: BLE001 - 面板复用增强失败不影响 vision 判定
+                logger.debug("非 vision 批末 settled 面板帧失败: %s", exc, exc_info=True)
         return {"fresh_frame_offered": False,
                 "fresh_frame_omitted": "vision_unavailable", "fresh_frame_id": ""}
     from neurova.computer_use.scoped_state import SessionScope
@@ -377,17 +423,10 @@ async def _offerFreshFrame(
             from neurova.computer_use import get_computer_use_manager
 
             manager = get_computer_use_manager()
-
-            def captureFresh() -> Optional[Any]:
-                candidate = frame_cache.captureFrame(
-                    scope, manager, source="fast_batch", issue=False, cache=False
-                )
-                return frame_cache.framePayload(candidate) if candidate is not None else None
-
-            settled = await asyncio.to_thread(
-                frame_cache.waitForFrameStable, reuseBytes, captureFresh
-            )
+            settled = await _settledRefreshPayload(scope, manager, reuseBytes)
             if settled is not None:
+                if refreshOut is not None:
+                    refreshOut["payload"] = settled
                 if isinstance(settled, (bytes, bytearray, memoryview)):
                     frame = await asyncio.to_thread(
                         frame_cache.issueFrameFromBytes,
@@ -411,6 +450,8 @@ async def _offerFreshFrame(
                 frame_cache.captureFrame, scope, manager,
                 source="fast_batch", issue=True,
             )
+            if frame is not None and refreshOut is not None:
+                refreshOut["payload"] = frame_cache.framePayload(frame)
         except Exception:  # noqa: BLE001 - 抓帧失败如实回报，不伪造
             frame = None
     if frame is None:
@@ -453,8 +494,13 @@ async def runFastPlan(
     decision: Any,
     tenantId: str = "",
     sessionKey: str = "",
+    refreshOut: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """执行已授权的快批计划（单锚点+键盘尾链；逐步停止；绝不自动重试）。"""
+    """执行已授权的快批计划（单锚点+键盘尾链；逐步停止；绝不自动重试）。
+
+    AS-E9：`refreshOut` 非 None 时回填 `{"payload": settled帧}`，供 `computer_fast`
+    批末面板补拍直接复用（不再重抓 JPEG/重等）。
+    """
     from neurova.computer_use import desktop_authorizer, mode_resolver, user_activity
 
     startedAt = time.perf_counter()
@@ -561,23 +607,29 @@ async def runFastPlan(
             executed += 1
             afterPayload: Optional[Any] = None
             lastStepAfterPayload = None
+            stepDiffOut: Dict[str, Any] = {}
             if useFrames:
                 afterPayload = await _settleStepAfterFrames(
-                    frameScope, frameManager, beforeFrame
+                    frameScope, frameManager, beforeFrame, diffOut=stepDiffOut
                 )
                 if afterPayload is not None:
                     lastStepAfterPayload = afterPayload
             actionResult = _extractActionResult(step, result)
             if checkEnabled and isPixel:
+                targetRegion = effect_check.targetRegionForStep(step)
+                precomputedDiff = (
+                    stepDiffOut.get("diff") if targetRegion is None else None
+                )
                 actionResult = effect_check.checkStepEffect(
                     step,
                     beforePayload,
                     afterPayload,
                     actionResult,
-                    effect_check.targetRegionForStep(step),
+                    targetRegion,
                     semanticProbe=_buildSemanticProbe(
                         beforePayload, afterPayload, beforeEditable, beforeTitle, user_activity
                     ),
+                    precomputedDiff=precomputedDiff,
                 )
             _recordStepLedger(tenantId, ledgerSessionKey, plan, step, actionResult)
             effect = str(actionResult.get("effect") or "")
@@ -634,9 +686,14 @@ async def runFastPlan(
     }
     # A4：批末只申请一次新鲜帧（成功或停步；不按步申请、不覆盖已有待取图）
     # AS-E3：末步后帧存在时作为基线走稳定性等待/签发复用（免固定 300ms+重抓）
+    # AS-E9：同时把 settled 帧回填 refreshOut 供面板补拍复用（vision/非 vision）
     envelope.update(
         await _offerFreshFrame(
-            decision, tenantId, sessionKey, reuseBytes=lastStepAfterPayload
+            decision,
+            tenantId,
+            sessionKey,
+            reuseBytes=lastStepAfterPayload,
+            refreshOut=refreshOut,
         )
     )
     envelope["next_hint"] = _nextHint(stopReason, needsObservation)

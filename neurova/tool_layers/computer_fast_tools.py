@@ -60,10 +60,21 @@ class ComputerFastToolsMixin:
 
         from neurova.computer_use import step_executor
 
+        refreshOut: Dict[str, Any] = {}
         result = await step_executor.runFastPlan(
-            self, plan, decision=decision, tenantId=tenantId, sessionKey=sessionKey
+            self,
+            plan,
+            decision=decision,
+            tenantId=tenantId,
+            sessionKey=sessionKey,
+            refreshOut=refreshOut,
         )
         await self._emit_computer_event("computer_fast", params, result)
         if isinstance(result, dict) and result.get("success"):
-            await self._emit_action_refreshed_screenshot("computer_fast", params, result)
+            await self._emit_action_refreshed_screenshot(
+                "computer_fast",
+                params,
+                result,
+                preCapturedPayload=refreshOut.get("payload"),
+            )
         return result

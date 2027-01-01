@@ -292,6 +292,7 @@ def waitForStepSettle(
     sleepFn: Optional[Callable[[float], Any]] = None,
     nowFn: Optional[Callable[[], float]] = None,
     differFn: Optional[Callable[[Optional[Any], Optional[Any]], Optional[bool]]] = None,
+    diffOut: Optional[Dict[str, Any]] = None,
 ) -> Optional[Any]:
     """AS-E3/E5：动作后按画面变化自适应抓后帧（替代固定 sleep(settleSeconds)）。
 
@@ -301,7 +302,9 @@ def waitForStepSettle(
       再抓帧差分；已变化（True）立即返回；未变化（False）/不可判定（None）
       继续轮询，到 settleSeconds 上限返回末帧；
     - 无动作前帧：沿用存量语义——固定等 maxWaitSeconds 后抓一帧；
-    - 抓帧返回 None（失败）即刻如实返回 None（不把缺失当无变化）。
+    - 抓帧返回 None（失败）即刻如实返回 None（不把缺失当无变化）；
+    - AS-E9：传入 `diffOut` 时写入 `diffOut["diff"]`（结算末次对 before 的
+      差分结果），供 effect_check 无 targetRegion 时复用，避免同两帧重复差分。
     注入 sleepFn/nowFn/differFn 使单测可确定性复算。
     """
     cap = settleSeconds() if maxWaitSeconds is None else max(0.0, float(maxWaitSeconds))
@@ -331,7 +334,10 @@ def waitForStepSettle(
         last = captureFn()
         if last is None:
             return None
-        if differ(beforeBytes, last) is True:
+        diffResult = differ(beforeBytes, last)
+        if diffOut is not None:
+            diffOut["diff"] = diffResult
+        if diffResult is True:
             return last
         if deadline - now() <= poll:
             return last

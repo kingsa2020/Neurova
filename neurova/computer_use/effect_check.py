@@ -151,8 +151,13 @@ def checkStepEffect(
     targetRegion: Any = None,
     *,
     semanticProbe: Optional[Callable[[Any, Dict[str, Any]], Sequence[str]]] = None,
+    precomputedDiff: Any = None,
 ) -> Dict[str, Any]:
-    """按 A5 契约核验单步效果；返回新的 action_result（不改写入参）。"""
+    """按 A5 契约核验单步效果；返回新的 action_result（不改写入参）。
+
+    AS-E9：`precomputedDiff` 非 None 时直接复用调用方（step_executor settle）已算
+    好的全帧差分结果（仅无 targetRegion 步允许由调用方传入），避免同两帧差分两遍。
+    """
     base = baseResult if isinstance(baseResult, dict) else {}
     if base.get("effect") != "unverifiable":
         return base
@@ -174,7 +179,11 @@ def checkStepEffect(
             ):
                 semantic.append(kind)
 
-    diff = _diffFrames(beforeBytes, afterBytes, targetRegion)
+    diff = (
+        _diffFrames(beforeBytes, afterBytes, targetRegion)
+        if precomputedDiff is None
+        else precomputedDiff
+    )
     fallbackRoute, fallbackDelivery = routeForTool(str(getattr(step, "tool", "") or ""))
     route = str(base.get("route") or fallbackRoute)
     delivery = str(base.get("delivery") or fallbackDelivery)

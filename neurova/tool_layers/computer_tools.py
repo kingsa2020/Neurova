@@ -139,11 +139,40 @@ def computerActionRefreshTools() -> frozenset:
 
     return frozenset(listBuiltinToolsWithFlag("interactive_desktop"))
 ACTION_REFRESH_DELAY_SECONDS = 0.5  # 等待 UI 渲染出动作效果后再补拍
+# E1-0/AS-E9：面板补拍预览降档口径（与 manager.screenshot jpeg_quality/max_edge 同源）
+REFRESH_PREVIEW_JPEG_QUALITY = 60
+REFRESH_PREVIEW_MAX_EDGE = 1600
 # AS-E6：wait_element 全树快照预算（原 600/40 → 300/24）；首探聚焦子树预算 120/12。
 WAIT_ELEMENT_MAX_NODES = 300
 WAIT_ELEMENT_MAX_DEPTH = 24
 WAIT_ELEMENT_FOCUSED_MAX_NODES = 120
 WAIT_ELEMENT_FOCUSED_MAX_DEPTH = 12
+
+
+def _encodeRefreshPreview(payload: Any) -> Optional[bytes]:
+    """AS-E9：把已捕获的 settled 帧（PIL 图/字节）在内存降档为 JPEG 面板预览。"""
+    try:
+        import io
+
+        from neurova.computer_use import evidence_frames
+
+        image = evidence_frames.frameRgbImage(payload)
+        if image is None:
+            return None
+        edge = REFRESH_PREVIEW_MAX_EDGE
+        if max(image.size) > edge:
+            ratio = edge / max(image.size)
+            image = image.resize(
+                (max(1, int(image.size[0] * ratio)), max(1, int(image.size[1] * ratio)))
+            )
+        buf = io.BytesIO()
+        image.convert("RGB").save(
+            buf, format="JPEG", quality=REFRESH_PREVIEW_JPEG_QUALITY
+        )
+        return buf.getvalue()
+    except Exception as exc:  # noqa: BLE001 - 预捕获帧不可用则回落自适应等待
+        logger.debug("预捕获补拍帧降档失败: %s", exc)
+        return None
 
 # ── P2-5 跨会话前台输入租约（CONTROLLER_BUSY）──────────────────
 # 鼠标/键盘是全局单例：一个会话正在注入前台输入时，其它会话的前台桌面动作
@@ -2657,13 +2686,22 @@ class ComputerToolsMixin:
             logger.debug("computer_action 事件广播失败 (%s): %s", tool_name, e)
 
     async def _emit_action_refreshed_screenshot(
-        self, tool_name: str, params: Dict, result: Dict
+        self,
+        tool_name: str,
+        params: Dict,
+        result: Dict,
+        *,
+        preCapturedPayload: Any = None,
     ) -> None:
         """R0-3：成功动作后自动补拍一张并推给面板（观察闭环）。
 
         截图只走 computer_action WS 旁路（双通道契约不变，base64 不进 LLM 结果）；
         事件带 refreshed=True，前端据此更新最近一条动作的画面而非新开日志行。
         任何失败静默——刷新是增强，绝不影响动作主流程。
+
+        AS-E9：`preCapturedPayload` 提供已 settle 的批末帧（PIL 图/字节）时，直接
+        在内存降档为预览 JPEG 并推送，免再抓一次 screenshot / 再等首探；不可用
+        或编码失败则回退既有 `waitForActionRefresh` 自适应等待路径。
 
         **本函数是补拍面的唯一入口守卫**：未声明 `interactive_desktop` 的工具直接
         短路。否则名单只是文档，误调一处就多发一张截图而无人可读。
@@ -2678,21 +2716,31 @@ class ComputerToolsMixin:
         except Exception:  # noqa: BLE001 - 标记不可读按原行为刷新
             pass
         try:
-            from neurova.computer_use import action_refresh, get_computer_use_manager
+            data = None
+            if preCapturedPayload is not None:
+                data = await asyncio.to_thread(
+                    _encodeRefreshPreview, preCapturedPayload
+                )
+            if not data:
+                from neurova.computer_use import action_refresh, get_computer_use_manager
 
-            manager = get_computer_use_manager()
-            agent = getattr(self, "_agent", None)
-            sessionId = getattr(agent, "current_session_id", None) if agent is not None else None
-            baselineBytes = action_refresh.lastEmittedShot(sessionId) if sessionId else None
-            # E1-0（加固批）：补拍是面板预览（"看变化不看细节"），降档 JPEG+长边
-            # 1600——base64 体积约降一个量级；帧权威路径（computer_screenshot/
-            # computer_wait）不传降档参数，坐标语义不变
-            # AS-E2：画面在首探窗口已变化即返回面板帧；未变化保留既有 500ms 上限
-            data = await action_refresh.waitForActionRefresh(
-                baselineBytes,
-                lambda: manager.screenshot(None, jpeg_quality=60, max_edge=1600),
-                delaySeconds=float(ACTION_REFRESH_DELAY_SECONDS),
-            )
+                manager = get_computer_use_manager()
+                agent = getattr(self, "_agent", None)
+                sessionId = getattr(agent, "current_session_id", None) if agent is not None else None
+                baselineBytes = action_refresh.lastEmittedShot(sessionId) if sessionId else None
+                # E1-0（加固批）：补拍是面板预览（"看变化不看细节"），降档 JPEG+长边
+                # 1600——base64 体积约降一个量级；帧权威路径（computer_screenshot/
+                # computer_wait）不传降档参数，坐标语义不变
+                # AS-E2：画面在首探窗口已变化即返回面板帧；未变化保留既有 500ms 上限
+                data = await action_refresh.waitForActionRefresh(
+                    baselineBytes,
+                    lambda: manager.screenshot(
+                        None,
+                        jpeg_quality=REFRESH_PREVIEW_JPEG_QUALITY,
+                        max_edge=REFRESH_PREVIEW_MAX_EDGE,
+                    ),
+                    delaySeconds=float(ACTION_REFRESH_DELAY_SECONDS),
+                )
             if not data:
                 return
             import base64
