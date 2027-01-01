@@ -291,6 +291,28 @@ def _scopedRepository(current_user: Dict[str, Any]):
     )
 
 
+def _scopedFactRepo(current_user: Dict[str, Any]):
+    """当前请求身份租户绑定的事实仓储（Batch 3：事实治理读面走 scoped 门面）。"""
+    from neurova.core.tenant_scope import TenantScope, resolve_tenant
+    from neurova.knowledge.foundation import (
+        KnowledgeFactRepository,
+        get_knowledge_fact_store,
+    )
+
+    return KnowledgeFactRepository(
+        get_knowledge_fact_store(),
+        scope=TenantScope(str(resolve_tenant(current_user)).strip() or "default"),
+    )
+
+
+def _scopedFactRepository(fact_id: str, current_user: Dict[str, Any]):
+    """事实治理面按 fact_id 隔离门：跨租户与不存在统一 404（沿用既有文案）。"""
+    repo = _scopedFactRepo(current_user)
+    if repo.fact(fact_id) is None:
+        raise HTTPException(status_code=404, detail="事实不存在: %s" % fact_id)
+    return repo
+
+
 class ConflictEvalCase(BaseModel):
     case_id: str = ""
     left: str
@@ -403,17 +425,15 @@ async def search_knowledge(
             categoryAllowed,
             resolveReadAgent,
         )
-        from neurova.knowledge.foundation import get_knowledge_fact_store
 
-        store = get_knowledge_fact_store()
         tenant = str(current_user.get("tenant_id") or "default")
         try:
             targetAgent = resolveReadAgent(current_user, agent_id or None)
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
         try:
-            facts = store.factsBitemporal(
-                targetAgent, tenantId=tenant,
+            facts = _scopedFactRepo(current_user).factsBitemporal(
+                targetAgent,
                 asOf=body.as_of or "", knownAt=body.known_at or "")
         except ValueError as exc:
             # W0-1：不可解析时间显式 4xx（判据单源在存储层 parseBitemporalStamp），
@@ -675,11 +695,7 @@ async def get_foundation_usage(
     """
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="使用度量子是管理员运营读面")
-    from neurova.core.tenant_scope import resolve_tenant
-    from neurova.knowledge.foundation import get_knowledge_fact_store
-
-    return get_knowledge_fact_store().usageMetrics(
-        tenantId=resolve_tenant(current_user),
+    return _scopedFactRepo(current_user).usageMetrics(
         agentId=str(agent_id or "").strip() or None,
     )
 
@@ -718,7 +734,7 @@ async def record_fact_adoption(
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="采纳结果写回是治理动作，仅管理员可执行")
 
-    store = _factStoreForTenant(fact_id, current_user)
+    store = _scopedFactRepository(fact_id, current_user)
     try:
         store.recordAdoption(fact_id, body.outcome)
     except LookupError as exc:
@@ -775,9 +791,7 @@ async def get_conflict_detail(
     if entry is not None:
         return {"code": 0, "message": "ok", "data": {"axis": "entry", **entry}}
 
-    from neurova.knowledge.foundation import get_knowledge_fact_store
-
-    fact = get_knowledge_fact_store().conflict(conflict_id, tenantId=tenant)
+    fact = _scopedFactRepo(current_user).conflict(conflict_id)
     if fact is not None:
         return {"code": 0, "message": "ok", "data": {"axis": "fact", **fact}}
     raise HTTPException(status_code=404, detail="冲突不存在: %s" % conflict_id)
@@ -837,7 +851,7 @@ async def get_fact_history(
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="事实版本历史仅管理员可查看")
 
-    store = _factStoreForTenant(fact_id, current_user)
+    store = _scopedFactRepository(fact_id, current_user)
     try:
         versions = store.history(
             fact_id, limit=(limit or None), offset=offset
@@ -863,7 +877,7 @@ async def rollback_fact(
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="事实回滚是治理动作，仅管理员可执行")
 
-    store = _factStoreForTenant(fact_id, current_user)
+    store = _scopedFactRepository(fact_id, current_user)
     operator = str(current_user.get("user_id") or "unknown")
     try:
         restored = store.rollback(
@@ -896,13 +910,11 @@ async def list_fact_baselines(
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="业务基线仅管理员可查看")
 
-    from neurova.knowledge.foundation import get_knowledge_fact_store
-
     return {
         "code": 0,
         "message": "ok",
-        "data": {"baselines": get_knowledge_fact_store().listBaselines(
-            scope=scope, tenantId=str(current_user.get("tenant_id") or "default")
+        "data": {"baselines": _scopedFactRepo(current_user).listBaselines(
+            scope=scope
         )},
     }
 
@@ -917,16 +929,13 @@ async def create_fact_baseline(
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="业务基线是治理动作，仅管理员可执行")
 
-    from neurova.knowledge.foundation import get_knowledge_fact_store
-
     try:
-        created = get_knowledge_fact_store().createBaseline(
+        created = _scopedFactRepo(current_user).createBaseline(
             scope=body.scope,
             scopeKey=body.scope_key,
             factIds=body.fact_ids,
             createdBy=str(current_user.get("user_id") or "unknown"),
             reason=body.reason,
-            tenantId=str(current_user.get("tenant_id") or "default"),
             timeFrom=body.time_from,
             timeTo=body.time_to,
             category=body.category,
@@ -1395,11 +1404,7 @@ async def run_foundation_expiry(
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="到期收敛是整库动作，仅管理员可触发")
 
-    from neurova.knowledge.foundation import get_knowledge_fact_store
-
-    expired = int(get_knowledge_fact_store().expireDueFacts(
-        tenantId=str(current_user.get("tenant_id") or "default")
-    ))
+    expired = int(_scopedFactRepo(current_user).expireDueFacts())
     return {
         "code": 0,
         "message": "Expired facts advanced: %d" % expired,

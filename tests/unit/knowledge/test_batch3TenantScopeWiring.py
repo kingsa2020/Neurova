@@ -183,6 +183,26 @@ def test_knowledgeReadEndpointsUseScopedRepository():
         assert "_scopedRepository(" in source, "%s 未走 ScopedKnowledgeRepository" % fn.__name__
 
 
+def test_factGovernanceEndpointsUseScopedFactRepository():
+    from neurova.api.endpoints import knowledge_core
+
+    helperSource = inspect.getsource(knowledge_core._scopedFactRepository)
+    assert "KnowledgeFactRepository" in inspect.getsource(knowledge_core._scopedFactRepo)
+    assert "_scopedFactRepo(" in helperSource
+    for fn in (
+        knowledge_core.record_fact_adoption,
+        knowledge_core.get_fact_history,
+        knowledge_core.rollback_fact,
+        knowledge_core.list_fact_baselines,
+        knowledge_core.create_fact_baseline,
+        knowledge_core.run_foundation_expiry,
+    ):
+        source = inspect.getsource(fn)
+        assert "_scopedFactRepo(" in source or "_scopedFactRepository(" in source, (
+            "%s 未走 KnowledgeFactRepository" % fn.__name__
+        )
+
+
 def test_agentRunsEmptyTenantBackfilledAndRegistryScoped(tmp_path):
     from neurova.core import agent_run_store as ars
 

@@ -3268,6 +3268,32 @@ class KnowledgeFactRepository(TenantScopedRepository):
         row = self._store.subjectFor(subjectKey)
         return row if self._owned(row) else None
 
+    def _requireOwnedFact(self, factId: str) -> Dict[str, Any]:
+        row = self.fact(factId)
+        if row is None:
+            raise LookupError("事实不存在: %s" % factId)
+        return row
+
+    def recordAdoption(self, factId: str, outcome: str) -> None:
+        self._requireOwnedFact(factId)
+        return self._store.recordAdoption(factId, outcome)
+
+    def history(
+        self, factId: str, limit: Optional[int] = None, offset: int = 0
+    ) -> List[Dict[str, Any]]:
+        self._requireOwnedFact(factId)
+        return self._store.history(factId, limit=limit, offset=offset)
+
+    def historyCount(self, factId: str) -> int:
+        self._requireOwnedFact(factId)
+        return self._store.historyCount(factId)
+
+    def rollback(
+        self, factId: str, versionNo: int, *, operator: str, reason: str
+    ) -> Dict[str, Any]:
+        self._requireOwnedFact(factId)
+        return self._store.rollback(factId, versionNo, operator=operator, reason=reason)
+
     def factCount(self) -> int:
         rows = self.queryReadOnly(
             "SELECT COUNT(*) AS n FROM knowledge_facts WHERE tenant_id = :__tenantScope"
