@@ -137,22 +137,41 @@ class StateMachineRegistry:
     # ── 读 ────────────────────────────────────────────────────
 
     def get(self, termId: str, tenantId: str = "default") -> Optional[Dict[str, Any]]:
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT * FROM ontology_state_machines"
+            " WHERE " + tenantSqlPredicate() + " AND term_id = :termId"
+        )
         with self._store._lock:
-            getClause, getParams = tenant_sql_where(str(tenantId or "default"))
-            row = self._store._conn.execute(
-                "SELECT * FROM ontology_state_machines WHERE %s AND term_id = ?" % getClause,
-                (*getParams, str(termId or "").strip())).fetchone()
+            try:
+                row = connection.fetchOne(sql, {"termId": str(termId or "").strip()})
+            finally:
+                connection.close()
         return self._hydrate(row) if row is not None else None
 
     def list(self, tenantId: str = "default",
              includeDisabled: bool = False) -> List[Dict[str, Any]]:
-        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
-        sql = "SELECT * FROM ontology_state_machines WHERE " + tenantClause
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        clauses = [tenantSqlPredicate()]
         if not includeDisabled:
-            sql += " AND enabled = 1"
-        sql += " ORDER BY term_id"
+            clauses.append("enabled = 1")
+        sql = (
+            "SELECT * FROM ontology_state_machines WHERE " + " AND ".join(clauses)
+            + " ORDER BY term_id"
+        )
         with self._store._lock:
-            rows = self._store._conn.execute(sql, tenantParams).fetchall()
+            try:
+                rows = connection.fetchAll(sql)
+            finally:
+                connection.close()
         return [self._hydrate(row) for row in rows]
 
     def eventBindings(self, tenantId: str = "default") -> List[Dict[str, Any]]:
