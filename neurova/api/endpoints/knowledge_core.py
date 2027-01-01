@@ -1445,7 +1445,7 @@ async def list_knowledge_revisions(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
 ):
     """条目 revision 账本（最新在前；仅可见条目）"""
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     entry_or_404(repo, knowledge_id, current_user)
     return repo.list_revisions(knowledge_id)
 
@@ -1455,7 +1455,7 @@ async def list_knowledge_versions(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
 ):
     """版本快照链（最新在前）：回滚/同名重传/编辑留下的完整版本档（仅可见条目）。"""
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     entry_or_404(repo, knowledge_id, current_user)
     return {"code": 0, "message": "ok", "data": repo.list_versions(knowledge_id)}
 
@@ -1487,7 +1487,7 @@ async def rollback_knowledge_revision(
 
     撤销该次变更（账本 old 值写回 changed_fields），回滚前现值也快照进
     账本（reason=rollback）——回滚可再回滚。"""
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     agent_id, _item = entry_for_update(repo, knowledge_id, current_user, {})
     rolled = repo.rollback_revision(knowledge_id, int(revision_index),
                                     actor=str(current_user.get("username") or current_user.get("user_id") or ""))
@@ -1532,7 +1532,7 @@ async def list_knowledge_chunks(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
 ):
     """块清单（含 revision/index_status；仅可见条目）"""
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     entry_or_404(repo, knowledge_id, current_user)
     return repo.list_chunks(knowledge_id) or []
 
@@ -1545,7 +1545,7 @@ async def list_chunk_revisions(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
 ):
     """单块追加式修订账本（最新在前；仅可见条目）"""
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     entry_or_404(repo, knowledge_id, current_user)
     revs = repo.chunk_revisions(knowledge_id, index)
     if revs is None:
@@ -1568,7 +1568,7 @@ async def update_knowledge_chunk(
     """
     from neurova.knowledge.repository import ChunkRevisionConflict
 
-    repo = get_repository()
+    repo = _scopedRepository(current_user)
     entry_or_404(repo, knowledge_id, current_user)
     try:
         revision = repo.update_chunk(

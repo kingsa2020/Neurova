@@ -3088,6 +3088,29 @@ class ScopedKnowledgeRepository(TenantScopedRepository):
     def pageView(self, user, knowledge_id):
         return self._repository.pageView(self._scopedUser(user), knowledge_id)
 
+    def list_revisions(self, knowledge_id):
+        return self._repository.list_revisions(knowledge_id)
+
+    def list_versions(self, knowledge_id):
+        return self._repository.list_versions(knowledge_id)
+
+    def list_chunks(self, knowledge_id):
+        return self._repository.list_chunks(knowledge_id)
+
+    def chunk_revisions(self, knowledge_id, index):
+        return self._repository.chunk_revisions(knowledge_id, index)
+
+    def rollback_revision(self, knowledge_id, revision_index, actor=""):
+        return self._repository.rollback_revision(
+            knowledge_id, revision_index, actor=actor
+        )
+
+    def update_chunk(self, knowledge_id, index, content, user, expected_revision=None):
+        return self._repository.update_chunk(
+            knowledge_id, index, content, user=self._scopedUser(user),
+            expected_revision=expected_revision,
+        )
+
     def find_item(self, knowledge_id):
         return self._repository.find_item(knowledge_id)
 
