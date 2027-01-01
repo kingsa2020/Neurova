@@ -3,23 +3,24 @@
 
 - 只接受 `SessionScope(tenantId, sessionKey)`（裸字符串/tuple 直接 TypeError），
   按会话分桶（每会话至多 3 帧、至多 32 会话），租户隔离天然成立；
-- 差分复用 `evidence_frames.framesDiffer`（不写第二份差分算法），支持目标区域
-  裁剪后差分；任一侧缺失/坏帧/尺寸不可比 → **None**（调用方不得把 None 当 False）；
+- 差分复用 `evidence_frames.framesDifferImages`（不写第二份差分算法），支持目标
+  区域裁剪后差分；任一侧缺失/坏帧/尺寸不可比 → **None**（调用方不得把 None 当 False）；
 - 只在前台动作前后/批次步骤按需抓帧，不启后台连续采集线程、不引入流式接口；
 - `captureFrame(issue=True)` 经 `frame_registry.issueFrame` 签发 observation frame_id，
   缓存只存像素；动作后失效仍由既有 `frame_registry.invalidateFrame` 负责；
+- AS-E5：`captureFrame(..., cache=False)` 优先走 `manager.captureScreenImage()`
+  内存 RGB 图快路径（不编全屏 PNG、不占 LRU）；`StoredFrame.pngBytes` 惰性编码，
+  步骤帧载荷贯穿内存图直至批末签发 `issueFrameFromImage` 才编一次 PNG；
 - `FAST_SETTLE_MS=300` 是可配等待上限（复用既有 `ACTION_REFRESH_DELAY_SECONDS=0.5`
   口径，取较小值，不叠加两次长等待）。
 """
 from __future__ import annotations
 
 import base64
-import io
 import threading
 import time
 import uuid
 from collections import OrderedDict
-from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PIL import Image
@@ -42,7 +43,9 @@ __all__ = [
     "cropPngBytes",
     "frameDiff",
     "captureFrame",
+    "framePayload",
     "issueFrameFromBytes",
+    "issueFrameFromImage",
     "waitForStepSettle",
     "waitForFrameStable",
     "settleSeconds",
@@ -58,13 +61,40 @@ _LOCK = threading.RLock()
 _SESSIONS: "OrderedDict[Tuple[str, str], OrderedDict[str, StoredFrame]]" = OrderedDict()
 
 
-@dataclass(frozen=True)
 class StoredFrame:
-    frame_id: str
-    pngBytes: bytes
-    captured_at: float
-    screen_metadata: Dict[str, Any] = field(default_factory=dict)
-    source: str = ""
+    """帧缓存条目；PNG 字节可惰性由内存图编码（AS-E5 步骤帧免抓帧期编码）。"""
+    __slots__ = ("frame_id", "captured_at", "screen_metadata", "source", "_image", "_pngBytes")
+
+    def __init__(
+        self,
+        frame_id: str,
+        pngBytes: Optional[bytes] = None,
+        captured_at: Optional[float] = None,
+        screen_metadata: Optional[Dict[str, Any]] = None,
+        source: str = "",
+        image: Optional[Image.Image] = None,
+    ) -> None:
+        self.frame_id = str(frame_id)
+        self.captured_at = float(captured_at if captured_at is not None else time.time())
+        self.screen_metadata = dict(screen_metadata or {})
+        self.source = str(source or "")
+        self._image = image if isinstance(image, Image.Image) else None
+        self._pngBytes = bytes(pngBytes) if pngBytes else None
+
+    @property
+    def image(self) -> Optional[Image.Image]:
+        return self._image
+
+    @property
+    def pngBytes(self) -> bytes:
+        if self._pngBytes is None:
+            if self._image is None:
+                return b""
+            encoded = evidence_frames.encodeRgbPng(self._image)
+            if encoded is None:
+                return b""
+            self._pngBytes = encoded
+        return self._pngBytes
 
 
 def _requireScope(scope: Any) -> SessionScope:
@@ -79,22 +109,24 @@ def _sessionKey(scope: SessionScope) -> Tuple[str, str]:
 
 def putFrame(
     scope: SessionScope,
-    pngBytes: bytes,
+    pngBytes: Optional[bytes] = None,
     *,
     frame_id: Optional[str] = None,
     screen_metadata: Optional[Dict[str, Any]] = None,
     source: str = "",
+    image: Optional[Image.Image] = None,
 ) -> StoredFrame:
-    """存入一帧（有界 LRU：每会话 3 帧、全局 32 会话）。"""
+    """存入一帧（有界 LRU：每会话 3 帧、全局 32 会话；pngBytes 或 image 至少一个）。"""
     _requireScope(scope)
-    if not pngBytes:
+    if not pngBytes and image is None:
         raise ValueError("putFrame 需要非空 pngBytes")
     frame = StoredFrame(
         frame_id=str(frame_id or f"cf-{uuid.uuid4().hex[:12]}"),
-        pngBytes=bytes(pngBytes),
+        pngBytes=bytes(pngBytes) if pngBytes else None,
         captured_at=time.time(),
         screen_metadata=dict(screen_metadata or {}),
         source=str(source or ""),
+        image=image,
     )
     key = _sessionKey(scope)
     with _LOCK:
@@ -154,47 +186,26 @@ def resetForTest() -> None:
 
 
 def _regionTuple(region: Any) -> Optional[Tuple[int, int, int, int]]:
-    if isinstance(region, dict):
-        try:
-            return (
-                int(region["x"]), int(region["y"]),
-                int(region["width"]), int(region["height"]),
-            )
-        except (KeyError, TypeError, ValueError):
-            return None
-    if isinstance(region, (tuple, list)) and len(region) == 4:
-        try:
-            return tuple(int(v) for v in region)  # type: ignore[return-value]
-        except (TypeError, ValueError):
-            return None
-    return None
+    return evidence_frames.normalizeFrameRegion(region)
+
+
+def framePayload(frame: Any) -> Any:
+    """StoredFrame → 内部像素载荷：有内存 RGB 图用图（免编解码），否则 PNG 字节。"""
+    if isinstance(frame, StoredFrame):
+        return frame.image if frame.image is not None else frame.pngBytes
+    return frame
 
 
 def cropPngBytes(pngBytes: Optional[bytes], region: Any) -> Optional[bytes]:
     """按截图像素区域 (x, y, width, height) 裁剪 PNG 字节（越界 clamp）。"""
     if not pngBytes:
         return None
-    parsed = _regionTuple(region)
-    if parsed is None:
+    if _regionTuple(region) is None:
         return None
-    x, y, width, height = parsed
-    if width <= 0 or height <= 0:
+    crop = evidence_frames.cropFrameRegion(pngBytes, region)
+    if crop is None:
         return None
-    try:
-        img = Image.open(io.BytesIO(pngBytes)).convert("RGB")
-    except Exception:  # noqa: BLE001 - 坏帧按无法判定
-        return None
-    imgW, imgH = img.size
-    left = max(0, min(x, imgW))
-    top = max(0, min(y, imgH))
-    right = max(0, min(x + width, imgW))
-    bottom = max(0, min(y + height, imgH))
-    if right <= left or bottom <= top:
-        return None
-    crop = img.crop((left, top, right, bottom))
-    buf = io.BytesIO()
-    crop.save(buf, format="PNG")
-    return buf.getvalue()
+    return evidence_frames.encodeRgbPng(crop)
 
 
 def frameDiff(
@@ -209,14 +220,14 @@ def frameDiff(
     after = getFrame(scope, afterFrameId)
     if before is None or after is None:
         return None
-    beforeBytes: Optional[bytes] = before.pngBytes
-    afterBytes: Optional[bytes] = after.pngBytes
+    beforePayload = framePayload(before)
+    afterPayload = framePayload(after)
     if region is not None:
-        beforeBytes = cropPngBytes(beforeBytes, region)
-        afterBytes = cropPngBytes(afterBytes, region)
-        if beforeBytes is None or afterBytes is None:
+        beforePayload = evidence_frames.cropFrameRegion(beforePayload, region)
+        afterPayload = evidence_frames.cropFrameRegion(afterPayload, region)
+        if beforePayload is None or afterPayload is None:
             return None
-    return evidence_frames.framesDiffer(beforeBytes, afterBytes)
+    return evidence_frames.framesDifferImages(beforePayload, afterPayload)
 
 
 def issueFrameFromBytes(
@@ -252,18 +263,40 @@ def issueFrameFromBytes(
     )
 
 
+def issueFrameFromImage(
+    scope: SessionScope,
+    manager: Any,
+    image: Optional[Image.Image],
+    *,
+    source: str = "",
+    screen_metadata: Optional[Dict[str, Any]] = None,
+) -> Optional[StoredFrame]:
+    """把内存 RGB 图在批末按需编一次 PNG 并签发 observation frame_id（AS-E5）。"""
+    _requireScope(scope)
+    if image is None or not isinstance(image, Image.Image):
+        return None
+    pngBytes = evidence_frames.encodeRgbPng(image)
+    if not pngBytes:
+        return None
+    return issueFrameFromBytes(
+        scope, manager, pngBytes, source=source, screen_metadata=screen_metadata
+    )
+
+
 def waitForStepSettle(
-    beforeBytes: Optional[bytes],
-    captureFn: Callable[[], Optional[bytes]],
+    beforeBytes: Optional[Any],
+    captureFn: Callable[[], Optional[Any]],
     *,
     maxWaitSeconds: Optional[float] = None,
     pollSeconds: Optional[float] = None,
     sleepFn: Optional[Callable[[float], Any]] = None,
     nowFn: Optional[Callable[[], float]] = None,
-    differFn: Optional[Callable[[Optional[bytes], Optional[bytes]], Optional[bool]]] = None,
-) -> Optional[bytes]:
-    """AS-E3：动作后按画面变化自适应抓后帧（替代固定 sleep(settleSeconds)）。
+    differFn: Optional[Callable[[Optional[Any], Optional[Any]], Optional[bool]]] = None,
+) -> Optional[Any]:
+    """AS-E3/E5：动作后按画面变化自适应抓后帧（替代固定 sleep(settleSeconds)）。
 
+    - 载荷可为 PNG/JPEG bytes 或内存 PIL Image；默认差分 `framesDifferImages`
+      两者通吃（内存图免编解码）；
     - 有动作前帧：先等一个最小渲染窗口（pollSeconds，上限 FAST_SETTLE_POLL_MS）
       再抓帧差分；已变化（True）立即返回；未变化（False）/不可判定（None）
       继续轮询，到 settleSeconds 上限返回末帧；
@@ -279,7 +312,7 @@ def waitForStepSettle(
     )
     sleep = sleepFn or time.sleep
     now = nowFn or time.monotonic
-    differ = differFn or evidence_frames.framesDiffer
+    differ = differFn or evidence_frames.framesDifferImages
     if not callable(captureFn):
         return None
     if beforeBytes is None:
@@ -289,7 +322,7 @@ def waitForStepSettle(
     if cap <= 0:
         return captureFn()
     deadline = now() + cap
-    last: Optional[bytes] = None
+    last: Optional[Any] = None
     while True:
         remaining = deadline - now()
         if remaining <= 0:
@@ -305,20 +338,21 @@ def waitForStepSettle(
 
 
 def waitForFrameStable(
-    baselineBytes: Optional[bytes],
-    captureFn: Callable[[], Optional[bytes]],
+    baselineBytes: Optional[Any],
+    captureFn: Callable[[], Optional[Any]],
     *,
     maxWaitSeconds: Optional[float] = None,
     pollSeconds: Optional[float] = None,
     sleepFn: Optional[Callable[[float], Any]] = None,
     nowFn: Optional[Callable[[], float]] = None,
-    differFn: Optional[Callable[[Optional[bytes], Optional[bytes]], Optional[bool]]] = None,
-) -> Optional[bytes]:
-    """AS-E3：批末新鲜帧的稳定性等待（替代固定 sleep + 重抓）。
+    differFn: Optional[Callable[[Optional[Any], Optional[Any]], Optional[bool]]] = None,
+) -> Optional[Any]:
+    """AS-E3/E5：批末新鲜帧的稳定性等待（替代固定 sleep + 重抓）。
 
     以末步后帧为基线：立即抓一帧，与基线比较——无变化（False）说明已稳定，
     直接返回（免 300ms 固定睡）；有变化（True）/不可判定则短轮询相邻帧是否
     稳定，到 settleSeconds 上限返回末帧。无基线保持存量固定等待语义。
+    载荷可为 bytes 或内存 PIL Image，默认差分 `framesDifferImages`。
     """
     cap = settleSeconds() if maxWaitSeconds is None else max(0.0, float(maxWaitSeconds))
     poll = (
@@ -328,7 +362,7 @@ def waitForFrameStable(
     )
     sleep = sleepFn or time.sleep
     now = nowFn or time.monotonic
-    differ = differFn or evidence_frames.framesDiffer
+    differ = differFn or evidence_frames.framesDifferImages
     if not callable(captureFn):
         return None
     if not baselineBytes:
@@ -364,9 +398,57 @@ def captureFrame(
     source: str = "",
     issue: bool = False,
     screen_metadata: Optional[Dict[str, Any]] = None,
+    cache: bool = True,
 ) -> Optional[StoredFrame]:
-    """按需抓一帧并缓存；`issue=True` 时经 frame_registry 签发新 observation frame_id。"""
+    """按需抓一帧；`issue=True` 签发 observation frame_id；`cache=False` 走内存图快路径。
+
+    AS-E5：`cache=False`（快批步骤帧）优先调 `manager.captureScreenImage()` 拿
+    内存 RGB 图，不编全屏 PNG、不占 LRU；manager 无原始抓取能力时诚实回退
+    `manager.screenshot()` bytes（测试替身/远端兼容），仍不写缓存。
+    """
     _requireScope(scope)
+    if not cache and not issue:
+        frameId = f"cf-{uuid.uuid4().hex[:12]}"
+        rawCapture = getattr(manager, "captureScreenImage", None)
+        if callable(rawCapture):
+            try:
+                image = rawCapture()
+            except Exception:  # noqa: BLE001 - 抓帧失败按无帧（不伪造）
+                image = None
+            if image is None:
+                return None
+            if isinstance(image, Image.Image):
+                rgb = image if image.mode == "RGB" else image.convert("RGB")
+                return StoredFrame(
+                    frameId,
+                    pngBytes=None,
+                    captured_at=time.time(),
+                    screen_metadata=screen_metadata or {},
+                    source=source,
+                    image=rgb,
+                )
+            if not isinstance(image, (bytes, bytearray)):
+                return None
+            return StoredFrame(
+                frameId,
+                pngBytes=bytes(image),
+                captured_at=time.time(),
+                screen_metadata=screen_metadata or {},
+                source=source,
+            )
+        try:
+            png = manager.screenshot()
+        except Exception:  # noqa: BLE001 - 截图失败按无帧（不伪造）
+            png = None
+        if not png:
+            return None
+        return StoredFrame(
+            frameId,
+            pngBytes=bytes(png),
+            captured_at=time.time(),
+            screen_metadata=screen_metadata or {},
+            source=source,
+        )
     try:
         png = manager.screenshot()
     except Exception:  # noqa: BLE001 - 截图失败按无帧（不伪造）

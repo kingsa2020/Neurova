@@ -21,11 +21,12 @@ import os
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from neurova.computer_use import action_result as ar
-from neurova.computer_use import evidence_frames, frame_cache
+from neurova.computer_use import evidence_frames
 
 __all__ = [
     "EFFECT_CHECK_ENV",
     "TARGET_REGION_SIZE",
+    "OCR_READBACK_MAX_CHARS",
     "PIXEL_ACTIONS",
     "SEMANTIC_EVIDENCE_KINDS",
     "NO_CHANGE_HINT",
@@ -40,6 +41,10 @@ __all__ = [
 
 EFFECT_CHECK_ENV = "NEUROVA_CU_EFFECT_CHECK"
 TARGET_REGION_SIZE = 300
+#: OCR 回读兜底只服务短单行文本：长文本/多行粘贴 OCR 既慢又常匹配不上，直接跳过。
+OCR_READBACK_MAX_CHARS = 200
+OCR_READBACK_REGION_PAD_PX = 8
+OCR_READBACK_BLOCK_PAD_PX = 8
 #: 可能只经全局输入投递、结果多为 unverifiable 的像素/输入动作（需要前后帧核验）。
 PIXEL_ACTIONS = frozenset(
     {"click", "click_mark", "click_text", "drag", "scroll", "type", "paste", "key"}
@@ -71,24 +76,7 @@ def routeForTool(toolName: str) -> Tuple[str, str]:
 
 
 def _normalizeRegion(region: Any) -> Optional[Tuple[int, int, int, int]]:
-    if isinstance(region, dict):
-        try:
-            parsed = (
-                int(region["x"]), int(region["y"]),
-                int(region["width"]), int(region["height"]),
-            )
-        except (KeyError, TypeError, ValueError):
-            return None
-    elif isinstance(region, (tuple, list)) and len(region) == 4:
-        try:
-            parsed = tuple(int(v) for v in region)  # type: ignore[assignment]
-        except (TypeError, ValueError):
-            return None
-    else:
-        return None
-    if parsed[2] <= 0 or parsed[3] <= 0:
-        return None
-    return parsed  # type: ignore[return-value]
+    return evidence_frames.normalizeFrameRegion(region)
 
 
 def _coordPair(params: Dict[str, Any], xKey: str, yKey: str) -> Optional[Tuple[int, int]]:
@@ -137,22 +125,22 @@ def targetRegionForStep(step: Any) -> Optional[Tuple[int, int, int, int]]:
 
 
 def _diffFrames(
-    beforeBytes: Optional[bytes],
-    afterBytes: Optional[bytes],
+    beforeFrame: Any,
+    afterFrame: Any,
     region: Any,
 ) -> Optional[bool]:
-    """区域裁剪后差分；任一侧缺失/裁剪失败/坏帧 → None（不冒充 False）。"""
-    if not beforeBytes or not afterBytes:
+    """区域裁剪后差分；支持 bytes 或内存 PIL 图；缺失/裁剪失败/坏帧 → None。"""
+    if beforeFrame is None or afterFrame is None:
         return None
-    before = beforeBytes
-    after = afterBytes
+    before = beforeFrame
+    after = afterFrame
     parsed = _normalizeRegion(region)
     if parsed is not None:
-        before = frame_cache.cropPngBytes(beforeBytes, parsed)
-        after = frame_cache.cropPngBytes(afterBytes, parsed)
+        before = evidence_frames.cropFrameRegion(beforeFrame, parsed)
+        after = evidence_frames.cropFrameRegion(afterFrame, parsed)
         if before is None or after is None:
             return None
-    return evidence_frames.framesDiffer(before, after)
+    return evidence_frames.framesDifferImages(before, after)
 
 
 def checkStepEffect(
@@ -253,33 +241,131 @@ def probeEditableReadback(step: Any, beforeValue: Optional[str] = None) -> List[
     return ["value_readback"]
 
 
+def _unionOcrMatchRegions(
+    blocks: Sequence[Any],
+    text: str,
+    offsetX: int,
+    offsetY: int,
+) -> Optional[Tuple[int, int, int, int]]:
+    """把 OCR 命中目标文本的块 bbox 平移到整幅坐标并求并集。"""
+    rects: List[Tuple[int, int, int, int]] = []
+    for block in blocks or ():
+        if not isinstance(block, dict):
+            continue
+        blockText = str(block.get("text") or "")
+        if text not in blockText:
+            continue
+        bbox = block.get("bbox")
+        if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+            continue
+        try:
+            bx, by, bw, bh = (int(v) for v in bbox)
+        except (TypeError, ValueError):
+            continue
+        if bw <= 0 or bh <= 0:
+            continue
+        rects.append((offsetX + bx, offsetY + by, bw, bh))
+    if not rects:
+        return None
+    left = min(item[0] for item in rects)
+    top = min(item[1] for item in rects)
+    right = max(item[0] + item[2] for item in rects)
+    bottom = max(item[1] + item[3] for item in rects)
+    return left, top, right - left, bottom - top
+
+
 def probeOcrReadback(
     step: Any,
-    afterBytes: Optional[bytes],
-    beforeBytes: Optional[bytes] = None,
+    afterBytes: Any,
+    beforeBytes: Any = None,
+    *,
+    region: Any = None,
 ) -> List[str]:
     """OCR 文本回读佐证：type/paste 的目标文本动作后出现在画面且动作前不在场。
 
-    引擎不可用/识别失败一律返回 []（不阻断主流程，不伪造证据）。
+    根修（AS-E5/性能）：
+    - 只服务短单行文本（>OCR_READBACK_MAX_CHARS 或含换行直接跳过，不跑全屏 OCR）；
+    - 帧像素完全一致/changed bbox 为空 → 零 OCR 直接 [];
+    - 仅在**变化区域**（与显式 region 的交集）裁剪 after 帧 OCR 一次；
+    - after 命中后用命中文本块的小区域裁剪 before 帧再 OCR 一次复核，
+      不再对整张 before 帧做全屏 OCR；
+    - 任一侧缺失/坏帧/引擎失败一律返回 []（不阻断主流程，不伪造证据）。
     """
     action = str(getattr(step, "action", "") or "")
     if action not in ("type", "paste"):
         return []
     params = getattr(step, "params", None) or {}
     text = str(params.get("text") or "").strip() if isinstance(params, dict) else ""
-    if len(text) < 2 or not afterBytes:
+    if len(text) < 2 or len(text) > OCR_READBACK_MAX_CHARS:
+        return []
+    if "\n" in text or "\r" in text:
+        return []
+    if afterBytes is None:
         return []
     try:
         from neurova.computer_use import screen_ocr
 
-        after = screen_ocr.recognizeScreen(afterBytes)
+        afterImage = evidence_frames.frameRgbImage(afterBytes)
+        if afterImage is None:
+            return []
+        explicit = evidence_frames.normalizeFrameRegion(region) if region is not None else None
+        beforeImage = (
+            evidence_frames.frameRgbImage(beforeBytes) if beforeBytes is not None else None
+        )
+        if beforeBytes is not None and beforeImage is None:
+            return []  # before 帧给了但坏帧：无法验证动作前不在场，不伪造证据
+        if beforeImage is not None:
+            changed = evidence_frames.changedBoundingBox(beforeImage, afterImage)
+            if changed is None:
+                return []
+            targetRegion = (
+                evidence_frames.intersectFrameRegions(explicit, changed)
+                if explicit is not None
+                else changed
+            )
+            if targetRegion is None:
+                return []
+        else:
+            targetRegion = (
+                explicit if explicit is not None else (0, 0, afterImage.size[0], afterImage.size[1])
+            )
+        ocrRegion = evidence_frames.expandFrameRegion(
+            targetRegion,
+            afterImage.size[0],
+            afterImage.size[1],
+            pad=OCR_READBACK_REGION_PAD_PX,
+        )
+        if ocrRegion is None:
+            return []
+        afterCrop = evidence_frames.cropRgbImage(afterImage, ocrRegion)
+        afterPng = evidence_frames.encodeRgbPng(afterCrop)
+        if not afterPng:
+            return []
+        after = screen_ocr.recognizeScreen(afterPng)
         afterText = str(after.get("text") or "")
         if text not in afterText:
             return []
-        if beforeBytes:
-            before = screen_ocr.recognizeScreen(beforeBytes)
-            if text in str(before.get("text") or ""):
-                return []
+        if beforeImage is None:
+            return ["value_readback"]
+        matchRegion = _unionOcrMatchRegions(
+            after.get("blocks") or (), text, ocrRegion[0], ocrRegion[1]
+        )
+        verifyRegion = matchRegion if matchRegion is not None else ocrRegion
+        verifyRegion = evidence_frames.expandFrameRegion(
+            verifyRegion,
+            beforeImage.size[0],
+            beforeImage.size[1],
+            pad=OCR_READBACK_BLOCK_PAD_PX,
+        )
+        if verifyRegion is None:
+            return []
+        beforeCrop = evidence_frames.cropRgbImage(beforeImage, verifyRegion)
+        beforePng = evidence_frames.encodeRgbPng(beforeCrop)
+        if not beforePng:
+            return []
+        before = screen_ocr.recognizeScreen(beforePng)
+        if text in str(before.get("text") or ""):
+            return []
         return ["value_readback"]
     except Exception:  # noqa: BLE001 - OCR 不可用按无佐证
         return []

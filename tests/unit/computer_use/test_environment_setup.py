@@ -137,7 +137,10 @@ class TestInterpreterConsistency:
             "进程内桌面输入必须经输入节奏单源 loadPyAutoGUI()（PAUSE=0 且 FAILSAFE 保留）"
         )
         assert "import pyautogui" not in clickSource, "禁止绕过 loadPyAutoGUI 直接裸 import"
-        assert "ImageGrab" in inspect.getsource(ComputerUseManager.screenshot)
+        assert "ImageGrab" in inspect.getsource(ComputerUseManager._grabScreenImage), (
+            "截图抓取仍在进程内 Pillow ImageGrab 单源 helpers"
+        )
+        assert "_grabScreenImage" in inspect.getsource(ComputerUseManager.screenshot)
 
     def test_screenshot_prefers_in_process_pil(self):
         if not _spec("PIL"):

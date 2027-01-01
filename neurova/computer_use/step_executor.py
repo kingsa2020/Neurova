@@ -215,23 +215,28 @@ def _nextHint(stopReason: str, needsObservation: bool) -> str:
 
 
 async def _captureStepFrame(scope: Any, manager: Any, source: str) -> Any:
-    """按需抓一帧步骤像素帧（无 scope/失败如实返回 None，不伪造）。"""
+    """按需抓一帧步骤像素帧（cache=False 内存图快路径；无 scope/失败如实 None）。"""
     if scope is None:
         return None
     from neurova.computer_use import frame_cache
 
     try:
         return await asyncio.to_thread(
-            frame_cache.captureFrame, scope, manager, source=source, issue=False
+            frame_cache.captureFrame,
+            scope,
+            manager,
+            source=source,
+            issue=False,
+            cache=False,
         )
     except Exception:  # noqa: BLE001 - 抓帧失败按无帧（effect_check 保持 unverifiable）
         return None
 
 
 async def _settleStepAfterFrames(
-    scope: Any, manager: Any, beforeBytes: Optional[bytes]
-) -> Optional[bytes]:
-    """AS-E3：动作后自适应抓后帧（替代固定 sleep(settleSeconds)）。
+    scope: Any, manager: Any, beforeFrame: Any
+) -> Optional[Any]:
+    """AS-E3/E5：动作后自适应抓后帧（内存 PIL 图或字节载荷贯穿后续核验）。
 
     经 frame_cache.waitForStepSettle：有动作前帧先等最小渲染窗口再抓帧差分，
     已变化立即返回；未变化/不可判定轮询到 settle 上限返回末帧；无动作前帧
@@ -241,15 +246,17 @@ async def _settleStepAfterFrames(
         return None
     from neurova.computer_use import frame_cache
 
-    def captureAfter() -> Optional[bytes]:
+    beforePayload = frame_cache.framePayload(beforeFrame) if beforeFrame is not None else None
+
+    def captureAfter() -> Optional[Any]:
         frame = frame_cache.captureFrame(
-            scope, manager, source="fast_step_after", issue=False
+            scope, manager, source="fast_step_after", issue=False, cache=False
         )
-        return frame.pngBytes if frame is not None else None
+        return frame_cache.framePayload(frame) if frame is not None else None
 
     try:
         return await asyncio.to_thread(
-            frame_cache.waitForStepSettle, beforeBytes, captureAfter
+            frame_cache.waitForStepSettle, beforePayload, captureAfter
         )
     except Exception as exc:  # noqa: BLE001 - settle 失败不阻断核验
         logger.debug("步骤后自适应 settle 失败，继续核验: %s", exc, exc_info=True)
@@ -308,8 +315,8 @@ def _fastFramesEnabled() -> bool:
 
 
 def _buildSemanticProbe(
-    beforeBytes: Optional[bytes],
-    afterBytes: Optional[bytes],
+    beforeFrame: Any,
+    afterFrame: Any,
     beforeEditable: Optional[str],
     beforeTitle: Optional[str],
     user_activity: Any,
@@ -328,7 +335,7 @@ def _buildSemanticProbe(
             if afterTitle is not None and afterTitle != beforeTitle:
                 evidence.append("window_change")
         if not evidence and step.action in ("type", "paste"):
-            evidence.extend(effect_check.probeOcrReadback(step, afterBytes, beforeBytes))
+            evidence.extend(effect_check.probeOcrReadback(step, afterFrame, beforeFrame))
         return evidence
 
     return probe
@@ -339,13 +346,13 @@ async def _offerFreshFrame(
     tenantId: str,
     sessionKey: str,
     *,
-    reuseBytes: Optional[bytes] = None,
+    reuseBytes: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """批末申请一次新鲜帧（仅 vision 模型 / fast 模式；预算已占或被禁则如实回报）。
 
-    AS-E3：传入 `reuseBytes`（末步自适应抓到的后帧）时，以它为基线做稳定性
-    等待（`waitForFrameStable`）并由 `issueFrameFromBytes` 签发帧——未变化
-    立即返回（免 300ms 固定睡 + 重抓）；无基线保持存量固定等待+抓帧路径。
+    AS-E3/E5：传入 `reuseBytes`（末步自适应抓到的后帧载荷：bytes 或内存 PIL 图）
+    时，以它为基线做稳定性等待（`waitForFrameStable`），未变化立即签发——内存图
+    仅在签发时编一次 PNG（`issueFrameFromImage`）；无基线保持存量固定等待+抓帧路径。
     """
     if not _fastFramesEnabled():
         return {"fresh_frame_offered": False, "fresh_frame_omitted": "frames_disabled",
@@ -365,26 +372,32 @@ async def _offerFreshFrame(
 
     frame = None
     manager = None
-    if reuseBytes:
+    if reuseBytes is not None:
         try:
             from neurova.computer_use import get_computer_use_manager
 
             manager = get_computer_use_manager()
 
-            def captureFresh() -> Optional[bytes]:
+            def captureFresh() -> Optional[Any]:
                 candidate = frame_cache.captureFrame(
-                    scope, manager, source="fast_batch", issue=False
+                    scope, manager, source="fast_batch", issue=False, cache=False
                 )
-                return candidate.pngBytes if candidate is not None else None
+                return frame_cache.framePayload(candidate) if candidate is not None else None
 
             settled = await asyncio.to_thread(
                 frame_cache.waitForFrameStable, reuseBytes, captureFresh
             )
-            if settled:
-                frame = await asyncio.to_thread(
-                    frame_cache.issueFrameFromBytes,
-                    scope, manager, settled, source="fast_batch",
-                )
+            if settled is not None:
+                if isinstance(settled, (bytes, bytearray, memoryview)):
+                    frame = await asyncio.to_thread(
+                        frame_cache.issueFrameFromBytes,
+                        scope, manager, bytes(settled), source="fast_batch",
+                    )
+                else:
+                    frame = await asyncio.to_thread(
+                        frame_cache.issueFrameFromImage,
+                        scope, manager, settled, source="fast_batch",
+                    )
         except Exception:  # noqa: BLE001 - 复用路径失败回退存量抓帧
             frame = None
     if frame is None:
@@ -484,7 +497,7 @@ async def runFastPlan(
     stoppedAt: Optional[int] = None
     executed = 0
     effects: List[str] = []
-    lastStepAfterBytes: Optional[bytes] = None
+    lastStepAfterPayload: Optional[Any] = None
     ledgerSessionKey = _ledgerSessionKey(executor, sessionKey)
 
     checkEnabled = effect_check.effectCheckEnabled()
@@ -516,7 +529,8 @@ async def runFastPlan(
                 break
             isPixel = step.action in effect_check.PIXEL_ACTIONS
             useFrames = bool(checkEnabled and isPixel and frameScope is not None)
-            beforeBytes: Optional[bytes] = None
+            beforeFrame: Any = None
+            beforePayload: Optional[Any] = None
             beforeEditable: Optional[str] = None
             beforeTitle: Optional[str] = None
             if checkEnabled and isPixel:
@@ -531,7 +545,7 @@ async def runFastPlan(
                         frameScope, frameManager, "fast_step_before"
                     )
                     if beforeFrame is not None:
-                        beforeBytes = beforeFrame.pngBytes
+                        beforePayload = frame_cache.framePayload(beforeFrame)
             stepStarted = time.perf_counter()
             exceptionHit = False
             try:
@@ -545,24 +559,24 @@ async def runFastPlan(
                 }
             elapsedMs = round((time.perf_counter() - stepStarted) * 1000.0, 2)
             executed += 1
-            afterBytes: Optional[bytes] = None
-            lastStepAfterBytes = None
+            afterPayload: Optional[Any] = None
+            lastStepAfterPayload = None
             if useFrames:
-                afterBytes = await _settleStepAfterFrames(
-                    frameScope, frameManager, beforeBytes
+                afterPayload = await _settleStepAfterFrames(
+                    frameScope, frameManager, beforeFrame
                 )
-                if afterBytes is not None:
-                    lastStepAfterBytes = afterBytes
+                if afterPayload is not None:
+                    lastStepAfterPayload = afterPayload
             actionResult = _extractActionResult(step, result)
             if checkEnabled and isPixel:
                 actionResult = effect_check.checkStepEffect(
                     step,
-                    beforeBytes,
-                    afterBytes,
+                    beforePayload,
+                    afterPayload,
                     actionResult,
                     effect_check.targetRegionForStep(step),
                     semanticProbe=_buildSemanticProbe(
-                        beforeBytes, afterBytes, beforeEditable, beforeTitle, user_activity
+                        beforePayload, afterPayload, beforeEditable, beforeTitle, user_activity
                     ),
                 )
             _recordStepLedger(tenantId, ledgerSessionKey, plan, step, actionResult)
@@ -622,7 +636,7 @@ async def runFastPlan(
     # AS-E3：末步后帧存在时作为基线走稳定性等待/签发复用（免固定 300ms+重抓）
     envelope.update(
         await _offerFreshFrame(
-            decision, tenantId, sessionKey, reuseBytes=lastStepAfterBytes
+            decision, tenantId, sessionKey, reuseBytes=lastStepAfterPayload
         )
     )
     envelope["next_hint"] = _nextHint(stopReason, needsObservation)

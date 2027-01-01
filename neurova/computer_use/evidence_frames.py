@@ -36,8 +36,17 @@ __all__ = [
     "evidenceFramesEnabled",
     "buildEvidenceCrop",
     "buildEvidencePair",
+    "frameRgbImage",
     "framesDiffer",
+    "framesDifferImages",
     "framesDifferNormalized",
+    "normalizeFrameRegion",
+    "cropRgbImage",
+    "cropFrameRegion",
+    "changedBoundingBox",
+    "expandFrameRegion",
+    "intersectFrameRegions",
+    "encodeRgbPng",
     "storeEvidence",
     "getEvidence",
     "attachToResult",
@@ -62,14 +71,48 @@ def evidenceFramesEnabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+_NUMPY_MODULE: Any = None
+
+
+def _numpyModule() -> Optional[Any]:
+    """惰性取 numpy（AS-E5 快差分加速）；不可用返回 None 由逐像素回落。"""
+    global _NUMPY_MODULE
+    if _NUMPY_MODULE is None:
+        try:
+            import numpy
+
+            _NUMPY_MODULE = numpy
+        except Exception:  # noqa: BLE001 - 仅性能回落，不阻断差分
+            _NUMPY_MODULE = False
+    return _NUMPY_MODULE or None
+
+
 def _decodeRgbFrame(rawBytes: Optional[bytes]) -> Optional[Image.Image]:
     if not rawBytes:
         return None
     try:
-        return Image.open(io.BytesIO(rawBytes)).convert("RGB")
+        img = Image.open(io.BytesIO(rawBytes))
+        return img if img.mode == "RGB" else img.convert("RGB")
     except Exception as exc:  # noqa: BLE001 - 坏帧不阻断动作结果
         logger.debug("帧差分解码失败: %s", exc)
         return None
+
+
+def frameRgbImage(frame: Any) -> Optional[Image.Image]:
+    """把帧载荷（PNG/JPEG bytes 或 PIL Image/带 .image 的帧对象）归一到 RGB PIL 图。"""
+    if frame is None:
+        return None
+    if isinstance(frame, Image.Image):
+        return frame if frame.mode == "RGB" else frame.convert("RGB")
+    if isinstance(frame, (bytes, bytearray, memoryview)):
+        return _decodeRgbFrame(bytes(frame))
+    image = getattr(frame, "image", None)
+    if isinstance(image, Image.Image):
+        return image if image.mode == "RGB" else image.convert("RGB")
+    png = getattr(frame, "pngBytes", None)
+    if isinstance(png, (bytes, bytearray, memoryview)):
+        return _decodeRgbFrame(bytes(png))
+    return None
 
 
 def _differRgbImages(imgA: Image.Image, imgB: Image.Image, threshold: float) -> Optional[bool]:
@@ -78,6 +121,17 @@ def _differRgbImages(imgA: Image.Image, imgB: Image.Image, threshold: float) -> 
     target = (max(1, imgA.size[0] // scale), max(1, imgA.size[1] // scale))
     smallA = imgA.resize(target)
     smallB = imgB.resize(target)
+    numpyModule = _numpyModule()
+    if numpyModule is not None:
+        try:
+            arrA = numpyModule.asarray(smallA, dtype=numpyModule.int16)
+            arrB = numpyModule.asarray(smallB, dtype=numpyModule.int16)
+            changedGrid = numpyModule.abs(arrA - arrB).sum(axis=2) > 24
+            if changedGrid.size == 0:
+                return None
+            return float(changedGrid.mean()) > threshold
+        except Exception:  # noqa: BLE001 - numpy 异常回落逐像素实现
+            pass
     pixelsA, pixelsB = smallA.load(), smallB.load()
     total = changed = 0
     for y in range(target[1]):
@@ -89,6 +143,23 @@ def _differRgbImages(imgA: Image.Image, imgB: Image.Image, threshold: float) -> 
     if total == 0:
         return None
     return (changed / total) > threshold
+
+
+def framesDifferImages(
+    beforeFrame: Any,
+    afterFrame: Any,
+    threshold: float = 0.01,
+) -> Optional[bool]:
+    """接受 PNG/JPEG bytes 或 PIL Image 的帧差原语（内存图免编解码，AS-E5 共用）。"""
+    if not beforeFrame or not afterFrame:
+        return None
+    imgA = frameRgbImage(beforeFrame)
+    imgB = frameRgbImage(afterFrame)
+    if imgA is None or imgB is None:
+        return None
+    if imgA.size != imgB.size:
+        return True  # 尺寸变化本身就是画面变化（窗口开合/缩放）
+    return _differRgbImages(imgA, imgB, threshold)
 
 
 def framesDiffer(
@@ -104,15 +175,122 @@ def framesDiffer(
         True/False＝变化/无变化；任一侧缺失或解码失败＝None（无法判定，
         调用方不得把 None 当 False 用）。
     """
-    if not beforeBytes or not afterBytes:
+    return framesDifferImages(beforeBytes, afterBytes, threshold)
+
+
+def normalizeFrameRegion(region: Any) -> Optional[Tuple[int, int, int, int]]:
+    """区域 → (x, y, width, height) 整数元组；非法/零面积 → None。"""
+    if isinstance(region, dict):
+        try:
+            parsed = (
+                int(region["x"]), int(region["y"]),
+                int(region["width"]), int(region["height"]),
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+    elif isinstance(region, (tuple, list)) and len(region) == 4:
+        try:
+            parsed = tuple(int(v) for v in region)
+        except (TypeError, ValueError):
+            return None
+    else:
         return None
-    imgA = _decodeRgbFrame(beforeBytes)
-    imgB = _decodeRgbFrame(afterBytes)
+    if parsed[2] <= 0 or parsed[3] <= 0:
+        return None
+    return parsed  # type: ignore[return-value]
+
+
+def cropRgbImage(image: Optional[Image.Image], region: Any) -> Optional[Image.Image]:
+    """按 (x, y, width, height) 在内存中裁剪 RGB 图（越界 clamp；不重编码 PNG）。"""
+    if image is None or not isinstance(image, Image.Image):
+        return None
+    parsed = normalizeFrameRegion(region)
+    if parsed is None:
+        return None
+    x, y, width, height = parsed
+    imgW, imgH = image.size
+    left = max(0, min(x, imgW))
+    top = max(0, min(y, imgH))
+    right = max(0, min(x + width, imgW))
+    bottom = max(0, min(y + height, imgH))
+    if right <= left or bottom <= top:
+        return None
+    return image.crop((left, top, right, bottom))
+
+
+def cropFrameRegion(frame: Any, region: Any) -> Optional[Image.Image]:
+    """bytes/PIL 帧载荷 → 区域裁剪后的 RGB 图；坏帧/非法区域 → None。"""
+    return cropRgbImage(frameRgbImage(frame), region)
+
+
+def expandFrameRegion(
+    region: Any,
+    imageWidth: int,
+    imageHeight: int,
+    pad: int = 8,
+) -> Optional[Tuple[int, int, int, int]]:
+    """区域四周外扩 pad 像素并 clamp 到图像边界。"""
+    parsed = normalizeFrameRegion(region)
+    if parsed is None:
+        return None
+    x, y, width, height = parsed
+    left = max(0, x - max(0, int(pad)))
+    top = max(0, y - max(0, int(pad)))
+    right = min(int(imageWidth), x + width + max(0, int(pad)))
+    bottom = min(int(imageHeight), y + height + max(0, int(pad)))
+    if right <= left or bottom <= top:
+        return None
+    return left, top, right - left, bottom - top
+
+
+def intersectFrameRegions(regionA: Any, regionB: Any) -> Optional[Tuple[int, int, int, int]]:
+    """两个区域的交集；无交集/非法 → None。"""
+    a = normalizeFrameRegion(regionA)
+    b = normalizeFrameRegion(regionB)
+    if a is None or b is None:
+        return None
+    left = max(a[0], b[0])
+    top = max(a[1], b[1])
+    right = min(a[0] + a[2], b[0] + b[2])
+    bottom = min(a[1] + a[3], b[1] + b[3])
+    if right <= left or bottom <= top:
+        return None
+    return left, top, right - left, bottom - top
+
+
+def changedBoundingBox(beforeFrame: Any, afterFrame: Any) -> Optional[Tuple[int, int, int, int]]:
+    """两帧像素变化的包围盒 (x,y,w,h)；像素完全一致/坏帧 → None，尺寸不同 → after 全幅。"""
+    imgA = frameRgbImage(beforeFrame)
+    imgB = frameRgbImage(afterFrame)
     if imgA is None or imgB is None:
         return None
     if imgA.size != imgB.size:
-        return True  # 尺寸变化本身就是画面变化（窗口开合/缩放）
-    return _differRgbImages(imgA, imgB, threshold)
+        return 0, 0, imgB.size[0], imgB.size[1]
+    try:
+        from PIL import ImageChops
+
+        bbox = ImageChops.difference(imgA, imgB).getbbox()
+    except Exception:  # noqa: BLE001 - 坏帧按无变化（不伪造）
+        return None
+    if bbox is None:
+        return None
+    left, top, right, bottom = bbox
+    if right <= left or bottom <= top:
+        return None
+    return left, top, right - left, bottom - top
+
+
+def encodeRgbPng(image: Optional[Image.Image]) -> Optional[bytes]:
+    """把 RGB 图编码为 PNG 字节（按需编一次；失败→None）。"""
+    if image is None or not isinstance(image, Image.Image):
+        return None
+    try:
+        buf = io.BytesIO()
+        image.save(buf, format="PNG")
+        return buf.getvalue()
+    except Exception as exc:  # noqa: BLE001 - 编码失败按无字节
+        logger.debug("帧 PNG 编码失败: %s", exc)
+        return None
 
 
 def framesDifferNormalized(

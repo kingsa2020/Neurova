@@ -197,7 +197,7 @@ class TestFastBatchEffectIntegration:
         monkeypatch.setattr(fc, "settleSeconds", lambda: 0.0)
         seq = list(frames)
 
-        def fakeCapture(scope, manager, *, source="", issue=False, screen_metadata=None):
+        def fakeCapture(scope, manager, *, source="", issue=False, screen_metadata=None, cache=True):
             png = seq.pop(0)
             return fc.putFrame(scope, png, source=source)
 

@@ -448,6 +448,44 @@ class ComputerUseManager:
         """前台注入动作完成打点（动作方法成功路径消费）。"""
         self.stallGuard().markAction()
 
+    def _grabScreenImage(
+        self,
+        region: typing.Tuple[int, int, int, int] = None,
+        *,
+        all_screens: bool = False,
+    ):
+        """按既有坐标语义抓一帧 PIL 图（screenshot 与 captureScreenImage 共用单源）。"""
+        from PIL import ImageGrab
+
+        if region is None:
+            return ImageGrab.grab(all_screens=True)
+        if all_screens:
+            metrics = self._get_virtual_screen_metrics()
+            origin_x, origin_y = (metrics[0], metrics[1]) if metrics else (0, 0)
+            x, y, width, height = (int(v) for v in region)
+            return ImageGrab.grab(
+                bbox=(
+                    origin_x + x,
+                    origin_y + y,
+                    origin_x + x + width,
+                    origin_y + y + height,
+                ),
+                all_screens=True,
+            )
+        return ImageGrab.grab(region)
+
+    def captureScreenImage(self) -> typing.Optional[object]:
+        """抓一帧全虚拟屏 RGB 图像（不编码 PNG/JPEG；AS-E5 快批步骤帧用）。"""
+        try:
+            img = self._grabScreenImage(None, all_screens=True)
+            return img if img.mode == "RGB" else img.convert("RGB")
+        except ImportError:
+            logger.warning("截图失败：缺少 Pillow（pip install Pillow）")
+            return None
+        except Exception as e:
+            logger.error("截图失败: %s", e)
+            return None
+
     def screenshot(
         self,
         region: typing.Tuple[int, int, int, int] = None,
@@ -473,26 +511,9 @@ class ComputerUseManager:
           一律不传这两个参数）。
         """
         try:
-            from PIL import ImageGrab
             import io
 
-            if region is None:
-                img = ImageGrab.grab(all_screens=True)
-            elif all_screens:
-                metrics = self._get_virtual_screen_metrics()
-                origin_x, origin_y = (metrics[0], metrics[1]) if metrics else (0, 0)
-                x, y, width, height = (int(v) for v in region)
-                img = ImageGrab.grab(
-                    bbox=(
-                        origin_x + x,
-                        origin_y + y,
-                        origin_x + x + width,
-                        origin_y + y + height,
-                    ),
-                    all_screens=True,
-                )
-            else:
-                img = ImageGrab.grab(region)
+            img = self._grabScreenImage(region, all_screens=all_screens)
             if max_edge:
                 edge = int(max_edge)
                 if max(img.size) > edge:
