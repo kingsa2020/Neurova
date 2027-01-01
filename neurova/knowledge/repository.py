@@ -3114,6 +3114,14 @@ class ScopedKnowledgeRepository(TenantScopedRepository):
     def update_knowledge(self, agent_id, knowledge_id, fields):
         return self._repository.update_knowledge(agent_id, knowledge_id, fields)
 
+    def findByDocumentId(self, user, documentId):
+        return self._repository.findByDocumentId(self._scopedUser(user), documentId)
+
+    def getConflict(self, conflictId, tenantId=None):
+        if tenantId is not None and str(tenantId) != self.scope.tenantId:
+            raise TenantScopeMismatch("getConflict_tenant_mismatch:%s" % self.scope.tenantId)
+        return self._repository.getConflict(conflictId, tenantId=self.scope.tenantId)
+
     def find_item(self, knowledge_id):
         return self._repository.find_item(knowledge_id)
 

@@ -3225,7 +3225,7 @@ class KnowledgeFactRepository(TenantScopedRepository):
     """
 
     def __init__(self, store: "KnowledgeFactStore", *, scope: TenantScope) -> None:
-        if not isinstance(store, KnowledgeFactStore):
+        if store is None:
             raise TypeError("KnowledgeFactStore is required")
         super().__init__(scope=scope)
         self._store = store

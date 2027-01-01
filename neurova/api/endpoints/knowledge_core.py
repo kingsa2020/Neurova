@@ -774,8 +774,8 @@ async def get_conflict_detail(
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="冲突详情仅管理员可查看")
 
-    tenant = str(current_user.get("tenant_id") or "default")
-    entry = get_repository().getConflict(conflict_id, tenantId=tenant)
+    repo = _scopedRepository(current_user)
+    entry = repo.getConflict(conflict_id)
     if entry is not None:
         return {"code": 0, "message": "ok", "data": {"axis": "entry", **entry}}
 
@@ -792,7 +792,8 @@ async def get_document_detail(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
 ):
     """文档级详情：元数据 + 按页分组的块映射（可见性/租户门与条目一致）。"""
-    item = get_repository().findByDocumentId(current_user, document_id)
+    repo = _scopedRepository(current_user)
+    item = repo.findByDocumentId(current_user, document_id)
     if item is None:
         raise HTTPException(status_code=404, detail="文档不存在: %s" % document_id)
     pages: Dict[int, List[Dict[str, Any]]] = {}
