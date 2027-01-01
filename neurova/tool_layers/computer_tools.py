@@ -139,6 +139,11 @@ def computerActionRefreshTools() -> frozenset:
 
     return frozenset(listBuiltinToolsWithFlag("interactive_desktop"))
 ACTION_REFRESH_DELAY_SECONDS = 0.5  # 等待 UI 渲染出动作效果后再补拍
+# AS-E6：wait_element 全树快照预算（原 600/40 → 300/24）；首探聚焦子树预算 120/12。
+WAIT_ELEMENT_MAX_NODES = 300
+WAIT_ELEMENT_MAX_DEPTH = 24
+WAIT_ELEMENT_FOCUSED_MAX_NODES = 120
+WAIT_ELEMENT_FOCUSED_MAX_DEPTH = 12
 
 # ── P2-5 跨会话前台输入租约（CONTROLLER_BUSY）──────────────────
 # 鼠标/键盘是全局单例：一个会话正在注入前台输入时，其它会话的前台桌面动作
@@ -683,36 +688,65 @@ class ComputerToolsMixin:
         lastError = ""
         lastElement = None
         needle = name.lower() if ignore_case else name
+        from neurova.computer_use.wait_backoff import initialPollMs, nextPollMs
+
+        nextSleepMs = initialPollMs(poll_ms)
+        firstAttempt = True
+        windowTitle = params.get("window_title")
+
+        def _matchElement(snapshot: Dict) -> Optional[Dict]:
+            for element in snapshot.get("elements") or []:
+                elementRole = str(element.get("role") or "").lower()
+                if role and elementRole != role:
+                    continue
+                elementName = str(element.get("name") or "")
+                haystack = elementName.lower() if ignore_case else elementName
+                if name and (haystack != needle if exact else needle not in haystack):
+                    continue
+                return element
+            return None
+
         while True:
-            try:
-                snapshot = await asyncio.to_thread(
-                    self._desktop_uia().snapshot,
-                    params.get("window_title"),
-                    600,
-                    40,
-                    None,
-                    None,
-                    False,
-                    None,
-                )
-            except Exception as exc:  # noqa: BLE001
-                return {"success": False, "error": f"控件树快照失败: {exc}",
-                        "code": "backend_error"}
-            if not snapshot.get("success"):
-                lastError = str(snapshot.get("error") or "snapshot failed")
-            else:
-                lastError = ""
-                lastElement = None
-                for element in snapshot.get("elements") or []:
-                    elementRole = str(element.get("role") or "").lower()
-                    if role and elementRole != role:
-                        continue
-                    elementName = str(element.get("name") or "")
-                    haystack = elementName.lower() if ignore_case else elementName
-                    if name and (haystack != needle if exact else needle not in haystack):
-                        continue
-                    lastElement = element
-                    break
+            desktop = self._desktop_uia()
+            snapshot = None
+            if firstAttempt and not windowTitle:
+                focusedFn = getattr(desktop, "snapshotFocused", None)
+                if callable(focusedFn):
+                    try:
+                        focusedSnap = await asyncio.to_thread(
+                            focusedFn,
+                            WAIT_ELEMENT_FOCUSED_MAX_NODES,
+                            WAIT_ELEMENT_FOCUSED_MAX_DEPTH,
+                        )
+                    except Exception:  # noqa: BLE001 - 轻探失败回落全树快照
+                        focusedSnap = None
+                    if isinstance(focusedSnap, dict) and focusedSnap.get("success"):
+                        snapshot = focusedSnap
+                        lastError = ""
+                        lastElement = _matchElement(snapshot)
+                        if lastElement is None:
+                            snapshot = None  # 聚焦子树未命中 → 同一轮回落全树快照
+            firstAttempt = False
+            if snapshot is None:
+                try:
+                    snapshot = await asyncio.to_thread(
+                        desktop.snapshot,
+                        windowTitle,
+                        WAIT_ELEMENT_MAX_NODES,
+                        WAIT_ELEMENT_MAX_DEPTH,
+                        None,
+                        None,
+                        False,
+                        None,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    return {"success": False, "error": f"控件树快照失败: {exc}",
+                            "code": "backend_error"}
+                if not snapshot.get("success"):
+                    lastError = str(snapshot.get("error") or "snapshot failed")
+                else:
+                    lastError = ""
+                    lastElement = _matchElement(snapshot)
             present = lastElement is not None
             if (expect == "present" and present) or (expect == "absent" and not present):
                 result = {
@@ -739,7 +773,11 @@ class ComputerToolsMixin:
                 }
                 await self._emit_computer_event("computer_wait_element", params, result)
                 return result
-            await asyncio.sleep(poll_ms / 1000.0)
+            remainingMs = max(0.0, timeout_ms - elapsedMs)
+            delayMs = min(float(nextSleepMs), remainingMs)
+            if delayMs > 0:
+                await asyncio.sleep(delayMs / 1000.0)
+            nextSleepMs = nextPollMs(nextSleepMs, poll_ms)
 
     async def _execute_computer_wait_surface(self, params: Dict) -> Dict:
         """UIA 轮询等待 surface（菜单/popover/对话框）出现。
@@ -837,11 +875,13 @@ class ComputerToolsMixin:
                     "action_result": semantic["action_result"],
                 }
             else:
+                from neurova.computer_use.input_defaults import DEFAULT_TYPE_INTERVAL_SECONDS
+
                 result = await asyncio.to_thread(
                     actions.type_text,
                     get_computer_use_manager(),
                     text,
-                    float(params.get("interval", 0.05)),
+                    float(params.get("interval", DEFAULT_TYPE_INTERVAL_SECONDS)),
                 )
                 if result.get("success") is True:
                     from neurova.computer_use import action_result as _ar
@@ -912,12 +952,14 @@ class ComputerToolsMixin:
                 await self._emit_computer_event("computer_key", params, frame_refusal)
                 return frame_refusal
 
+            from neurova.computer_use.input_defaults import DEFAULT_KEY_INTERVAL_SECONDS
+
             result = await asyncio.to_thread(
                 actions.press_key,
                 get_computer_use_manager(),
                 params.get("key"),
                 params.get("repeat", 1),
-                params.get("interval", 0.05),
+                params.get("interval", DEFAULT_KEY_INTERVAL_SECONDS),
             )
             success = result.get("success") is True
             if not success:
@@ -980,6 +1022,8 @@ class ComputerToolsMixin:
                 await self._emit_computer_event("computer_drag", params, frame_refusal)
                 return frame_refusal
 
+            from neurova.computer_use.input_defaults import DEFAULT_DRAG_DURATION_SECONDS
+
             result = await asyncio.to_thread(
                 actions.drag,
                 get_computer_use_manager(),
@@ -987,7 +1031,7 @@ class ComputerToolsMixin:
                 params.get("start_y"),
                 params.get("end_x"),
                 params.get("end_y"),
-                params.get("duration", 0.5),
+                params.get("duration", DEFAULT_DRAG_DURATION_SECONDS),
                 params.get("button", "left"),
             )
             success = result.get("success") is True

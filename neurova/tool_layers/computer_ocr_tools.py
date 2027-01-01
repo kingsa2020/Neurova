@@ -212,6 +212,9 @@ class ComputerOcrToolsMixin:
         startedAt = time.monotonic()
         lastMatches: List[Dict[str, Any]] = []
         engine = None
+        from neurova.computer_use.wait_backoff import initialPollMs, nextPollMs
+
+        nextSleepMs = initialPollMs(poll_ms)
         while True:
             try:
                 frame = await self._ocrFrame(region)
@@ -259,7 +262,11 @@ class ComputerOcrToolsMixin:
                     result["space"] = frame.get("space")
                 await self._emit_computer_event("computer_wait_text", params, result)
                 return result
-            await asyncio.sleep(poll_ms / 1000.0)
+            remainingMs = max(0.0, timeout_ms - elapsedMs)
+            delayMs = min(float(nextSleepMs), remainingMs)
+            if delayMs > 0:
+                await asyncio.sleep(delayMs / 1000.0)
+            nextSleepMs = nextPollMs(nextSleepMs, poll_ms)
 
     # ── OCR 点击 ─────────────────────────────────────
 

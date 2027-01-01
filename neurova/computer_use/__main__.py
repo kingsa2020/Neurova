@@ -19,6 +19,8 @@ import json
 import sys
 from typing import Any, Dict, List, Optional
 
+from neurova.computer_use.input_defaults import DEFAULT_TYPE_INTERVAL_SECONDS
+
 
 class _UsageError(ValueError):
     """用法/参数错误（退出码 2）"""
@@ -275,7 +277,7 @@ def _build_parser() -> _EnvelopeParser:
     p.add_argument("--button", default="left", choices=["left", "right", "middle"])
     p = sub.add_parser("type", help="键入文本")
     p.add_argument("--text", required=True)
-    p.add_argument("--interval", type=float, default=0.05)
+    p.add_argument("--interval", type=float, default=DEFAULT_TYPE_INTERVAL_SECONDS)
     p = sub.add_parser("scroll", help="滚轮")
     p.add_argument("--x", type=int, required=True)
     p.add_argument("--y", type=int, required=True)

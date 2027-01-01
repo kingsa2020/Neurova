@@ -136,8 +136,14 @@ DEFAULT_MAX_DEPTH = 32
 # ── 卡 A：点击效果见证 ────────────────────────────────
 # 投递回执（InvokePattern.Invoke 返回）只证明"已发出"，不证明应用做了什么。
 # 动作前后各读一次状态，命中任一见证才报 confirmed；读不到就诚实 unverifiable。
-EFFECT_WITNESS_TIMEOUT_S = 0.4
-EFFECT_WITNESS_POLL_S = 0.1
+# AS-E6：见证等待收窄（旧 0.4/0.1 最坏白等 400ms；现 200ms 内以 40ms 步长复读，
+# 动作后仍先立即读一次，命中即零等待返回）。
+EFFECT_WITNESS_TIMEOUT_S = 0.2
+EFFECT_WITNESS_POLL_S = 0.04
+
+# 聚焦子树轻探预算（wait_element 首探先走 focused subtree，未命中再落全树快照）
+FOCUSED_SNAPSHOT_MAX_NODES = 120
+FOCUSED_SNAPSHOT_MAX_DEPTH = 12
 
 # ── J6：树元数据 / 词元合并 / 零面积过滤 ─────────────────────
 MERGE_WORD_NODES_ENV = "NEUROVA_CU_MERGE_WORD_NODES"
@@ -591,6 +597,41 @@ class DesktopUIAManager:
                 result["elements"] = kept
                 result["skeleton"] = True
             return result
+
+    def snapshotFocused(
+        self,
+        max_nodes: int = FOCUSED_SNAPSHOT_MAX_NODES,
+        max_depth: int = FOCUSED_SNAPSHOT_MAX_DEPTH,
+    ) -> Optional[Dict[str, Any]]:
+        """聚焦子树轻探（AS-E6）：只枚举当前焦点控件子树，不写会话缓存。
+
+        后端不支持（非 Windows/无 walk_focused）或读取失败 → None，调用方回落
+        既有全树 `snapshot`；成功返回 {success, elements[index], truncated}。
+        """
+        if self._backend is None:
+            return None
+        walkFocused = getattr(self._backend, "walk_focused", None)
+        if not callable(walkFocused):
+            return None
+        max_nodes = max(int(max_nodes or FOCUSED_SNAPSHOT_MAX_NODES), 1)
+        max_depth = max(int(max_depth or FOCUSED_SNAPSHOT_MAX_DEPTH), 1)
+        try:
+            elements, stats = walkFocused(max_nodes, max_depth)
+        except Exception as e:  # noqa: BLE001 - 轻探失败回落全树快照
+            logger.debug("聚焦子树轻探失败（回落全树）: %s", e)
+            return None
+        stored = [el for el in (elements or []) if isinstance(el, dict) and _keepTreeNode(el)]
+        public_elements: typing.List[Dict[str, Any]] = []
+        for i, el in enumerate(stored):
+            el["index"] = i
+            public_elements.append({k: v for k, v in el.items() if not k.startswith("_")})
+        return {
+            "success": True,
+            "elements": public_elements,
+            "truncated": len(stored) >= max_nodes or bool((stats or {}).get("depth_truncated")),
+            "max_nodes": max_nodes,
+            "max_depth": max_depth,
+        }
 
     def _listSiblingSurfaces(
         self, window: Dict[str, Any], exclude_hwnd: Optional[int] = None
@@ -1328,6 +1369,29 @@ class UiautomationBackend:
 
         visit(root, 0)
         return elements, stats
+
+    def walk_focused(
+        self,
+        max_nodes: int = FOCUSED_SNAPSHOT_MAX_NODES,
+        max_depth: int = FOCUSED_SNAPSHOT_MAX_DEPTH,
+    ) -> tuple:
+        """AS-E6：只枚举当前焦点控件子树（wait_element 首探用；失败由调用方回落全树）。"""
+        ensureComApartment()
+        import uiautomation as auto
+
+        focused = auto.GetFocusedControl()
+        if focused is None:
+            return [], {"depth_truncated": False, "observed_max_depth": 0}
+        if pidExcluded(self._pidOf(focused)):
+            return [], {"depth_truncated": False, "observed_max_depth": 0}
+        return self.walk({"_control": focused}, int(max_nodes), int(max_depth))
+
+    @staticmethod
+    def _pidOf(ctrl: Any) -> int:
+        try:
+            return int(ctrl.ProcessId or 0)
+        except Exception:  # noqa: BLE001 - 进程号取不到按不排除
+            return 0
 
     def list_windows(self, limit: int = 50) -> list:
         """枚举桌面顶层窗口（P2-6）：title/class/pid/hwnd/rect/focused。

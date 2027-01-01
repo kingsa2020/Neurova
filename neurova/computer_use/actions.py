@@ -20,6 +20,11 @@
 from typing import Any, Dict, Optional
 
 from neurova.core.logger import get_logger
+from neurova.computer_use.input_defaults import (
+    DEFAULT_DRAG_DURATION_SECONDS,
+    DEFAULT_KEY_INTERVAL_SECONDS,
+    DEFAULT_TYPE_INTERVAL_SECONDS,
+)
 from neurova.computer_use.lane_mutex import (
     DESKTOP_LANE,
     LaneRefusal,
@@ -113,7 +118,7 @@ def click_screenshot_point(manager: Any, x: Any, y: Any, button: str = "left") -
     return result
 
 
-def type_text(manager: Any, text: Any, interval: float = 0.05) -> Dict:
+def type_text(manager: Any, text: Any, interval: float = DEFAULT_TYPE_INTERVAL_SECONDS) -> Dict:
     """键盘输入文本（C5：超阈值长文本附 paste 引导，不拒绝执行）"""
     if not text:
         return {"error": "缺少输入文本"}
@@ -167,7 +172,7 @@ def screenshot_bytes(manager: Any, region=None) -> Optional[bytes]:
     return manager.screenshot(region)
 
 
-def press_key(manager: Any, key: Any, repeat: Any = 1, interval: Any = 0.05) -> Dict:
+def press_key(manager: Any, key: Any, repeat: Any = 1, interval: Any = DEFAULT_KEY_INTERVAL_SECONDS) -> Dict:
     """按键/组合键（P2-7；键名归一与键表校验在 manager 层单源）"""
     if not str(key or "").strip():
         return {"error": "缺少按键参数 key"}
@@ -178,7 +183,7 @@ def press_key(manager: Any, key: Any, repeat: Any = 1, interval: Any = 0.05) -> 
     try:
         interval_f = max(0.0, float(interval or 0.0))
     except (TypeError, ValueError):
-        interval_f = 0.05
+        interval_f = DEFAULT_KEY_INTERVAL_SECONDS
     try:
         with _holdDesktopLane("computer_key"):
             success = manager.press_key(str(key), repeat_n, interval_f)
@@ -209,16 +214,16 @@ def drag(
     start_y: Any,
     end_x: Any,
     end_y: Any,
-    duration: Any = 0.5,
+    duration: Any = DEFAULT_DRAG_DURATION_SECONDS,
     button: str = "left",
 ) -> Dict:
     """按截图像素坐标拖拽（P2-7；DPI/多屏换算在 manager 坐标链）"""
     if start_x is None or start_y is None or end_x is None or end_y is None:
         return {"error": "缺少坐标参数 start_x/start_y/end_x/end_y"}
     try:
-        duration_f = max(0.05, float(duration or 0.5))
+        duration_f = max(0.05, float(duration or DEFAULT_DRAG_DURATION_SECONDS))
     except (TypeError, ValueError):
-        duration_f = 0.5
+        duration_f = DEFAULT_DRAG_DURATION_SECONDS
     from neurova.computer_use import evidence_frames as _ef
 
     evidenceOn = _ef.evidenceFramesEnabled()

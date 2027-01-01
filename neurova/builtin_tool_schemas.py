@@ -68,7 +68,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
             "type": "object",
             "properties": {
                 "text": {"type": "string", "description": "输入文本"},
-                "interval": {"type": "number", "description": "每字符输入间隔秒数（仅像素兜底路径生效，默认 0.05）"},
+                "interval": {"type": "number", "description": "每字符输入间隔秒数（仅像素兜底路径生效，默认 0.01）"},
                 "baseline_frame_id": _BASELINE_FRAME_ID_SCHEMA,
                 "operation_id": {"type": "string", "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带"},
             },
@@ -333,7 +333,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "start_y": {"type": "number", "description": "起点 Y（截图像素坐标）"},
                 "end_x": {"type": "number", "description": "终点 X（截图像素坐标）"},
                 "end_y": {"type": "number", "description": "终点 Y（截图像素坐标）"},
-                "duration": {"type": "number", "description": "拖拽时长秒（默认 0.5，过快可能丢事件）"},
+                "duration": {"type": "number", "description": "拖拽时长秒（默认 0.25，过快可能丢事件）"},
                 "button": {"type": "string", "description": "鼠标按钮 left/right/middle", "default": "left"},
                 "frame_id": _FRAME_ID_SCHEMA,
                 "operation_id": {"type": "string", "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带"},
@@ -430,7 +430,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
     },
     "computer_wait_element": {
         "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("none",)},
-        "description": "【等待控件】轮询语义控件树（UIA/AX/AT-SPI）直到指定角色/名称的元素出现（expect=present）或消失（expect=absent）。用于等弹窗/按钮/输入框出现，比反复快照省 token；超时如实返回 matched=false 与最后错误。窗口标题可选（缺省前台窗口）。",
+        "description": "【等待控件】轮询语义控件树（UIA/AX/AT-SPI）直到指定角色/名称的元素出现（expect=present）或消失（expect=absent）。用于等弹窗/按钮/输入框出现，比反复快照省 token；缺省前台窗口时先读聚焦子树再回落全树快照，轮询间隔自适应从短起步退避到 poll_interval_ms；超时如实返回 matched=false 与最后错误。窗口标题可选（缺省前台窗口）。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -442,7 +442,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                            "description": "present=等出现（默认）；absent=等消失"},
                 "window_title": {"type": "string", "description": "可选。目标窗口标题；缺省前台窗口"},
                 "timeout_ms": {"type": "integer", "description": "最长等待毫秒（默认 5000，上限 25000）"},
-                "poll_interval_ms": {"type": "integer", "description": "快照轮询间隔毫秒（默认 250，下限 100）"},
+                "poll_interval_ms": {"type": "integer", "description": "快照轮询上限毫秒（默认 250，下限 100；前几轮自适应缩短）"},
             },
             "required": [],
         },
@@ -498,7 +498,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "exact": {"type": "boolean", "description": "可选。true=完全相等；缺省包含匹配"},
                 "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
                 "timeout_ms": {"type": "integer", "description": "最长等待毫秒（默认 5000，上限 25000）"},
-                "poll_interval_ms": {"type": "integer", "description": "OCR 轮询间隔毫秒（默认 300，下限 100）"},
+                "poll_interval_ms": {"type": "integer", "description": "OCR 轮询上限毫秒（默认 300，下限 100；前几轮自适应缩短）"},
                 "region": _REGION_SCHEMA,
             },
             "required": ["text"],

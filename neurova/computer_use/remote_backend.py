@@ -18,6 +18,11 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterator, Optional, Tuple
 
 from neurova.core.logger import get_logger
+from neurova.computer_use.input_defaults import (
+    DEFAULT_DRAG_DURATION_SECONDS,
+    DEFAULT_KEY_INTERVAL_SECONDS,
+    DEFAULT_TYPE_INTERVAL_SECONDS,
+)
 
 logger = get_logger(__name__)
 
@@ -77,7 +82,7 @@ class RemoteComputerUseManager:
         out = self._call("click", {"x": x, "y": y, "button": button})
         return bool(out.get("success"))
 
-    def type_text(self, text: str, interval: float = 0.05) -> bool:
+    def type_text(self, text: str, interval: float = DEFAULT_TYPE_INTERVAL_SECONDS) -> bool:
         return bool(self._call("type", {"text": text, "interval": interval}).get("success"))
 
     def scroll(self, x: Any, y: Any, vertical: int, horizontal: int = 0) -> bool:
@@ -126,7 +131,7 @@ class RemoteComputerUseManager:
         """枚举来宾桌面顶层窗口（与本地 DesktopUIAManager.list_windows 同签名）"""
         return self._call("list_windows", {"limit": limit})
 
-    def press_key(self, key: str, repeat: int = 1, interval: float = 0.05) -> bool:
+    def press_key(self, key: str, repeat: int = 1, interval: float = DEFAULT_KEY_INTERVAL_SECONDS) -> bool:
         return bool(self._call(
             "key", {"key": key, "repeat": repeat, "interval": interval}
         ).get("success"))
@@ -135,7 +140,7 @@ class RemoteComputerUseManager:
         return bool(self._call("paste", {"text": text}).get("success"))
 
     def drag(self, start_x: Any, start_y: Any, end_x: Any, end_y: Any,
-             duration: float = 0.5, button: str = "left") -> bool:
+             duration: float = DEFAULT_DRAG_DURATION_SECONDS, button: str = "left") -> bool:
         return bool(self._call("drag", {
             "start_x": start_x, "start_y": start_y, "end_x": end_x, "end_y": end_y,
             "duration": duration, "button": button,

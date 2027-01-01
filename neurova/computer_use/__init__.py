@@ -16,6 +16,11 @@ from __future__ import annotations
 from neurova.core.logger import get_logger
 from neurova.core.lazy_singleton import lazySingleton
 from .input_pacing import loadPyAutoGUI
+from .input_defaults import (
+    DEFAULT_DRAG_DURATION_SECONDS,
+    DEFAULT_KEY_INTERVAL_SECONDS,
+    DEFAULT_TYPE_INTERVAL_SECONDS,
+)
 import contextvars
 import threading
 import os
@@ -552,7 +557,7 @@ class ComputerUseManager:
             logger.error("点击失败: %s", e)
             return False
 
-    def type_text(self, text: str, interval: float = 0.05) -> bool:
+    def type_text(self, text: str, interval: float = DEFAULT_TYPE_INTERVAL_SECONDS) -> bool:
         """输入文本（进程内 pyautogui）"""
         try:
             pyautogui = loadPyAutoGUI()
@@ -602,7 +607,7 @@ class ComputerUseManager:
             logger.error("滚动失败: %s", e)
             return False
 
-    def press_key(self, key: str, repeat: int = 1, interval: float = 0.05) -> bool:
+    def press_key(self, key: str, repeat: int = 1, interval: float = DEFAULT_KEY_INTERVAL_SECONDS) -> bool:
         """按键/组合键（P2-7）：'+' 组合键走 hotkey，单键走 press；别名归一后以
         pyautogui 键表校验，表外键名拒绝（不盲发）。"""
         names = normalizeKeyChord(key)
@@ -803,7 +808,7 @@ class ComputerUseManager:
         start_y: typing.Any,
         end_x: typing.Any,
         end_y: typing.Any,
-        duration: float = 0.5,
+        duration: float = DEFAULT_DRAG_DURATION_SECONDS,
         button: str = "left",
     ) -> bool:
         """拖拽（P2-7）：截图像素坐标经坐标链换算后 moveTo+dragTo。"""
@@ -817,7 +822,9 @@ class ComputerUseManager:
             ex, ey = self.convert_screenshot_point(end_x, end_y)
             pyautogui.moveTo(int(sx), int(sy))
             pyautogui.dragTo(
-                int(ex), int(ey), duration=max(0.05, float(duration or 0.5)), button=button
+                int(ex), int(ey),
+                duration=max(0.05, float(duration or DEFAULT_DRAG_DURATION_SECONDS)),
+                button=button,
             )
             self.markDesktopAction()
             return True
