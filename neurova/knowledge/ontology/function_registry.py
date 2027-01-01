@@ -154,22 +154,43 @@ class FunctionRegistry:
     # ── 读 ────────────────────────────────────────────────────
 
     def get(self, functionId: str, tenantId: str = "default") -> Optional[Dict[str, Any]]:
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT * FROM ontology_functions"
+            " WHERE " + tenantSqlPredicate() + " AND function_id = :functionId"
+        )
         with self._store._lock:
-            getClause, getParams = tenant_sql_where(str(tenantId or "default"))
-            row = self._store._conn.execute(
-                "SELECT * FROM ontology_functions WHERE %s AND function_id = ?" % getClause,
-                (*getParams, str(functionId or "").strip())).fetchone()
+            try:
+                row = connection.fetchOne(
+                    sql, {"functionId": str(functionId or "").strip()}
+                )
+            finally:
+                connection.close()
         return self._hydrate(row) if row is not None else None
 
     def list(self, tenantId: str = "default",
              includeDisabled: bool = False) -> List[Dict[str, Any]]:
-        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
-        sql = "SELECT * FROM ontology_functions WHERE " + tenantClause
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        clauses = [tenantSqlPredicate()]
         if not includeDisabled:
-            sql += " AND enabled = 1"
-        sql += " ORDER BY function_id"
+            clauses.append("enabled = 1")
+        sql = (
+            "SELECT * FROM ontology_functions WHERE " + " AND ".join(clauses)
+            + " ORDER BY function_id"
+        )
         with self._store._lock:
-            rows = self._store._conn.execute(sql, tenantParams).fetchall()
+            try:
+                rows = connection.fetchAll(sql)
+            finally:
+                connection.close()
         return [self._hydrate(row) for row in rows]
 
     @staticmethod
