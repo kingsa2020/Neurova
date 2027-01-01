@@ -256,10 +256,9 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
   `captureFrame` 7 次、`_emit_action_refreshed_screenshot` 32.5ms 且 2 个 refreshed 事件带图）；
   非 vision 后端命令 1154.2/423.3ms → 496.6/375.5ms；OCR 引擎按种类单例缓存、
   PAUSE 归零、拖拽默认 0.25s、键入默认 0.01s、按键默认 0.05s、聚焦子树优先等待。
-  短文本 UIA 读回补 CR/LF 归一 + 焦点文本兜底（真 Notepad 读回 `PROBE ONE
-PROBE TWO`
+  短文本 UIA 读回补 CR/LF 归一 + 焦点文本兜底（真 Notepad 读回 `PROBE ONE\rPROBE TWO`
   命中 `value_readback`）。
-- 真机 Notepad fixture（固定 gpt-4o 画像，3 次/路径）：自动模式 `fast/fast_vision_ready`
+- 2026-12-20 历史读数（AS-E 速度批前，留档对照）——真机 Notepad fixture（固定 gpt-4o 画像，3 次/路径）：自动模式 `fast/fast_vision_ready`
   fast 批 3/3 confirmed（平均 2860.9ms；单步含前后帧/核验开销）、slow 3/3 confirmed（平均 1107.3ms）；
   `force_slow` 读数 `slow/config_off`、fast 调用被拒（首条 `unsupported_method`，同参复调被 retry 门抑制）、
   慢模 3/3 confirmed（平均 ~1104ms）。完整读数报告见本地 `docs/05-reports/computer-use-mode-ab-eval-2026-12-20.md`
