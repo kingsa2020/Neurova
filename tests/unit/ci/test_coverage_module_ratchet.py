@@ -195,13 +195,13 @@ class TestRatchetCliIntegration:
 
 class TestRepoRatchetConfig:
     def testRatchetJsonCarriesModuleBaselinesAndTotalFloor(self):
-        data = json.loads(
+        ratchetPayload = json.loads(
             (PROJECT_ROOT / "scripts" / "ci" / "coverage_ratchet.json").read_text(
                 encoding="utf-8"
             )
         )
-        assert data["fail_under"] >= 60, "总 fail_under 必须保留为地板"
-        modules = data.get("modules")
+        assert ratchetPayload["fail_under"] >= 60, "总 fail_under 必须保留为地板"
+        modules = ratchetPayload.get("modules")
         assert isinstance(modules, dict) and modules, "分模块棘轮必须记录各模块目录基线"
         for name, baseline in modules.items():
             assert name == "neurova" or name.startswith("neurova/"), (

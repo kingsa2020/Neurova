@@ -39,6 +39,18 @@ class TestCommandConstruction:
         assert command[command.index("--shard") + 1] == "3"
         assert command[command.index("--report-dir") + 1] == "nightly-reports"
         assert command[command.index("--max-files-per-shard") + 1] == "80"
+        assert command[command.index("--shard-timeout") + 1] == str(
+            runner.DEFAULT_SHARD_TIMEOUT_SECONDS
+        )
+        assert "--fail-on-test-failure" not in command
+        strict = runner.buildShardRunnerCommand(
+            shard=1,
+            reportDir=Path("r"),
+            shardTimeout=60,
+            failOnTestFailure=True,
+        )
+        assert strict[strict.index("--shard-timeout") + 1] == "60"
+        assert "--fail-on-test-failure" in strict
 
 
 class TestOutcomeParsing:
@@ -126,6 +138,51 @@ class TestRunShard:
         assert runner.processExitCode(failed, failOnTestFailure=True) == 1
         assert runner.processExitCode(passed, failOnTestFailure=True) == 0
 
+    def testShardTimeoutKillsHangingProcessAndReportsTimeout(self, tmp_path, monkeypatch):
+        """收集/退出阶段挂住时，单用例 --timeout 管不到——必须有分片级硬超时。"""
+        probe = tmp_path / "test_probe_hang.py"
+        probe.write_text("def test_probe_hang():\n    pass\n", encoding="utf-8")
+        reportDir = tmp_path / "reports"
+
+        class HangingProc:
+            returncode = None
+
+            def __init__(self):
+                self.killed = False
+
+            def wait(self, timeout=None):
+                if not self.killed and timeout is not None:
+                    raise runner.subprocess.TimeoutExpired("pytest", timeout)
+                return self.returncode
+
+            def kill(self):
+                self.killed = True
+                self.returncode = -9
+                return None
+
+        proc = HangingProc()
+        monkeypatch.setattr(runner.subprocess, "Popen", lambda *a, **k: proc)
+
+        report = runner.runShard(
+            files=[str(probe)],
+            label="hang",
+            shard=5,
+            reportDir=reportDir,
+            cwd=tmp_path,
+            clock=self._clock([1.0, 31.0]),
+            shardTimeout=30,
+        )
+
+        assert proc.killed is True, "分片超时必须终止挂住的子进程"
+        assert report["status"] == "timeout"
+        assert report["timedOut"] is True
+        assert report["exitCode"] == -9
+        assert report["shardTimeoutSeconds"] == 30
+        assert "超过分片时限" in report["summary"]
+        assert (reportDir / "shard-05.json").is_file()
+        assert runner.processExitCode(report, failOnTestFailure=False) == 0
+        assert runner.processExitCode(report, failOnTestFailure=True) == 1
+
 
 class TestAggregation:
     @staticmethod
@@ -207,3 +264,97 @@ class TestAggregation:
         code = runner.main(["--aggregate", str(tmp_path)])
         assert code == 1
         assert "未找到" in capsys.readouterr().err
+
+    def testMissingExpectedShardsAreMarkedIncompleteNotDropped(self, tmp_path):
+        """某片没产出报告时，聚合不得缩小分母——缺片必须明确记为未完成。"""
+        self._writeReport(
+            tmp_path / "nightly-report-1",
+            "shard-01.json",
+            {
+                "version": 1,
+                "shard": 1,
+                "label": "tests/unit/api",
+                "fileCount": 80,
+                "durationSeconds": 10.0,
+                "peakRssKib": None,
+                "peakRssMiB": None,
+                "exitCode": 0,
+                "status": "passed",
+                "summary": "80 passed in 10.00s",
+                "failedTests": [],
+                "logFile": "shard-01.log",
+            },
+        )
+        combined = runner.aggregateReports(tmp_path, expectedShards=3, expectedFiles=200)
+        assert combined["shardCount"] == 3
+        assert combined["reportedShards"] == 1
+        assert combined["passedShards"] == 1
+        assert combined["failedShards"] == 2
+        assert combined["missingShards"] == [2, 3]
+        assert combined["expectedFileCount"] == 200
+        assert combined["missingFileCount"] == 120
+        assert combined["fileCountMatches"] is False
+        markdown = runner.renderMarkdownSummary(combined)
+        assert "缺失" in markdown and "shard 2" in markdown
+        assert "全部分片通过" not in markdown
+        assert runner.aggregateExitCode(combined, failOnTestFailure=False) == 0
+        assert runner.aggregateExitCode(combined, failOnTestFailure=True) == 1
+
+    def testFailedShardWithoutNamedTestsStillNotReportedAsAllPassed(self):
+        combined = {
+            "version": 1,
+            "shardCount": 1,
+            "reportedShards": 1,
+            "missingShards": [],
+            "fileCount": 10,
+            "expectedFileCount": None,
+            "missingFileCount": 0,
+            "fileCountMatches": True,
+            "passedShards": 0,
+            "failedShards": 1,
+            "totalDurationSeconds": 5.0,
+            "maxDurationSeconds": 5.0,
+            "maxPeakRssKib": None,
+            "shards": [
+                {
+                    "shard": 1,
+                    "label": "tests/unit/core",
+                    "fileCount": 10,
+                    "durationSeconds": 5.0,
+                    "peakRssMiB": None,
+                    "exitCode": -9,
+                    "status": "timeout",
+                    "summary": "超过分片时限 30s，已终止进程",
+                    "failedTests": [],
+                    "logFile": "shard-01.log",
+                }
+            ],
+            "failedTests": [],
+        }
+        markdown = runner.renderMarkdownSummary(combined)
+        assert "全部分片通过" not in markdown
+        assert "失败/未完成分片" in markdown
+        assert "exitCode=-9" in markdown and "shard-01.log" in markdown
+
+    def testStrictAggregateReturnsFailureOnFailedShard(self, tmp_path, capsys):
+        self._writeReport(
+            tmp_path / "shard-01.json",
+            "shard-01.json",
+            {
+                "version": 1,
+                "shard": 1,
+                "label": "tests/unit/core",
+                "fileCount": 1,
+                "durationSeconds": 1.0,
+                "peakRssKib": None,
+                "peakRssMiB": None,
+                "exitCode": 1,
+                "status": "failed",
+                "summary": "1 failed in 1.00s",
+                "failedTests": ["tests/unit/core/test_x.py::test_bad"],
+                "logFile": "shard-01.log",
+            },
+        )
+        assert runner.main(["--aggregate", str(tmp_path)]) == 0
+        assert runner.main(["--aggregate", str(tmp_path), "--fail-on-test-failure"]) == 1
+        capsys.readouterr()

@@ -93,7 +93,10 @@ jobs:
       - name: Aggregate nightly report
         run: |
           python scripts/ci/nightly_full_test_runner.py \
-            --aggregate nightly-reports --summary >> "$GITHUB_STEP_SUMMARY"
+            --aggregate nightly-reports --summary \
+            --expected-shards "${{ needs.matrix.outputs.shardCount }}" \
+            --expected-files "${{ needs.matrix.outputs.totalFiles }}" \
+            >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload combined report
         uses: actions/upload-artifact@v4

@@ -51,14 +51,14 @@ def loadRatchet(path: Path) -> float:
 def loadModuleBaselines(path: Path) -> Dict[str, float]:
     """读分模块基线；文件缺失或未启用分模块时返回空表，结构损坏响亮失败。"""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        ratchetPayload = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     except (ValueError, OSError) as e:
         raise ValueError(f"分模块棘轮记录不可读：{path}：{e}") from e
-    if not isinstance(data, dict):
+    if not isinstance(ratchetPayload, dict):
         raise ValueError(f"棘轮文件不是 JSON 对象：{path}")
-    raw = data.get("modules")
+    raw = ratchetPayload.get("modules")
     if raw is None:
         return {}
     if not isinstance(raw, dict):

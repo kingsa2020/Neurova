@@ -8,13 +8,16 @@
 报告语义：
 - 每片落 `shard-<NN>.json` 与 `shard-<NN>.log`；
 - 记录耗时、子进程峰值 RSS（平台不支持时为 `null`，不伪装成 0）、退出码与失败用例；
+- 分片级硬超时覆盖收集/退出阶段挂死（单用例 `--timeout` 管不到），超时终止进程并记 `timeout`；
 - 默认返回 0（夜间巡检不是合并门禁），`--fail-on-test-failure` 才传播测试失败；
-- `--aggregate` 聚合各片报告，输出 Markdown 表格供 `$GITHUB_STEP_SUMMARY` 使用。
+- `--aggregate` 按预期分片数/文件数核对缺片，聚合输出 Markdown 表格供
+  `$GITHUB_STEP_SUMMARY` 使用；缺片明确记为未完成，不缩小统计分母。
 
 用法：
     python scripts/ci/nightly_full_test_runner.py --shard 1 --report-dir nightly-reports
     python scripts/ci/nightly_full_test_runner.py --all-shards --report-dir nightly-reports --summary
-    python scripts/ci/nightly_full_test_runner.py --aggregate nightly-reports --summary
+    python scripts/ci/nightly_full_test_runner.py --aggregate nightly-reports --summary \
+        --expected-shards 29 --expected-files 2992
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from neurova.core.text_encoding import utf8ChildEnv  # noqa: E402
 from scripts.ci import nightly_full_test_matrix as matrix  # noqa: E402
 
 PYTEST_TIMEOUT_SECONDS = 1500
+DEFAULT_SHARD_TIMEOUT_SECONDS = 30 * 60
 _SUMMARY_PATTERN = re.compile(
     r"\b\d+\s+(passed|failed|errors?|skipped|xfailed|xpassed|deselected)\b"
 )
@@ -61,9 +65,11 @@ def buildShardRunnerCommand(
     shard: int,
     reportDir: Path,
     maxFilesPerShard: int = matrix.DEFAULT_MAX_FILES_PER_SHARD,
+    shardTimeout: float = DEFAULT_SHARD_TIMEOUT_SECONDS,
+    failOnTestFailure: bool = False,
 ) -> List[str]:
-    """`--all-shards` 为每片起独立执行器进程，保证峰值 RSS 读数按片隔离。"""
-    return [
+    """`--all-shards` 为每片起独立执行器进程，保证峰值 RSS 与硬超时按片隔离。"""
+    command = [
         sys.executable,
         str(Path(__file__).resolve()),
         "--shard",
@@ -72,7 +78,12 @@ def buildShardRunnerCommand(
         str(reportDir),
         "--max-files-per-shard",
         str(maxFilesPerShard),
+        "--shard-timeout",
+        str(shardTimeout),
     ]
+    if failOnTestFailure:
+        command.append("--fail-on-test-failure")
+    return command
 
 
 def parsePytestOutcome(logText: str) -> Dict[str, object]:
@@ -122,8 +133,11 @@ def runShard(
     cwd: Optional[Path] = None,
     clock=None,
     python: Optional[str] = None,
+    shardTimeout: float = DEFAULT_SHARD_TIMEOUT_SECONDS,
 ) -> Dict[str, object]:
-    """执行一片测试并落 JSON/日志报告；测试失败不抛异常。"""
+    """执行一片测试并落 JSON/日志报告；测试失败或超时不抛异常。"""
+    if shardTimeout <= 0:
+        raise ValueError("shardTimeout 必须 > 0")
     reportDirectory = Path(reportDir)
     reportDirectory.mkdir(parents=True, exist_ok=True)
     clock = clock or time.monotonic
@@ -131,6 +145,7 @@ def runShard(
     logName = f"shard-{shard:02d}.log"
     logPath = reportDirectory / logName
     started = clock()
+    timedOut = False
     with logPath.open("w", encoding="utf-8", errors="replace") as logHandle:
         proc = subprocess.Popen(
             command,
@@ -139,12 +154,23 @@ def runShard(
             stderr=subprocess.STDOUT,
             env=utf8ChildEnv(),
         )
-        proc.wait()
+        try:
+            proc.wait(timeout=shardTimeout)
+        except subprocess.TimeoutExpired:
+            timedOut = True
+            proc.kill()
+            proc.wait()
     elapsed = clock() - started
-    exitCode = int(proc.returncode or 0)
+    exitCode = int(proc.returncode if proc.returncode is not None else -1)
     logText = logPath.read_text(encoding="utf-8", errors="replace")
     outcome = parsePytestOutcome(logText)
     rssKib = peakRssKib()
+    if timedOut:
+        status = "timeout"
+        summary = f"超过分片时限 {shardTimeout:.0f}s，已终止进程"
+    else:
+        status = "passed" if exitCode == 0 else "failed"
+        summary = outcome["summary"]
     report: Dict[str, object] = {
         "version": 1,
         "shard": shard,
@@ -154,8 +180,10 @@ def runShard(
         "peakRssKib": rssKib,
         "peakRssMiB": round(rssKib / 1024.0, 1) if rssKib is not None else None,
         "exitCode": exitCode,
-        "status": "passed" if exitCode == 0 else "failed",
-        "summary": outcome["summary"],
+        "status": status,
+        "timedOut": timedOut,
+        "shardTimeoutSeconds": shardTimeout,
+        "summary": summary,
         "failedTests": outcome["failedTests"],
         "logFile": logName,
     }
@@ -173,8 +201,16 @@ def runShard(
     return report
 
 
-def aggregateReports(directory: Path) -> Optional[Dict[str, object]]:
-    """聚合目录（含嵌套 artifact 子目录）下全部 `shard-*.json`；无报告返回 None。"""
+def aggregateReports(
+    directory: Path,
+    expectedShards: Optional[int] = None,
+    expectedFiles: Optional[int] = None,
+) -> Optional[Dict[str, object]]:
+    """聚合目录（含嵌套 artifact 子目录）下全部 `shard-*.json`；无报告返回 None。
+
+    `expectedShards` / `expectedFiles` 给出时按预期分片数核对：缺片列入
+    `missingShards` 并计入失败分片（不缩小分母），文件数不足列入 `missingFileCount`。
+    """
     base = Path(directory)
     if not base.is_dir():
         return None
@@ -185,6 +221,7 @@ def aggregateReports(directory: Path) -> Optional[Dict[str, object]]:
     if not paths:
         return None
     reports: List[Dict[str, object]] = []
+    seenShards: set = set()
     for path in paths:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
@@ -192,6 +229,11 @@ def aggregateReports(directory: Path) -> Optional[Dict[str, object]]:
             raise ValueError(f"分片报告损坏：{path}：{exc}") from exc
         if not isinstance(payload, dict):
             raise ValueError(f"分片报告格式错误：{path}")
+        shardNumber = payload.get("shard")
+        if isinstance(shardNumber, int):
+            if shardNumber in seenShards:
+                raise ValueError(f"分片报告重复：shard {shardNumber}（{path}）")
+            seenShards.add(shardNumber)
         reports.append(payload)
     reports.sort(key=lambda item: int(item.get("shard", 0)))
     failedTests: List[Dict[str, object]] = []
@@ -209,18 +251,46 @@ def aggregateReports(directory: Path) -> Optional[Dict[str, object]]:
     ]
     durations = [float(report.get("durationSeconds", 0.0)) for report in reports]
     passedShards = sum(1 for report in reports if report.get("status") == "passed")
+    observedFiles = sum(int(report.get("fileCount", 0)) for report in reports)
+    if expectedShards is not None and expectedShards > 0:
+        expectedSet = set(range(1, expectedShards + 1))
+        missingShards = sorted(expectedSet - seenShards)
+        totalShards = expectedShards
+    else:
+        missingShards = []
+        totalShards = len(reports)
+    if expectedFiles is not None and expectedFiles > 0:
+        missingFileCount = max(0, expectedFiles - observedFiles)
+        fileCountMatches = observedFiles == expectedFiles
+    else:
+        missingFileCount = 0
+        fileCountMatches = True
     return {
         "version": 1,
-        "shardCount": len(reports),
-        "fileCount": sum(int(report.get("fileCount", 0)) for report in reports),
+        "shardCount": totalShards,
+        "reportedShards": len(reports),
+        "missingShards": missingShards,
+        "fileCount": observedFiles,
+        "expectedFileCount": expectedFiles if expectedFiles and expectedFiles > 0 else None,
+        "missingFileCount": missingFileCount,
+        "fileCountMatches": fileCountMatches,
         "passedShards": passedShards,
-        "failedShards": len(reports) - passedShards,
+        "failedShards": totalShards - passedShards,
         "totalDurationSeconds": round(sum(durations), 2),
         "maxDurationSeconds": round(max(durations) if durations else 0.0, 2),
         "maxPeakRssKib": max(rssValues) if rssValues else None,
         "shards": reports,
         "failedTests": failedTests,
     }
+
+
+def aggregateExitCode(combined: Dict[str, object], failOnTestFailure: bool) -> int:
+    """聚合结果的退出码：默认 0；严格模式在有失败/超时/缺片时返回 1。"""
+    if not failOnTestFailure:
+        return 0
+    if int(combined.get("failedShards", 0)) > 0 or combined.get("missingShards"):
+        return 1
+    return 0
 
 
 def renderMarkdownSummary(combined: Dict[str, object]) -> str:
@@ -238,10 +308,21 @@ def renderMarkdownSummary(combined: Dict[str, object]) -> str:
         f"- 总耗时（各片之和）：{float(combined.get('totalDurationSeconds', 0.0)):.2f}s；"
         f"最慢分片：{float(combined.get('maxDurationSeconds', 0.0)):.2f}s",
         f"- 峰值 RSS 最大：{maxRssText}",
+    ]
+    if combined.get("missingShards"):
+        lines.append(
+            f"- 缺失报告分片：{combined.get('missingShards')}（计入未完成，不缩小分母）"
+        )
+    if combined.get("expectedFileCount") and not combined.get("fileCountMatches", True):
+        lines.append(
+            f"- 文件数核对：实际 {combined.get('fileCount', 0)} / 预期 "
+            f"{combined.get('expectedFileCount')}（缺 {combined.get('missingFileCount', 0)}）"
+        )
+    lines.extend([
         "",
         "| 分片 | 目录族 | 文件数 | 耗时(s) | 峰值 RSS(MiB) | 结果 | 摘要 |",
         "|---:|---|---:|---:|---:|---|---|",
-    ]
+    ])
     for report in combined.get("shards") or []:
         rss = report.get("peakRssMiB")
         rssText = f"{float(rss):.1f}" if isinstance(rss, (int, float)) else "n/a"
@@ -252,6 +333,12 @@ def renderMarkdownSummary(combined: Dict[str, object]) -> str:
             f"{float(report.get('durationSeconds', 0.0)):.2f} | {rssText} | "
             f"{report.get('status', '')} | {summary} |"
         )
+    for number in combined.get("missingShards") or []:
+        lines.append(f"| {number} | （缺失） | - | - | - | missing | 未产出报告 |")
+    failedReports = [
+        report for report in combined.get("shards") or []
+        if report.get("status") != "passed"
+    ]
     failedTests = combined.get("failedTests") or []
     if failedTests:
         lines.extend(["", "### 失败用例", ""])
@@ -259,13 +346,43 @@ def renderMarkdownSummary(combined: Dict[str, object]) -> str:
             lines.append(
                 f"- shard {item.get('shard')}（{item.get('label')}）：`{item.get('test')}`"
             )
-    else:
+    if failedReports:
+        lines.extend(["", "### 失败/未完成分片", ""])
+        for report in failedReports:
+            lines.append(
+                f"- shard {report.get('shard')}（{report.get('label')}）："
+                f"status={report.get('status')} exitCode={report.get('exitCode')} "
+                f"日志={report.get('logFile')}"
+            )
+    if combined.get("missingShards"):
+        lines.extend(["", "### 缺失报告分片", ""])
+        for number in combined.get("missingShards") or []:
+            lines.append(f"- shard {number}：未产出报告（任务失败/超时/未启动）")
+    allPassed = (
+        int(combined.get("shardCount", 0)) > 0
+        and int(combined.get("passedShards", 0)) == int(combined.get("shardCount", 0))
+        and int(combined.get("failedShards", 0)) == 0
+        and not combined.get("missingShards")
+    )
+    if allPassed:
         lines.extend(["", "全部分片通过。"])
+    elif int(combined.get("failedShards", 0)) > 0 or combined.get("missingShards"):
+        lines.extend(["", "存在未通过/未完成分片，详见上表与失败清单。"])
     return "\n".join(lines)
 
 
-def _aggregateAndWrite(directory: Path, printSummary: bool) -> int:
-    combined = aggregateReports(directory)
+def _aggregateAndWrite(
+    directory: Path,
+    printSummary: bool,
+    failOnTestFailure: bool = False,
+    expectedShards: Optional[int] = None,
+    expectedFiles: Optional[int] = None,
+) -> int:
+    combined = aggregateReports(
+        directory,
+        expectedShards=expectedShards,
+        expectedFiles=expectedFiles,
+    )
     if combined is None:
         print(f"未找到任何分片报告（{directory}）——先确认分片任务是否产出 shard-*.json", file=sys.stderr)
         return 1
@@ -278,19 +395,36 @@ def _aggregateAndWrite(directory: Path, printSummary: bool) -> int:
         print(markdown)
     else:
         print(json.dumps(combined, ensure_ascii=False, indent=2))
-    return 0
+    return aggregateExitCode(combined, failOnTestFailure)
 
 
-def _runAllShards(reportDir: Path, maxFilesPerShard: int, printSummary: bool) -> int:
+def _runAllShards(
+    reportDir: Path,
+    maxFilesPerShard: int,
+    printSummary: bool,
+    shardTimeout: float = DEFAULT_SHARD_TIMEOUT_SECONDS,
+    failOnTestFailure: bool = False,
+) -> int:
     shards = matrix.buildShards(matrix.unprotectedTestFiles(PROJECT_ROOT), maxFilesPerShard)
+    expectedFiles = sum(int(shard["count"]) for shard in shards)
     reportDirectory = Path(reportDir)
     reportDirectory.mkdir(parents=True, exist_ok=True)
     for shard in shards:
         command = buildShardRunnerCommand(
-            int(shard["shard"]), reportDirectory, maxFilesPerShard
+            int(shard["shard"]),
+            reportDirectory,
+            maxFilesPerShard,
+            shardTimeout=shardTimeout,
+            failOnTestFailure=failOnTestFailure,
         )
         subprocess.run(command, cwd=str(PROJECT_ROOT), check=False)
-    return _aggregateAndWrite(reportDirectory, printSummary)
+    return _aggregateAndWrite(
+        reportDirectory,
+        printSummary,
+        failOnTestFailure=failOnTestFailure,
+        expectedShards=len(shards),
+        expectedFiles=expectedFiles,
+    )
 
 
 def main(argv: List[str] | None = None) -> int:
@@ -307,16 +441,38 @@ def main(argv: List[str] | None = None) -> int:
         type=int,
         default=matrix.DEFAULT_MAX_FILES_PER_SHARD,
     )
+    parser.add_argument(
+        "--shard-timeout",
+        type=float,
+        default=DEFAULT_SHARD_TIMEOUT_SECONDS,
+        help="单分片子进程硬超时（秒），覆盖收集/退出阶段挂死",
+    )
     parser.add_argument("--all-shards", action="store_true", help="顺序跑全部分片并聚合")
     parser.add_argument("--aggregate", type=Path, default=None, help="聚合指定目录的分片报告")
+    parser.add_argument("--expected-shards", type=int, default=0, help="预期分片数（缺片核对）")
+    parser.add_argument("--expected-files", type=int, default=0, help="预期测试文件总数（缺片核对）")
     parser.add_argument("--summary", action="store_true", help="输出 Markdown 摘要")
     parser.add_argument("--fail-on-test-failure", action="store_true", help="测试失败时返回非零")
     args = parser.parse_args(argv)
+    if args.shard_timeout <= 0:
+        parser.error("--shard-timeout 必须 > 0")
 
     if args.aggregate is not None:
-        return _aggregateAndWrite(args.aggregate, args.summary)
+        return _aggregateAndWrite(
+            args.aggregate,
+            args.summary,
+            failOnTestFailure=args.fail_on_test_failure,
+            expectedShards=args.expected_shards or None,
+            expectedFiles=args.expected_files or None,
+        )
     if args.all_shards:
-        return _runAllShards(args.report_dir, args.max_files_per_shard, args.summary)
+        return _runAllShards(
+            args.report_dir,
+            args.max_files_per_shard,
+            args.summary,
+            shardTimeout=args.shard_timeout,
+            failOnTestFailure=args.fail_on_test_failure,
+        )
     if args.files:
         shard = args.shard if args.shard is not None else 0
         report = runShard(
@@ -324,6 +480,7 @@ def main(argv: List[str] | None = None) -> int:
             label=args.label or "explicit",
             shard=shard,
             reportDir=args.report_dir,
+            shardTimeout=args.shard_timeout,
         )
         return processExitCode(report, args.fail_on_test_failure)
     if args.shard is not None:
@@ -343,6 +500,7 @@ def main(argv: List[str] | None = None) -> int:
             label=args.label or label,
             shard=args.shard,
             reportDir=args.report_dir,
+            shardTimeout=args.shard_timeout,
         )
         return processExitCode(report, args.fail_on_test_failure)
     parser.error("需要 --shard / --files / --all-shards / --aggregate 之一")

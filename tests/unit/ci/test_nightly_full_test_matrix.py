@@ -284,6 +284,8 @@ class TestNightlyWorkflowWiring:
         runs = "\n".join(str(step.get("run", "")) for step in job.get("steps", []))
         flat = " ".join(runs.replace("\\\n", " ").split())
         assert "nightly_full_test_runner.py --aggregate nightly-reports --summary" in flat
+        assert '--expected-shards "${{ needs.matrix.outputs.shardCount }}"' in flat
+        assert '--expected-files "${{ needs.matrix.outputs.totalFiles }}"' in flat
         assert "GITHUB_STEP_SUMMARY" in runs
         assert any(
             str(step.get("uses", "")).startswith("actions/download-artifact@")

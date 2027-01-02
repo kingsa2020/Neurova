@@ -33,7 +33,6 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from neurova.core.ast_scan import protectedSubsetEntries  # noqa: E402
 
-PROTECTED_INDEX = "protected_tests.txt"
 DEFAULT_MAX_FILES_PER_SHARD = 120
 
 
@@ -51,8 +50,8 @@ def discoverTestFiles(root: Path = PROJECT_ROOT) -> List[str]:
 
 
 def readProtectedEntries(root: Path = PROJECT_ROOT) -> set:
-    """受保护子集条目集合（唯一读法：剥注释与空行，不另写一份解析器）。"""
-    return set(protectedSubsetEntries(Path(root), PROTECTED_INDEX))
+    """受保护子集条目集合（唯一读法：索引文件名取共享读取器的默认值，不另抄一份）。"""
+    return set(protectedSubsetEntries(Path(root)))
 
 
 def unprotectedTestFiles(root: Path = PROJECT_ROOT, protected: Iterable[str] | None = None) -> List[str]:

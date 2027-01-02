@@ -67,12 +67,12 @@ def moduleKeyForSource(source: str) -> Optional[str]:
     return None
 
 
-def measureCoverageByModule(coverage_file: Path) -> Optional[Dict[str, float]]:
+def measureCoverageByModule(coverageFile: Path) -> Optional[Dict[str, float]]:
     """从合并后的 coverage 数据按模块目录聚合覆盖率（%）；无可测数据返回 None。"""
     from coverage import Coverage
     from coverage.exceptions import NoDataError
 
-    measured = Coverage(data_file=str(coverage_file))
+    measured = Coverage(data_file=str(coverageFile))
     try:
         measured.load()
         files = sorted(measured.get_data().measured_files())
