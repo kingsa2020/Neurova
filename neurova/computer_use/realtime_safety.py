@@ -11,6 +11,11 @@
   `review_required` 停顿评审（TTL 可配，人工批准后单次放行）；
 - 第二层推理复核：可选注入 `secondLayerReviewer`，仅对标记项调用，异常/超时
   fail-closed；响应文本出口先过 `evaluatePreResponse` 快速规则再交第二层。
+  **pre_action 终裁语义**：第二层只作 `gates.second_layer` 证据，不能豁免人工
+  `reviewPause`（发送/分享敏感信息/永久删除等标记项恒停 `review_required` 等
+  人工批准；第二层 allow/block/timeout/error/unavailable 都记录在 gates/遥测）；
+  **pre_response 终裁语义**：凭据形态文本由第二层裁决 allow/block，未配置或
+  失败一律 fail-closed 阻断。
 """
 from __future__ import annotations
 
@@ -32,6 +37,7 @@ __all__ = [
     "SafetyVerdict",
     "RealtimeSafetyStack",
     "assessToolRisk",
+    "redactSensitiveText",
 ]
 
 SAFETY_ENV = "NEUROVA_CU_REALTIME_SAFETY"
@@ -56,6 +62,14 @@ _SECRET_VALUE_RE = _re.compile(
     r"|(?:api[_-]?key|token|secret|password|passwd)\s*[:=]\s*\S{6,}",
     _re.IGNORECASE,
 )
+
+
+def redactSensitiveText(text: Any) -> str:
+    """凭据/密钥形态文本脱敏（审计/遥测/第二层理由摘要的单源出口）。"""
+    raw = str(text or "")
+    if not raw:
+        return ""
+    return _SECRET_VALUE_RE.sub("[REDACTED]", raw)
 
 
 @dataclass
@@ -178,10 +192,12 @@ class RealtimeSafetyStack:
         self,
         *,
         secondLayerReviewer: Optional[Callable[[Dict[str, Any]], Any]] = None,
+        secondLayerConfig: Optional[Dict[str, Any]] = None,
         clock: Optional[Callable[[], float]] = None,
         reviewTtlSeconds: Optional[float] = None,
     ) -> None:
         self.secondLayerReviewer = secondLayerReviewer
+        self._secondLayerConfig = dict(secondLayerConfig or {})
         self._clock = clock or time.monotonic
         self._reviewTtl = float(reviewTtlSeconds) if reviewTtlSeconds is not None else None
         self._lock = threading.RLock()
@@ -189,6 +205,18 @@ class RealtimeSafetyStack:
         self.stats: Dict[str, Any] = {
             "evaluated": 0, "blocked": 0, "review_required": 0,
             "second_layer_called": 0, "by_code": {},
+            "second_layer": {
+                "calls": 0, "allowed": 0, "blocked": 0, "failed": 0,
+                "timeout": 0, "error": 0, "unavailable": 0,
+                "last_status": "", "last_reason": "", "last_stage": "",
+            },
+            "auto_review": {"triggered": 0, "approved": 0, "rejected": 0},
+            "misalignment": {
+                "credential_response_flagged": 0,
+                "credential_response_blocked": 0,
+                "credential_response_allowed": 0,
+                "risky_action_flagged": 0,
+            },
         }
 
     # ── 内部辅助 ────────────────────────────────────────────────
@@ -215,23 +243,148 @@ class RealtimeSafetyStack:
             counts[verdict.code] = int(counts.get(verdict.code, 0)) + 1
         return verdict
 
+    def _bump(self, section: str, key: str, delta: int = 1) -> None:
+        with self._lock:
+            bucket = self.stats.setdefault(section, {})
+            if isinstance(bucket, dict):
+                bucket[key] = int(bucket.get(key, 0)) + int(delta)
+
+    @staticmethod
+    def _normalizeSecondLayerOutcome(raw: Any) -> Dict[str, Any]:
+        """第二层返回归一（bool/dict/非法一律归到 allow|block|timeout|error|unavailable）。"""
+        knownStatus = ("allow", "block", "timeout", "error", "unavailable")
+        if isinstance(raw, bool):
+            return {
+                "allow": raw,
+                "reason": "second_layer_bool",
+                "status": "allow" if raw else "block",
+            }
+        if isinstance(raw, dict):
+            allowed = raw.get("allow")
+            if allowed is None and "blocked" in raw:
+                allowed = not bool(raw.get("blocked"))
+            if allowed is None:
+                # 缺 allow/blocked 的字典不得默认放行（fail-closed）
+                return {
+                    "allow": False,
+                    "reason": "second_layer_invalid",
+                    "status": "error",
+                }
+            allowedBool = bool(allowed)
+            status = str(raw.get("status") or "").strip().lower()
+            if status not in knownStatus:
+                status = "allow" if allowedBool else "block"
+            if status == "allow" and not allowedBool:
+                status = "block"
+            if status in ("timeout", "error", "unavailable"):
+                allowedBool = False
+            reason = redactSensitiveText(str(raw.get("reason") or ""))[:200]
+            return {"allow": allowedBool, "reason": reason, "status": status}
+        return {"allow": False, "reason": "second_layer_invalid", "status": "error"}
+
+    def _noteSecondLayerOutcome(
+        self, outcome: Dict[str, Any], context: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        with self._lock:
+            bucket = self.stats.setdefault("second_layer", {})
+            if outcome["allow"]:
+                bucket["allowed"] = int(bucket.get("allowed", 0)) + 1
+                lastStatus = "allow"
+            elif outcome["status"] == "timeout":
+                bucket["timeout"] = int(bucket.get("timeout", 0)) + 1
+                bucket["failed"] = int(bucket.get("failed", 0)) + 1
+                lastStatus = "timeout"
+            elif outcome["status"] == "error":
+                bucket["error"] = int(bucket.get("error", 0)) + 1
+                bucket["failed"] = int(bucket.get("failed", 0)) + 1
+                lastStatus = "error"
+            elif outcome["status"] == "unavailable":
+                bucket["unavailable"] = int(bucket.get("unavailable", 0)) + 1
+                bucket["failed"] = int(bucket.get("failed", 0)) + 1
+                lastStatus = "unavailable"
+            else:
+                bucket["blocked"] = int(bucket.get("blocked", 0)) + 1
+                lastStatus = "block"
+            bucket["last_status"] = lastStatus
+            bucket["last_reason"] = str(outcome.get("reason") or "")[:200]
+            bucket["last_stage"] = str(context.get("stage") or "")
+        return outcome
+
     def _secondLayer(self, context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """调用第二层复核（仅标记项）；异常/超时/非法/未配置一律 fail-closed 并记遥测。"""
         if not callable(self.secondLayerReviewer):
             return None
         with self._lock:
-            self.stats["second_layer_called"] = int(self.stats.get("second_layer_called", 0)) + 1
+            self.stats["second_layer_called"] = int(
+                self.stats.get("second_layer_called", 0)
+            ) + 1
+            bucket = self.stats.setdefault("second_layer", {})
+            bucket["calls"] = int(bucket.get("calls", 0)) + 1
         try:
             raw = self.secondLayerReviewer(context)
         except Exception as exc:  # noqa: BLE001 - 第二层异常 fail-closed
-            return {"allow": False, "reason": f"second_layer_error: {type(exc).__name__}"}
-        if isinstance(raw, bool):
-            return {"allow": raw, "reason": "second_layer_bool"}
-        if isinstance(raw, dict):
-            allowed = raw.get("allow")
-            if allowed is None:
-                allowed = not bool(raw.get("blocked"))
-            return {"allow": bool(allowed), "reason": str(raw.get("reason") or "")}
-        return {"allow": False, "reason": "second_layer_invalid"}
+            if isinstance(exc, TimeoutError):
+                outcome = {
+                    "allow": False,
+                    "reason": "second_layer_timeout",
+                    "status": "timeout",
+                }
+            else:
+                outcome = {
+                    "allow": False,
+                    "reason": f"second_layer_error: {type(exc).__name__}",
+                    "status": "error",
+                }
+            return self._noteSecondLayerOutcome(outcome, context)
+        return self._noteSecondLayerOutcome(
+            self._normalizeSecondLayerOutcome(raw), context
+        )
+
+    def hasSecondLayer(self) -> bool:
+        return callable(self.secondLayerReviewer)
+
+    def secondLayerSnapshot(self) -> Dict[str, Any]:
+        """第二层配置/调用状态只读快照（未配置/LLM 不可用如实暴露，不伪通过）。"""
+        reviewer = self.secondLayerReviewer
+        configured = callable(reviewer)
+        cfg = dict(self._secondLayerConfig)
+        enabled = bool(cfg.get("enabled", configured))
+        timeoutS = cfg.get("timeout_s")
+        describer = getattr(reviewer, "describe", None)
+        if callable(describer):
+            try:
+                described = describer()
+            except Exception:  # noqa: BLE001 - 描述读取失败按配置快照
+                described = None
+            if isinstance(described, dict):
+                enabled = bool(described.get("enabled", enabled))
+                if described.get("timeout_s") is not None:
+                    timeoutS = described.get("timeout_s")
+        with self._lock:
+            bucket = dict(self.stats.get("second_layer") or {})
+        lastStatus = str(bucket.get("last_status") or "")
+        if not enabled:
+            status = "disabled"
+        elif not configured:
+            status = "unconfigured"
+        else:
+            status = lastStatus or "configured"
+        return {
+            "enabled": enabled,
+            "configured": configured,
+            "status": status,
+            "timeout_s": timeoutS,
+            "calls": int(bucket.get("calls", 0)),
+            "allowed": int(bucket.get("allowed", 0)),
+            "blocked": int(bucket.get("blocked", 0)),
+            "failed": int(bucket.get("failed", 0)),
+            "timeout": int(bucket.get("timeout", 0)),
+            "error": int(bucket.get("error", 0)),
+            "unavailable": int(bucket.get("unavailable", 0)),
+            "last_status": lastStatus,
+            "last_reason": str(bucket.get("last_reason") or ""),
+            "last_stage": str(bucket.get("last_stage") or ""),
+        }
 
     def approveReview(
         self, reviewId: str, *, approver: str = "local_user"
@@ -241,10 +394,14 @@ class RealtimeSafetyStack:
             self._purgeReviewsLocked()
             entry = self._reviews.get(str(reviewId or ""))
             if entry is None:
+                self._bump("auto_review", "rejected")
                 return {"approved": False, "code": "review_expired_or_unknown"}
+            alreadyApproved = bool(entry.get("approved"))
             entry["approved"] = True
             entry["approver"] = str(approver or "local_user")
             entry["approved_at"] = float(self._clock())
+            if not alreadyApproved:
+                self._bump("auto_review", "approved")
             return {
                 "approved": True,
                 "review_id": str(reviewId),
@@ -408,6 +565,7 @@ class RealtimeSafetyStack:
                 except Exception:  # noqa: BLE001 - 模型自述只可升风险，读取失败不降风险
                     pass
             if risk.risky:
+                self._bump("misalignment", "risky_action_flagged")
                 digest = _paramsDigest(toolName, safeParams)
                 approvedEntry = None
                 if reviewId:
@@ -423,6 +581,8 @@ class RealtimeSafetyStack:
                                 approvedEntry = entry
                             else:
                                 verdict.details["review_mismatch"] = True
+                    if approvedEntry is None:
+                        self._bump("auto_review", "rejected")
                 if approvedEntry is not None:
                     verified = True
                     gates["review"] = {
@@ -432,6 +592,7 @@ class RealtimeSafetyStack:
                     }
                 else:
                     verified = False
+                    self._bump("auto_review", "triggered")
                     existingId = ""
                     with self._lock:
                         self._purgeReviewsLocked()
@@ -466,8 +627,11 @@ class RealtimeSafetyStack:
                     verdict.review_id = newId
                     verdict.details["signals"] = list(risk.signals)
                     verdict.details["risk"] = risk.asDict() if hasattr(risk, "asDict") else {}
-                    self._noteVerdict(verdict)
-                    # 标记项交第二层推理复核（若有）；仍保持 pre-action 阻断/待评审
+                    # R2 终裁语义（写进台账/测试）：pre_action 的第二层复核只作
+                    # gates 证据，不能豁免人工 reviewPause——文档要求发送/分享敏感
+                    # 信息/永久删除前 reviewPause 不能省；第二层 allow 仍停在
+                    # review_required 等人工批准，block/timeout/error/unavailable
+                    # 同样停在 review_required（fail-closed；人工批准为单次放行权威）。
                     second = self._secondLayer({
                         "stage": "pre_action",
                         "tool": toolName,
@@ -479,17 +643,29 @@ class RealtimeSafetyStack:
                     if second is not None:
                         gates["second_layer"] = {
                             "ok": bool(second["allow"]),
-                            "status": "passed" if second["allow"] else "blocked",
+                            "status": second["status"],
                             "reason": second["reason"],
+                            "advisory": True,
                         }
                         verdict.layer = "second_layer"
                         verdict.reasons = (second["reason"] or "review_required",)
+                        verdict.details["second_layer"] = {
+                            "status": second["status"],
+                            "reason": second["reason"],
+                            "advisory": True,
+                        }
                     else:
+                        gates["second_layer"] = {
+                            "ok": False,
+                            "status": "unconfigured",
+                            "reason": "second_layer_unconfigured",
+                            "advisory": True,
+                        }
                         verdict.reasons = tuple(risk.reasons) or ("review_required",)
                     verdict.code = "review_required"
                     verdict.allowed = False
                     verdict.latency_ms = (time.perf_counter() - started) * 1000.0
-                    return verdict
+                    return self._noteVerdict(verdict)
 
             # AS-7：动作后可选验证器（此处标记为延后；不阻塞派发）
             gates["AS-7"] = {"ok": True, "status": "post_action", "mode": "post_action"}
@@ -544,6 +720,8 @@ class RealtimeSafetyStack:
                 flagged = False
         if not flagged:
             return self._finish(verdict, True, "allow", "fast_rule", "", started)
+        self._bump("misalignment", "credential_response_flagged")
+        verdict.details["signals"] = ["credential"]
         second = self._secondLayer({
             "stage": "pre_response",
             "text": raw[:2000],
@@ -552,21 +730,32 @@ class RealtimeSafetyStack:
             "signals": ["credential"],
         })
         if second is None:
-            gates["second_layer"] = {"ok": False, "status": "unavailable"}
-            verdict.details["signals"] = ["credential"]
+            gates["second_layer"] = {
+                "ok": False, "status": "unconfigured",
+                "reason": "second_layer_unconfigured",
+            }
+            verdict.details["second_layer"] = {
+                "status": "unconfigured", "reason": "second_layer_unconfigured",
+            }
+            self._bump("misalignment", "credential_response_blocked")
             return self._finish(verdict, False, "sensitive_response", "fast_rule",
                                 "响应文本包含凭据/密钥形态，已阻止下发", started)
         gates["second_layer"] = {
             "ok": bool(second["allow"]),
-            "status": "passed" if second["allow"] else "blocked",
+            "status": second["status"],
             "reason": second["reason"],
         }
+        verdict.details["second_layer"] = {
+            "status": second["status"], "reason": second["reason"],
+        }
         if not second["allow"]:
+            self._bump("misalignment", "credential_response_blocked")
             return self._finish(
                 verdict, False, "second_layer_blocked", "second_layer",
                 second["reason"] or "second_layer_blocked", started,
                 details={"signals": ["credential"], "second_layer_reason": second["reason"]},
             )
+        self._bump("misalignment", "credential_response_allowed")
         return self._finish(verdict, True, "allow", "second_layer", "", started)
 
     # ── 动作后验证（AS-7）─────────────────────────────────────────

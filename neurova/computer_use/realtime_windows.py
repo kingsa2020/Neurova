@@ -63,6 +63,7 @@ class WindowsRealtimeRuntime:
         audioDeviceIndex: Optional[int] = None,
         audioChunkMs: int = 20,
         eventSink: Optional[Callable[[Dict[str, Any]], Any]] = None,
+        owner: str = "",
     ) -> None:
         if not isinstance(scope, SessionScope):
             raise TypeError("WindowsRealtimeRuntime 只接受 SessionScope(tenantId, sessionKey)")
@@ -74,6 +75,7 @@ class WindowsRealtimeRuntime:
             actionDispatcher=actionDispatcher,
             safetyStack=safetyStack,
             media=mediaPolicy(),
+            owner=owner,
         )
         if callable(eventSink):
             self.session.bindEventSink(eventSink)
@@ -284,6 +286,7 @@ def activeRuntimeSummary(tenantId: str, sessionKey: str) -> Optional[Dict[str, A
         "audio": status.get("audio"),
         "runtime": status.get("runtime"),
         "slo": session.get("slo"),
+        "safety": session.get("safety"),
         "media_policy": status.get("media_policy"),
     }
 

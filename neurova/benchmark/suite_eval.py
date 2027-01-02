@@ -203,6 +203,7 @@ EVAL_CASE_SUITE_IDS = (
     "memory-distill-v1",
     "graph-extraction-v1",
     "ontology-extension-v1",
+    "realtime-safety-v1",
 )
 
 
@@ -220,6 +221,7 @@ def registerAllEvalCases() -> int:
         memory_compilation_cases,
         memory_distill_cases,
         ontology_extension_cases,
+        realtime_safety_cases,
         triage_cases,
     )
 
@@ -230,6 +232,7 @@ def registerAllEvalCases() -> int:
     memory_compilation_cases.register()
     memory_distill_cases.registerMemoryDistillCases()
     ontology_extension_cases.registerCases()
+    realtime_safety_cases.registerRealtimeSafetyCases()
     triage_cases.registerTriageCases()
     return len(listEvalCases())
 

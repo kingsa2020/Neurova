@@ -27,6 +27,11 @@ from neurova.computer_use.realtime_providers import (
     createRealtimeProvider,
     resolveRealtimeProviderConfig,
 )
+from neurova.computer_use.realtime_safety import RealtimeSafetyStack
+from neurova.computer_use.realtime_second_layer import (
+    buildSecondLayerReviewer,
+    secondLayerConfig,
+)
 from neurova.computer_use.realtime_session import (
     RealtimeProvider,
     negotiateRealtimeCapability,
@@ -206,16 +211,22 @@ def startRealtimeForSession(
             "reason": str(lane.get("reason") or "unavailable"), "lane": dict(lane),
         }
     audioOn = bool(enableAudio) and bool(lane.get("voice_available"))
+    safetyStack = RealtimeSafetyStack(
+        secondLayerReviewer=buildSecondLayerReviewer(),
+        secondLayerConfig=secondLayerConfig(),
+    )
     runtime = WindowsRealtimeRuntime(
         scope,
         manager=manager,
         provider=providerObj,
         actionDispatcher=actionDispatcher,
+        safetyStack=safetyStack,
         fps=fps,
         max_edge=maxEdge,
         enableFrames=bool(enableFrames),
         enableAudio=audioOn,
         eventSink=_forwardingSink(scope, eventForward),
+        owner=owner,
     )
     status = runtime.start()
     if status.get("session", {}).get("state") != "active":

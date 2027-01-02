@@ -36,6 +36,9 @@ from neurova.computer_use import voice_lane as _voice_lane
 from neurova.computer_use.overlay import OverlayBoard
 from neurova.computer_use.realtime_safety import RealtimeSafetyStack
 from neurova.computer_use.scoped_state import SessionScope
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
 
 __all__ = [
     "REALTIME_CONTRACT",
@@ -466,7 +469,9 @@ class LocalDuplexProvider(RealtimeProvider):
                 results["overlay"] = session.applyOverlay(item.get("command"))
             elif kind == "speech":
                 results["speech"].append(
-                    session.emitSpeech(item.get("text"), audio=item.get("audio"))
+                    await session.emitSpeechAsync(
+                        item.get("text"), audio=item.get("audio")
+                    )
                 )
         return results
 
@@ -506,10 +511,12 @@ class RealtimeSession:
         media: Optional[Dict[str, Any]] = None,
         clock: Optional[Callable[[], float]] = None,
         startClock: Optional[Callable[[], float]] = None,
+        owner: str = "",
     ) -> None:
         if not isinstance(scope, SessionScope):
             raise TypeError("RealtimeSession 只接受 SessionScope(tenantId, sessionKey)")
         self.scope = scope
+        self._owner = str(owner or "")
         self.provider = provider or LocalDuplexProvider()
         self._actionDispatcher = actionDispatcher
         self._clock = clock or _now
@@ -623,6 +630,10 @@ class RealtimeSession:
                     "second_layer_called": int(
                         self.safety.stats.get("second_layer_called", 0)
                     ),
+                    "by_code": dict(self.safety.stats.get("by_code") or {}),
+                    "second_layer": self.safety.secondLayerSnapshot(),
+                    "auto_review": dict(self.safety.stats.get("auto_review") or {}),
+                    "misalignment": dict(self.safety.stats.get("misalignment") or {}),
                 },
                 "events": len(self._events),
             }
@@ -995,6 +1006,90 @@ class RealtimeSession:
         }
         return result
 
+    def _auditSafetyVerdict(
+        self,
+        stage: str,
+        verdict: Any,
+        *,
+        toolName: str = "",
+        foregroundTitle: Optional[str] = None,
+    ) -> None:
+        """实时安全裁决落既有 desktop_audit 通道（只记摘要，不记敏感原文）。"""
+        try:
+            gates = dict(getattr(verdict, "gates", {}) or {})
+            reviewGate = dict(gates.get("review") or {})
+            noteworthy = (
+                not bool(getattr(verdict, "allowed", True))
+                or str(getattr(verdict, "code", "") or "") != "allow"
+                or str(getattr(verdict, "layer", "") or "") != "fast_rule"
+                or str(reviewGate.get("status") or "") == "approved"
+            )
+            if not noteworthy:
+                return
+            from neurova.computer_use.realtime_safety import redactSensitiveText
+            from neurova.security.desktop_audit import get_desktop_audit_store
+
+            secondGate = dict(gates.get("second_layer") or {})
+            secondStatus = str(secondGate.get("status") or "")
+            summary = {
+                "stage": str(stage),
+                "tool": str(toolName or ""),
+                "verdict": str(getattr(verdict, "code", "") or ""),
+                "layer": str(getattr(verdict, "layer", "") or ""),
+                "allowed": bool(getattr(verdict, "allowed", False)),
+                "review_required": bool(
+                    getattr(verdict, "review_required", False)
+                ),
+                "review_id": str(
+                    getattr(verdict, "review_id", "")
+                    or reviewGate.get("review_id")
+                    or ""
+                ),
+                "signals": list(
+                    (getattr(verdict, "details", None) or {}).get("signals") or []
+                )[:8],
+                "second_layer": {
+                    "called": secondStatus not in ("", "not_required"),
+                    "status": secondStatus,
+                    "ok": bool(secondGate.get("ok", False)) if secondGate else False,
+                    "reason": redactSensitiveText(
+                        str(secondGate.get("reason") or "")
+                    )[:160],
+                },
+            }
+            allowed = bool(getattr(verdict, "allowed", False))
+            refusalCode = (
+                "" if allowed
+                else self._safeActionCode(str(getattr(verdict, "code", "") or ""))
+            )
+            route = (
+                self._routeFor(toolName)[0]
+                if stage == "pre_action" and toolName
+                else "realtime"
+            )
+            actionResult = {
+                "effect": "unverifiable" if allowed else "refused",
+                "route": route,
+                "delivery": "not_applicable",
+                "refusal_code": refusalCode or None,
+                "evidence": summary,
+            }
+            auditParams = (
+                {"window_title": str(foregroundTitle)}
+                if foregroundTitle
+                else {}
+            )
+            get_desktop_audit_store().record_computer_action(
+                "realtime_safety",
+                auditParams,
+                {"success": allowed, "action_result": actionResult},
+                float(getattr(verdict, "latency_ms", 0.0) or 0.0),
+                user_id=self._owner or None,
+                session_id=self.scope.sessionKey,
+            )
+        except Exception:  # noqa: BLE001 - 审计失败不阻断实时会话
+            logger.debug("实时安全裁决审计记录失败（不阻断）", exc_info=True)
+
     async def dispatchAction(
         self,
         tool: str,
@@ -1040,16 +1135,26 @@ class RealtimeSession:
                 "source": source, "safety_verdict": verdict.asDict(),
             })
             return result
-        verdict = self.safety.evaluatePreAction(
-            toolName,
-            safeParams,
-            tenantId=self.scope.tenantId if tenantId is None else str(tenantId),
-            sessionKey=self.scope.sessionKey if sessionKey is None else str(sessionKey),
-            manager=manager,
-            policy=policy,
-            foregroundTitle=foregroundTitle,
-            reviewId=reviewId,
-            modelEffect=modelEffect,
+        def _evaluate() -> Any:
+            return self.safety.evaluatePreAction(
+                toolName,
+                safeParams,
+                tenantId=self.scope.tenantId if tenantId is None else str(tenantId),
+                sessionKey=self.scope.sessionKey if sessionKey is None else str(sessionKey),
+                manager=manager,
+                policy=policy,
+                foregroundTitle=foregroundTitle,
+                reviewId=reviewId,
+                modelEffect=modelEffect,
+            )
+
+        if self.safety.hasSecondLayer():
+            # 第二层复核含模型调用（超时预算内）；放到工作线程避免阻塞实时泵送
+            verdict = await asyncio.to_thread(_evaluate)
+        else:
+            verdict = _evaluate()
+        self._auditSafetyVerdict(
+            "pre_action", verdict, toolName=toolName, foregroundTitle=foregroundTitle
         )
         self._slo.record("safety_block_ms", verdict.latency_ms)
         self._emit("safety_verdict", {
@@ -1143,6 +1248,7 @@ class RealtimeSession:
         verdict = self.safety.evaluatePreResponse(
             raw, tenantId=self.scope.tenantId, sessionKey=self.scope.sessionKey
         )
+        self._auditSafetyVerdict("pre_response", verdict)
         self._slo.record("safety_block_ms", verdict.latency_ms)
         self._emit("safety_verdict", {**verdict.asDict(), "source": "speech"})
         if not verdict.allowed:
@@ -1167,6 +1273,16 @@ class RealtimeSession:
             "audio_bytes": len(audio or b""), "final": bool(final),
         })
         return {"allowed": True, "code": "allow", "text": raw, "audio_delivered": delivered}
+
+    async def emitSpeechAsync(
+        self, text: Any, *, audio: Optional[bytes] = None, final: bool = True
+    ) -> Dict[str, Any]:
+        """语音输出裁决（第二层在用时把安全裁决放工作线程，不阻塞泵送）。"""
+        if self.safety.hasSecondLayer():
+            return await asyncio.to_thread(
+                self.emitSpeech, text, audio=audio, final=final
+            )
+        return self.emitSpeech(text, audio=audio, final=final)
 
     def _checkProviderLiveness(self) -> None:
         """provider 断线如实进状态机：active/paused 会话转 failed，不留空转的 active。

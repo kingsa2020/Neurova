@@ -682,7 +682,7 @@ class OpenAIRealtimeWSProvider(RealtimeProvider):
                 self.sendToolResult(callId, outcome)
         for item in speeches:
             results["speech"].append(
-                session.emitSpeech(item.get("text"), audio=item.get("audio"))
+                await session.emitSpeechAsync(item.get("text"), audio=item.get("audio"))
             )
         return results
 
