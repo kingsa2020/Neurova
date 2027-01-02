@@ -1,6 +1,6 @@
 {
  "schema": "neurova.tenantSqlAllowlist/v1",
- "ratchetCeiling": 1159,
+ "ratchetCeiling": 1154,
  "entries": [
   {
    "file": "neurova/agent/approval_chain.py",
@@ -7877,46 +7877,6 @@
   {
    "file": "neurova/knowledge/ontology/rule_engine.py",
    "symbol": "ForwardChainingEngine.transitiveClosure",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/schema_suggester.py",
-   "symbol": "SchemaSuggester._hasActiveSuggestion",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/schema_suggester.py",
-   "symbol": "SchemaSuggester._recordSuggestion",
-   "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/schema_suggester.py",
-   "symbol": "SchemaSuggester.decideSuggestion",
-   "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/schema_suggester.py",
-   "symbol": "SchemaSuggester.decideSuggestion",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/schema_suggester.py",
-   "symbol": "SchemaSuggester.listSuggestions",
    "kind": "dynamic",
    "count": 1,
    "ownerBatch": 0,

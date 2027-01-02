@@ -25,7 +25,6 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from neurova.core.json_extract import extractJsonObject
 from neurova.core.time_utils import nowIso as _now
-from neurova.core.tenant_scope import tenant_sql_where
 
 #: v52：schema 建议表。关系候选不在此表（复用 ontology_relation_candidates）。
 _SCHEMA_V52_SUGGESTIONS = """
@@ -337,20 +336,29 @@ class SchemaSuggester:
         if status not in _SUGGESTION_STATUSES:
             raise ValueError("未知建议状态 %r（有效值: %s）"
                              % (status, " / ".join(_SUGGESTION_STATUSES)))
-        listClause, listParams = tenant_sql_where(str(tenantId or "default"))
-        sql = ("SELECT * FROM ontology_schema_suggestions WHERE "
-               + listClause + " AND status = ?")
-        params: List[Any] = [*listParams, status]
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        clauses = [tenantSqlPredicate(), "status = :status"]
+        params: Dict[str, Any] = {"status": status}
         if sourceId:
-            sql += " AND source_id = ?"
-            params.append(str(sourceId))
+            clauses.append("source_id = :sourceId")
+            params["sourceId"] = str(sourceId)
         if kind:
-            sql += " AND kind = ?"
-            params.append(str(kind))
-        sql += " ORDER BY created_at, suggestion_id LIMIT ?"
-        params.append(max(1, int(limit)))
+            clauses.append("kind = :kind")
+            params["kind"] = str(kind)
+        params["limit"] = max(1, int(limit))
+        sql = (
+            "SELECT * FROM ontology_schema_suggestions WHERE " + " AND ".join(clauses)
+            + " ORDER BY created_at, suggestion_id LIMIT :limit"
+        )
         with self._store._lock:
-            rows = self._store._conn.execute(sql, tuple(params)).fetchall()
+            try:
+                rows = connection.fetchAll(sql, params)
+            finally:
+                connection.close()
         out = []
         for row in rows:
             d = dict(row)
@@ -375,12 +383,20 @@ class SchemaSuggester:
             raise ValueError("evidenceMode 仅允许 %s，收到 %r"
                              % (" / ".join(SCHEMA_EVIDENCE_MODES), evidenceMode))
         tenant = str(tenantId or "default")
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(tenant.strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT * FROM ontology_schema_suggestions WHERE " + tenantSqlPredicate()
+            + " AND suggestion_id = :suggestionId"
+        )
         with self._store._lock:
-            getClause, getParams = tenant_sql_where(tenant)
-            row = self._store._conn.execute(
-                "SELECT * FROM ontology_schema_suggestions"
-                " WHERE %s AND suggestion_id = ?" % getClause,
-                (*getParams, str(suggestionId or ""))).fetchone()
+            try:
+                row = connection.fetchOne(sql, {"suggestionId": str(suggestionId or "")})
+            finally:
+                connection.close()
         if row is None:
             raise LookupError("建议不存在: %s" % suggestionId)
         if row["status"] != "pending":
@@ -474,11 +490,21 @@ class SchemaSuggester:
                     % (runResult.get("summary") or "整批拒绝"))
             applied = {"candidate_kind": row["kind"],
                        "baseline_id": str(runResult.get("baselineId") or "")}
+        from neurova.core.tenant_db import TenantConnection, TenantQueryBuilder
+        from neurova.core.tenant_scope import TenantScope
+
+        scope = TenantScope(tenant.strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        builder = TenantQueryBuilder(connection, table="ontology_schema_suggestions")
         with self._store._lock, self._store._conn:
-            self._store._conn.execute(
-                "UPDATE ontology_schema_suggestions SET status = ?, reviewed_at = ?,"
-                " reviewed_by = ? WHERE suggestion_id = ?",
-                (decision, _now(), str(reviewedBy or ""), str(suggestionId or "")))
+            try:
+                builder.update(
+                    {"status": decision, "reviewed_at": _now(),
+                     "reviewed_by": str(reviewedBy or "")},
+                    where="suggestion_id = :suggestionId",
+                    whereParams={"suggestionId": str(suggestionId or "")})
+            finally:
+                connection.close()
         result = dict(applied)
         result.update({"suggestion_id": str(suggestionId), "status": decision})
         if evidenceReport is not None:
@@ -491,13 +517,22 @@ class SchemaSuggester:
                              target: str) -> bool:
         """同目标已有任何状态的建议行即跳过：pending/approved 不重复生成，
         rejected 也不重生——人工否决是决定，不是噪声（机器不再纠缠）。"""
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenant or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT 1 FROM ontology_schema_suggestions WHERE " + tenantSqlPredicate()
+            + " AND source_id = :sourceId AND kind = :kind AND target = :target LIMIT 1"
+        )
         with self._store._lock:
-            dupClause, dupParams = tenant_sql_where(tenant)
-            row = self._store._conn.execute(
-                "SELECT 1 FROM ontology_schema_suggestions"
-                " WHERE %s AND source_id = ? AND kind = ? AND target = ?"
-                " LIMIT 1" % dupClause,
-                (*dupParams, source, kind, target)).fetchone()
+            try:
+                row = connection.fetchOne(sql, {
+                    "sourceId": source, "kind": kind, "target": target,
+                })
+            finally:
+                connection.close()
         return row is not None
 
     def _recordSuggestion(self, tenant: str, source: str, kind: str, target: str,
@@ -506,14 +541,22 @@ class SchemaSuggester:
         suggestionId = "schsug_%s" % uuid.uuid4().hex[:12]
         payloadJson = json.dumps(payload, ensure_ascii=False, sort_keys=True)
         evidenceHash = hashlib.sha256(payloadJson.encode("utf-8")).hexdigest()[:16]
+        from neurova.core.tenant_db import TenantConnection, TenantQueryBuilder
+        from neurova.core.tenant_scope import TenantScope
+
+        scope = TenantScope(str(tenant or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        builder = TenantQueryBuilder(connection, table="ontology_schema_suggestions")
         with self._store._lock, self._store._conn:
-            self._store._conn.execute(
-                "INSERT OR IGNORE INTO ontology_schema_suggestions"
-                " (suggestion_id, tenant_id, source_id, kind, target, payload_json,"
-                "  basis, confidence, status, evidence_hash, created_at)"
-                " VALUES (?,?,?,?,?,?,?,?,'pending',?,?)",
-                (suggestionId, tenant, source, kind, target, payloadJson,
-                 basis, confidence, evidenceHash, _now()))
+            try:
+                builder.insert({
+                    "suggestion_id": suggestionId, "source_id": source, "kind": kind,
+                    "target": target, "payload_json": payloadJson, "basis": basis,
+                    "confidence": confidence, "status": "pending",
+                    "evidence_hash": evidenceHash, "created_at": _now(),
+                }, orIgnore=True)
+            finally:
+                connection.close()
         return suggestionId
 
     def _termPayload(self, table: Dict[str, Any],
