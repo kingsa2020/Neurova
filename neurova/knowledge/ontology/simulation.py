@@ -21,7 +21,6 @@ from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
 from neurova.core.time_utils import nowIso as _now
-from neurova.core.tenant_scope import tenant_sql_where
 
 logger = get_logger(__name__)
 
@@ -47,13 +46,21 @@ class ScopeTooLargeError(ValueError):
 
 def _snapshot(store: Any, agentId: str, tenantId: str) -> Dict[str, Dict[str, Any]]:
     """(agent, tenant) 域内事实快照：fact_id → 行（diff 的比较基线）。"""
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    tenantScope = TenantScope(str(tenantId or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=tenantScope)
+    sql = (
+        "SELECT fact_id, subject_key, predicate_term_id, object_term, status,"
+        " qualifier_json FROM knowledge_facts WHERE " + tenantSqlPredicate()
+        + " AND agent_id = :agentId AND record_kind != 'event' ORDER BY fact_id"
+    )
     with store._lock:
-        snapClause, snapParams = tenant_sql_where(tenantId)
-        rows = store._conn.execute(
-            "SELECT fact_id, subject_key, predicate_term_id, object_term, status,"
-            " qualifier_json FROM knowledge_facts"
-            " WHERE agent_id = ? AND %s AND record_kind != 'event'"
-            " ORDER BY fact_id" % snapClause, (agentId, *snapParams)).fetchall()
+        try:
+            rows = connection.fetchAll(sql, {"agentId": agentId})
+        finally:
+            connection.close()
     return {str(r["fact_id"]): {
         "fact_id": str(r["fact_id"]),
         "subject_key": str(r["subject_key"]),
@@ -64,12 +71,21 @@ def _snapshot(store: Any, agentId: str, tenantId: str) -> Dict[str, Dict[str, An
     } for r in rows}
 
 
-def _labelOf(store: Any, subjectKey: str) -> str:
-    row = None
+def _labelOf(store: Any, subjectKey: str, tenantId: str = "default") -> str:
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    tenantScope = TenantScope(str(tenantId or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=tenantScope)
+    sql = (
+        "SELECT canonical_label FROM knowledge_subjects WHERE " + tenantSqlPredicate()
+        + " AND subject_key = :subjectKey"
+    )
     with store._lock:
-        row = store._conn.execute(
-            "SELECT canonical_label FROM knowledge_subjects WHERE subject_key = ?",
-            (subjectKey,)).fetchone()
+        try:
+            row = connection.fetchOne(sql, {"subjectKey": subjectKey})
+        finally:
+            connection.close()
     return str(row["canonical_label"]) if row is not None else subjectKey
 
 
@@ -77,15 +93,25 @@ def _appendLedger(store: Any, tenantId: str, agentId: str, scope: Dict[str, Any]
                   hypotheses: Dict[str, Any], diff: Dict[str, Any]) -> str:
     """台账只追加一行（v46）——先演后决审计互链的台账本体（唯一生产写）。"""
     simulationId = "sim_%s" % uuid.uuid4().hex[:12]
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope
+
+    tenantScope = TenantScope(str(tenantId or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=tenantScope)
     with store._lock, store._conn:
-        store._conn.execute(
-            "INSERT INTO ontology_simulations"
-            " (simulation_id, tenant_id, agent_id, scope_json, hypothesis_json,"
-            "  diff_summary_json, created_at) VALUES (?,?,?,?,?,?,?)",
-            (simulationId, str(tenantId or "default"), str(agentId or "default"),
-             json.dumps(scope, ensure_ascii=False),
-             json.dumps(hypotheses, ensure_ascii=False),
-             json.dumps(diff, ensure_ascii=False), _now()))
+        try:
+            connection.execute(
+                "INSERT INTO ontology_simulations"
+                " (simulation_id, tenant_id, agent_id, scope_json, hypothesis_json,"
+                "  diff_summary_json, created_at)"
+                " VALUES (:simulationId, :__tenantScope, :agentId, :scopeJson,"
+                "  :hypothesisJson, :diffJson, :createdAt)",
+                {"simulationId": simulationId, "agentId": str(agentId or "default"),
+                 "scopeJson": json.dumps(scope, ensure_ascii=False),
+                 "hypothesisJson": json.dumps(hypotheses, ensure_ascii=False),
+                 "diffJson": json.dumps(diff, ensure_ascii=False), "createdAt": _now()})
+        finally:
+            connection.close()
     return simulationId
 
 
@@ -160,12 +186,18 @@ def runSimulation(store: Any, scope: Dict[str, Any], hypotheses: Dict[str, Any],
     hypotheses = hypotheses or {}
 
     # 规模边界：scope 事实行数（agent+tenant 域）超上限显式拒
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    tenantScope = TenantScope(tenantId.strip() or "default")
+    connection = TenantConnection(store.connection, scope=tenantScope)
     with store._lock:
-        capClause, capParams = tenant_sql_where(tenantId)
-        n = store._conn.execute(
-            "SELECT COUNT(*) AS n FROM knowledge_facts"
-            " WHERE agent_id = ? AND %s" % capClause,
-            (agentId, *capParams)).fetchone()["n"]
+        try:
+            n = connection.fetchOne(
+                "SELECT COUNT(*) AS n FROM knowledge_facts WHERE " + tenantSqlPredicate()
+                + " AND agent_id = :agentId", {"agentId": agentId})["n"]
+        finally:
+            connection.close()
     if int(n) > SCOPE_FACT_CAP:
         raise ScopeTooLargeError(
             "scope 过大：%d 行事实超上限 %d（推演只收 ≤%d 行的域，不静默截断）"
@@ -209,11 +241,16 @@ def runSimulation(store: Any, scope: Dict[str, Any], hypotheses: Dict[str, Any],
             after = _snapshot(copyStore, agentId, tenantId)
             # 新增主体的标签只在副本里（生产库没有这一行）；必须在副本关闭前取，
             # 否则 `_labelOf(store, ...)` 查不到就退回随机 subject_key。
+            copyConnection = TenantConnection(copyStore.connection, scope=tenantScope)
+            try:
+                copyRows = copyConnection.fetchAll(
+                    "SELECT subject_key, canonical_label FROM knowledge_subjects"
+                    " WHERE " + tenantSqlPredicate())
+            finally:
+                copyConnection.close()
             copyLabels = {
                 str(row["subject_key"]): str(row["canonical_label"])
-                for row in copyStore.queryReadOnly(
-                    "SELECT subject_key, canonical_label FROM knowledge_subjects"
-                    " WHERE tenant_id = ?", (tenantId,))
+                for row in copyRows
             }
         finally:
             copyStore.close()
@@ -229,7 +266,8 @@ def runSimulation(store: Any, scope: Dict[str, Any], hypotheses: Dict[str, Any],
     added = [after[fid] for fid in after.keys() if fid not in baseline]
     removed = [baseline[fid] for fid in baseline.keys() if fid not in after]
     affectedSubjects = sorted({
-        copyLabels.get(f["subject_key"], _labelOf(store, f["subject_key"]))
+        copyLabels.get(f["subject_key"],
+                       _labelOf(store, f["subject_key"], tenantId=tenantId))
         for f in added
     })
     diff = {"added": added, "removed": removed,
