@@ -141,7 +141,8 @@ async def get_ontology_artifact_content(
     from neurova.knowledge.foundation import get_knowledge_fact_store
     from neurova.knowledge.ontology.artifact_store import getArtifact
 
-    content = getArtifact(get_knowledge_fact_store(), sha256)
+    content = getArtifact(get_knowledge_fact_store(), sha256,
+                          tenantId=_tenantOf(current_user))
     if content is None:
         raise HTTPException(status_code=404, detail=f"工件未登记: {sha256[:16]}")
     return Response(content=content, media_type="application/octet-stream",
@@ -157,7 +158,8 @@ async def verify_ontology_artifact(
     from neurova.knowledge.foundation import get_knowledge_fact_store
     from neurova.knowledge.ontology.artifact_store import verifyArtifact
 
-    return {"code": 0, "data": verifyArtifact(get_knowledge_fact_store(), sha256),
+    return {"code": 0, "data": verifyArtifact(get_knowledge_fact_store(), sha256,
+                                                 tenantId=_tenantOf(current_user)),
             "request_id": ""}
 
 

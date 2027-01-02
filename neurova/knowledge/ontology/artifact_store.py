@@ -15,7 +15,6 @@ import hashlib
 from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
-from neurova.core.tenant_scope import tenant_sql_where
 
 logger = get_logger(__name__)
 
@@ -72,12 +71,23 @@ def putArtifact(store: Any, kind: str, content: bytes, sourceRef: str = "",
     return {"sha256": digest, "created": True}
 
 
-def getArtifact(store: Any, sha256: str) -> Optional[bytes]:
-    """按哈希读工件原始字节；未登记 → None。读时校验内容哈希（防静默损坏）。"""
+def getArtifact(store: Any, sha256: str, tenantId: str = "default") -> Optional[bytes]:
+    """按哈希读工件原始字节；未登记/他租户 → None。读时校验内容哈希（防静默损坏）。"""
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    scope = TenantScope(str(tenantId or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    sql = (
+        "SELECT content FROM ontology_artifacts WHERE "
+        + tenantSqlPredicate()
+        + " AND artifact_sha256 = :artifactSha256"
+    )
     with store._lock:
-        row = store._conn.execute(
-            "SELECT content FROM ontology_artifacts WHERE artifact_sha256 = ?",
-            (sha256,)).fetchone()
+        try:
+            row = connection.fetchOne(sql, {"artifactSha256": str(sha256 or "")})
+        finally:
+            connection.close()
     if row is None:
         return None
     content = bytes(row["content"])
@@ -91,16 +101,22 @@ def getArtifact(store: Any, sha256: str) -> Optional[bytes]:
 def getArtifactForTenant(store: Any, sha256: str, tenantId: str,
                          kind: Optional[str] = None) -> Optional[bytes]:
     """按哈希 + 租户读工件（OC-5 审阅面）：跨租户/不存在统一 None（不泄露存在性）。"""
-    tenant = str(tenantId or "default")
-    tenantClause, tenantParams = tenant_sql_where(tenant)
-    sql = ("SELECT content FROM ontology_artifacts"
-           " WHERE artifact_sha256 = ? AND %s" % tenantClause)
-    params: List[Any] = [str(sha256 or ""), *tenantParams]
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    scope = TenantScope(str(tenantId or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    clauses = [tenantSqlPredicate(), "artifact_sha256 = :artifactSha256"]
+    params: Dict[str, Any] = {"artifactSha256": str(sha256 or "")}
     if kind:
-        sql += " AND kind = ?"
-        params.append(str(kind))
+        clauses.append("kind = :kind")
+        params["kind"] = str(kind)
+    sql = "SELECT content FROM ontology_artifacts WHERE " + " AND ".join(clauses)
     with store._lock:
-        row = store._conn.execute(sql, tuple(params)).fetchone()
+        try:
+            row = connection.fetchOne(sql, params)
+        finally:
+            connection.close()
     if row is None:
         return None
     content = bytes(row["content"])
@@ -111,12 +127,23 @@ def getArtifactForTenant(store: Any, sha256: str, tenantId: str,
     return content
 
 
-def verifyArtifact(store: Any, sha256: str) -> Dict[str, Any]:
-    """完整性核验：missing / ok / drift（存储内容哈希≠登记键）。"""
+def verifyArtifact(store: Any, sha256: str, tenantId: str = "default") -> Dict[str, Any]:
+    """完整性核验：missing / ok / drift（存储内容哈希≠登记键），按租户隔离。"""
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    scope = TenantScope(str(tenantId or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    sql = (
+        "SELECT content FROM ontology_artifacts WHERE "
+        + tenantSqlPredicate()
+        + " AND artifact_sha256 = :artifactSha256"
+    )
     with store._lock:
-        row = store._conn.execute(
-            "SELECT content FROM ontology_artifacts WHERE artifact_sha256 = ?",
-            (sha256,)).fetchone()
+        try:
+            row = connection.fetchOne(sql, {"artifactSha256": str(sha256 or "")})
+        finally:
+            connection.close()
     if row is None:
         return {"sha256": sha256, "status": "missing"}
     content = bytes(row["content"])
@@ -129,16 +156,26 @@ def verifyArtifact(store: Any, sha256: str) -> Dict[str, Any]:
 def latestArtifact(store: Any, kind: str, tenantId: str = "default",
                    agentId: str = "") -> Optional[Dict[str, Any]]:
     """最近一次登记的某类工件（含字节）——C1 字节往返的读数单源。"""
-    latestClause, latestParams = tenant_sql_where(tenantId)
-    sql = ("SELECT artifact_sha256, kind, source_ref, tenant_id, agent_id, content,"
-           " registered_at FROM ontology_artifacts WHERE kind = ? AND " + latestClause)
-    params: List[Any] = [kind, *latestParams]
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    scope = TenantScope(str(tenantId or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    clauses = [tenantSqlPredicate(), "kind = :kind"]
+    params: Dict[str, Any] = {"kind": kind}
     if agentId:
-        sql += " AND agent_id = ?"
-        params.append(agentId)
-    sql += " ORDER BY registered_at DESC, artifact_sha256 LIMIT 1"
+        clauses.append("agent_id = :agentId")
+        params["agentId"] = agentId
+    sql = (
+        "SELECT artifact_sha256, kind, source_ref, tenant_id, agent_id, content,"
+        " registered_at FROM ontology_artifacts WHERE " + " AND ".join(clauses)
+        + " ORDER BY registered_at DESC, artifact_sha256 LIMIT 1"
+    )
     with store._lock:
-        row = store._conn.execute(sql, params).fetchone()
+        try:
+            row = connection.fetchOne(sql, params)
+        finally:
+            connection.close()
     if row is None:
         return None
     return {"sha256": row["artifact_sha256"], "kind": row["kind"],
@@ -150,17 +187,28 @@ def latestArtifact(store: Any, kind: str, tenantId: str = "default",
 def listArtifacts(store: Any, kind: Optional[str] = None,
                   tenantId: str = "default", limit: int = 100) -> List[Dict[str, Any]]:
     """工件清单（不含字节，只含元数据＋哈希——读面按哈希引用）。"""
-    listClause, listParams = tenant_sql_where(tenantId)
-    sql = ("SELECT artifact_sha256, kind, source_ref, tenant_id, agent_id, registered_at,"
-           " LENGTH(content) AS byte_count FROM ontology_artifacts WHERE " + listClause)
-    params: List[Any] = list(listParams)
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    scope = TenantScope(str(tenantId or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    clauses = [tenantSqlPredicate()]
+    params: Dict[str, Any] = {}
     if kind:
-        sql += " AND kind = ?"
-        params.append(kind)
-    sql += " ORDER BY registered_at DESC, artifact_sha256 LIMIT ?"
-    params.append(max(1, min(int(limit), 500)))
+        clauses.append("kind = :kind")
+        params["kind"] = kind
+    sql = (
+        "SELECT artifact_sha256, kind, source_ref, tenant_id, agent_id, registered_at,"
+        " LENGTH(content) AS byte_count FROM ontology_artifacts WHERE "
+        + " AND ".join(clauses)
+    )
+    sql += " ORDER BY registered_at DESC, artifact_sha256 LIMIT :limit"
+    params["limit"] = max(1, min(int(limit), 500))
     with store._lock:
-        rows = store._conn.execute(sql, params).fetchall()
+        try:
+            rows = connection.fetchAll(sql, params)
+        finally:
+            connection.close()
     return [{"sha256": r["artifact_sha256"], "kind": r["kind"], "source_ref": r["source_ref"],
              "tenant_id": r["tenant_id"], "agent_id": r["agent_id"],
              "registered_at": r["registered_at"], "byte_count": r["byte_count"]}
