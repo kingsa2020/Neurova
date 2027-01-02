@@ -27,7 +27,7 @@ from neurova.knowledge.foundation.admission import AdmissionRequest
 
 logger = get_logger(__name__)
 from neurova.core.time_utils import nowIso as _now
-from neurova.core.tenant_scope import resolve_tenant, tenant_sql_where
+from neurova.core.tenant_scope import resolve_tenant
 
 from .rule_engine import ForwardChainingEngine
 from .schema_evidence import SCHEMA_EVIDENCE_MODES, validateSchemaEditEvidence
@@ -321,14 +321,26 @@ class OntologyPipeline:
             "agentId": str(agentId or ""),
             "applied": applied,
         }
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope
+
+        scope = TenantScope(tenant.strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
         with self._store._lock, self._store._conn:
-            self._store._conn.execute(
-                "INSERT INTO knowledge_baselines (baseline_id, scope, scope_key,"
-                " snapshot_json, created_by, reason, created_at, tenant_id)"
-                " VALUES (?,?,?,?,?,?,?,?)",
-                (baselineId, ONTOLOGY_PIPELINE_SCOPE, str(agentId or ""),
-                 json.dumps(snapshot, ensure_ascii=False, sort_keys=True),
-                 str(createdBy or ""), str(reason or ""), _now(), tenant))
+            try:
+                connection.execute(
+                    "INSERT INTO knowledge_baselines (baseline_id, scope, scope_key,"
+                    " snapshot_json, created_by, reason, created_at, tenant_id)"
+                    " VALUES (:baselineId, :scope, :scopeKey, :snapshotJson,"
+                    " :createdBy, :reason, :createdAt, :__tenantScope)",
+                    {"baselineId": baselineId, "scope": ONTOLOGY_PIPELINE_SCOPE,
+                     "scopeKey": str(agentId or ""),
+                     "snapshotJson": json.dumps(
+                         snapshot, ensure_ascii=False, sort_keys=True),
+                     "createdBy": str(createdBy or ""), "reason": str(reason or ""),
+                     "createdAt": _now()})
+            finally:
+                connection.close()
         from .change_log import recordOntologyChange
 
         for change in pendingChanges:
@@ -999,13 +1011,22 @@ def checkGate(store: Any, agentId: str, tenantId: str,
 
 def _factSnapshot(store: Any, agentId: str, tenantId: str) -> Dict[str, Dict[str, Any]]:
     """(agent, tenant) 域内事实快照（与 simulation._snapshot 同法；门禁私用）。"""
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    scope = TenantScope(str(tenantId or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    sql = (
+        "SELECT fact_id, subject_key, predicate_term_id, object_term, status"
+        " FROM knowledge_facts WHERE " + tenantSqlPredicate()
+        + " AND agent_id = :agentId AND record_kind != 'event'"
+        " ORDER BY fact_id"
+    )
     with store._lock:
-        snapClause, snapParams = tenant_sql_where(tenantId)
-        rows = store._conn.execute(
-            "SELECT fact_id, subject_key, predicate_term_id, object_term, status"
-            " FROM knowledge_facts WHERE agent_id = ? AND %s"
-            " AND record_kind != 'event'"
-            " ORDER BY fact_id" % snapClause, (agentId, *snapParams)).fetchall()
+        try:
+            rows = connection.fetchAll(sql, {"agentId": agentId})
+        finally:
+            connection.close()
     return {str(r["fact_id"]): {"subject_key": str(r["subject_key"]),
                                 "predicate_term_id": str(r["predicate_term_id"]),
                                 "object_term": str(r["object_term"]),
