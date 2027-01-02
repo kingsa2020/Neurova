@@ -57,6 +57,7 @@ layers:
     - document_sources
     - attachment_parser
     - attachment_dataset
+    - attachment_handles  # 2027-01-02 批入册：附件句柄文案与历史补全（仅 typing 依赖，被 context/agent/session_manager 消费）
     - http_fetch
     - crdt
     - telemetry
