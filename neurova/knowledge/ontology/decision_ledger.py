@@ -25,7 +25,6 @@ from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
 from neurova.core.time_utils import nowIso as _now
-from neurova.core.tenant_scope import tenant_sql_where
 
 logger = get_logger(__name__)
 
@@ -108,20 +107,33 @@ class DecisionLedger:
             raise ValueError(
                 "confidence %r 越界（须 ∈ [0,1]）" % confidence)
         decisionId = str(decisionId or "").strip() or "dec_%s" % uuid.uuid4().hex[:12]
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope
+
+        tenant = str(tenantId or "default").strip() or "default"
+        scope = TenantScope(tenant)
+        connection = TenantConnection(self._store.connection, scope=scope)
         with self._store._lock, self._store._conn:
-            self._store._conn.execute(
-                "INSERT OR REPLACE INTO ontology_decisions"
-                " (tenant_id, decision_id, owner_id, category, scenario, reasoning,"
-                "  outcome, confidence, decision_maker, agent_id, session_id,"
-                "  metadata_json, created_at, valid_from, valid_until)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (str(tenantId or "default"), decisionId,
-                 str(ownerId or ""), str(category or ""), str(scenario or ""),
-                 str(reasoning or ""), str(outcome or ""), confidence,
-                 str(decisionMaker or ""), str(agentId or ""),
-                 str(sessionId or ""),
-                 json.dumps(metadata or {}, ensure_ascii=False),
-                 _now(), "", ""))
+            try:
+                connection.execute(
+                    "INSERT OR REPLACE INTO ontology_decisions"
+                    " (tenant_id, decision_id, owner_id, category, scenario, reasoning,"
+                    "  outcome, confidence, decision_maker, agent_id, session_id,"
+                    "  metadata_json, created_at, valid_from, valid_until)"
+                    " VALUES (:__tenantScope, :decisionId, :ownerId, :category,"
+                    "  :scenario, :reasoning, :outcome, :confidence, :decisionMaker,"
+                    "  :agentId, :sessionId, :metadataJson, :createdAt,"
+                    "  :validFrom, :validUntil)",
+                    {"decisionId": decisionId, "ownerId": str(ownerId or ""),
+                     "category": str(category or ""), "scenario": str(scenario or ""),
+                     "reasoning": str(reasoning or ""), "outcome": str(outcome or ""),
+                     "confidence": confidence,
+                     "decisionMaker": str(decisionMaker or ""),
+                     "agentId": str(agentId or ""), "sessionId": str(sessionId or ""),
+                     "metadataJson": json.dumps(metadata or {}, ensure_ascii=False),
+                     "createdAt": _now(), "validFrom": "", "validUntil": ""})
+            finally:
+                connection.close()
         return self.get(decisionId, tenantId=tenantId) or {}
 
     def get(self, decisionId: str, tenantId: str = "default") -> Optional[Dict[str, Any]]:
@@ -184,13 +196,24 @@ class DecisionLedger:
                     "成环拒：source %s 已在 target %s 的 %s 下游闭包内"
                     % (sourceId, targetId, linkKind))
         linkId = "lnk_%s" % uuid.uuid4().hex[:12]
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope
+
+        scope = TenantScope(tenant.strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
         with self._store._lock, self._store._conn:
-            self._store._conn.execute(
-                "INSERT OR IGNORE INTO ontology_decision_links"
-                " (link_id, tenant_id, source_decision_id, target_decision_id,"
-                "  link_kind, created_by, created_at) VALUES (?,?,?,?,?,?,?)",
-                (linkId, tenant, sourceId, targetId, linkKind,
-                 str(createdBy or ""), _now()))
+            try:
+                connection.execute(
+                    "INSERT OR IGNORE INTO ontology_decision_links"
+                    " (link_id, tenant_id, source_decision_id, target_decision_id,"
+                    "  link_kind, created_by, created_at)"
+                    " VALUES (:linkId, :__tenantScope, :sourceId, :targetId,"
+                    "  :linkKind, :createdBy, :createdAt)",
+                    {"linkId": linkId, "sourceId": sourceId, "targetId": targetId,
+                     "linkKind": linkKind, "createdBy": str(createdBy or ""),
+                     "createdAt": _now()})
+            finally:
+                connection.close()
         return {"link_id": linkId, "source": sourceId, "target": targetId,
                 "link_kind": linkKind}
 
@@ -200,24 +223,32 @@ class DecisionLedger:
         当且仅当 S 可从 T 下游到达。"""
         seen: set = set()
         frontier = [str(decisionId)]
-        for _depth in range(maxDepth):
-            if not frontier:
-                break
-            placeholders = ",".join("?" * len(frontier))
-            with self._store._lock:
-                closureClause, closureParams = tenant_sql_where(tenant)
-                rows = self._store._conn.execute(
-                    "SELECT target_decision_id FROM ontology_decision_links"
-                    " WHERE %s AND source_decision_id IN (%s)"
-                    " AND link_kind IN ('caused','precedent')"
-                    % (closureClause, placeholders),
-                    [*closureParams] + frontier).fetchall()
-            frontier = []
-            for row in rows:
-                dst = str(row["target_decision_id"])
-                if dst not in seen:
-                    seen.add(dst)
-                    frontier.append(dst)
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenant or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        try:
+            for _depth in range(maxDepth):
+                if not frontier:
+                    break
+                params = {"node%d" % i: value for i, value in enumerate(frontier)}
+                placeholders = ",".join(":node%d" % i for i in range(len(frontier)))
+                with self._store._lock:
+                    rows = connection.fetchAll(
+                        "SELECT target_decision_id FROM ontology_decision_links"
+                        " WHERE " + tenantSqlPredicate()
+                        + " AND source_decision_id IN (" + placeholders + ")"
+                        + " AND link_kind IN ('caused','precedent')",
+                        params)
+                frontier = []
+                for row in rows:
+                    dst = str(row["target_decision_id"])
+                    if dst not in seen:
+                        seen.add(dst)
+                        frontier.append(dst)
+        finally:
+            connection.close()
         return seen
 
     # ── 因果链读数（递归 CTE 同族语义）────────────────────────
@@ -232,38 +263,46 @@ class DecisionLedger:
         results: List[Dict[str, Any]] = []
         seen = {decisionId}
         frontier = [decisionId]
-        for _level in range(depth):
-            if not frontier:
-                break
-            placeholders = ",".join("?" * len(frontier))
-            rows: List[Any] = []
-            with self._store._lock:
-                traceClause, traceParams = tenant_sql_where(tenant)
-                if direction in ("up", "both"):
-                    rows += self._store._conn.execute(
-                        "SELECT source_decision_id AS node, link_kind,"
-                        " 'up' AS side FROM ontology_decision_links"
-                        " WHERE %s AND target_decision_id IN (%s)"
-                        % (traceClause, placeholders),
-                        [*traceParams] + frontier).fetchall()
-                if direction in ("down", "both"):
-                    rows += self._store._conn.execute(
-                        "SELECT target_decision_id AS node, link_kind,"
-                        " 'down' AS side FROM ontology_decision_links"
-                        " WHERE %s AND source_decision_id IN (%s)"
-                        % (traceClause, placeholders),
-                        [*traceParams] + frontier).fetchall()
-            nextFrontier: List[str] = []
-            for row in rows:
-                node = str(row["node"])
-                if node in seen:
-                    continue  # influenced 允许环：遍历不重复展开
-                seen.add(node)
-                nextFrontier.append(node)
-                results.append({"decision_id": node,
-                                "link_kind": str(row["link_kind"]),
-                                "side": str(row["side"])})
-            frontier = nextFrontier
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenant or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        try:
+            for _level in range(depth):
+                if not frontier:
+                    break
+                params = {"node%d" % i: value for i, value in enumerate(frontier)}
+                placeholders = ",".join(":node%d" % i for i in range(len(frontier)))
+                rows: List[Any] = []
+                with self._store._lock:
+                    if direction in ("up", "both"):
+                        rows += connection.fetchAll(
+                            "SELECT source_decision_id AS node, link_kind,"
+                            " 'up' AS side FROM ontology_decision_links"
+                            " WHERE " + tenantSqlPredicate()
+                            + " AND target_decision_id IN (" + placeholders + ")",
+                            params)
+                    if direction in ("down", "both"):
+                        rows += connection.fetchAll(
+                            "SELECT target_decision_id AS node, link_kind,"
+                            " 'down' AS side FROM ontology_decision_links"
+                            " WHERE " + tenantSqlPredicate()
+                            + " AND source_decision_id IN (" + placeholders + ")",
+                            params)
+                nextFrontier: List[str] = []
+                for row in rows:
+                    node = str(row["node"])
+                    if node in seen:
+                        continue  # influenced 允许环：遍历不重复展开
+                    seen.add(node)
+                    nextFrontier.append(node)
+                    results.append({"decision_id": node,
+                                    "link_kind": str(row["link_kind"]),
+                                    "side": str(row["side"])})
+                frontier = nextFrontier
+        finally:
+            connection.close()
         return results[:MAX_DECISION_TRACE_DEPTH]
 
     # ── 判例检索（词法混合计分——嵌入接入前承载，偏差已登记）────
@@ -275,13 +314,20 @@ class DecisionLedger:
         query = str(queryText or "").strip()
         if not query:
             return []
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
         with self._store._lock:
-            searchClause, searchParams = tenant_sql_where(str(tenantId or "default"))
-            rows = self._store._conn.execute(
-                "SELECT decision_id, category, scenario, reasoning, outcome,"
-                " confidence, decision_maker FROM ontology_decisions"
-                " WHERE %s ORDER BY created_at DESC LIMIT 500" % searchClause,
-                searchParams).fetchall()
+            try:
+                rows = connection.fetchAll(
+                    "SELECT decision_id, category, scenario, reasoning, outcome,"
+                    " confidence, decision_maker FROM ontology_decisions"
+                    " WHERE " + tenantSqlPredicate()
+                    + " ORDER BY created_at DESC LIMIT 500")
+            finally:
+                connection.close()
         if ownerId is not None:
             tenant = str(tenantId or "default")
             rows = [r for r in rows if str(r["decision_maker"]) == str(ownerId)
@@ -321,13 +367,20 @@ class DecisionLedger:
         return scored[:max(1, int(limit))]
 
     def _ownerMatches(self, decisionId: str, tenant: str, ownerId: str) -> bool:
-        row = None
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenant or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT owner_id FROM ontology_decisions WHERE " + tenantSqlPredicate()
+            + " AND decision_id = :decisionId"
+        )
         with self._store._lock:
-            ownerClause, ownerParams = tenant_sql_where(tenant)
-            row = self._store._conn.execute(
-                "SELECT owner_id FROM ontology_decisions"
-                " WHERE %s AND decision_id = ?" % ownerClause,
-                (*ownerParams, decisionId)).fetchone()
+            try:
+                row = connection.fetchOne(sql, {"decisionId": decisionId})
+            finally:
+                connection.close()
         return row is not None and str(row["owner_id"]) == str(ownerId)
 
     @staticmethod
