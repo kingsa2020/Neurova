@@ -20,7 +20,6 @@ import ast
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from neurova.core.ast_scan import parseSource
-from neurova.core.tenant_scope import tenant_sql_where
 
 #: selector 取数上限（D1：超限显式拒，不静默截断）
 SELECTOR_ROW_CAP = 5000
@@ -212,6 +211,10 @@ def makeSelectorRunner(store: Any, agentId: str, tenantId: str = "default",
       继承：非法 asOf 同样显式 ValueError）。
     """
     import json as _json
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    scope = TenantScope(str(tenantId or "default").strip() or "default")
 
     numericKeysCache: Dict[str, List[str]] = {}
 
@@ -234,14 +237,20 @@ def makeSelectorRunner(store: Any, agentId: str, tenantId: str = "default",
         qualifierFilter = selector.get("qualifierFilter") or {}
         asOf = str(selector.get("asOf") or asOfDefault or "")
         factStore = store if store is not None else get_knowledge_fact_store()
+        connection = TenantConnection(factStore.connection, scope=scope)
+        currentClause, currentParams = factStore.currentFactWhereNamed()
+        countSql = (
+            "SELECT COUNT(*) AS n FROM knowledge_facts WHERE " + tenantSqlPredicate()
+            + " AND agent_id = :agentId AND predicate_term_id = :predicate AND "
+            + currentClause + " AND record_kind = 'triple'"
+        )
         with factStore._lock:
-            capClause, capParams = tenant_sql_where(tenantId)
-            currentClause, currentParams = factStore.currentFactWhere()
-            total = factStore._conn.execute(
-                "SELECT COUNT(*) AS n FROM knowledge_facts"
-                " WHERE agent_id = ? AND %s AND predicate_term_id = ?"
-                " AND %s AND record_kind = 'triple'" % (capClause, currentClause),
-                (agentId, *capParams, predicate, *currentParams)).fetchone()["n"]
+            try:
+                total = connection.fetchOne(countSql, {
+                    "agentId": agentId, "predicate": predicate, **currentParams,
+                })["n"]
+            finally:
+                connection.close()
         if int(total) > SELECTOR_ROW_CAP:
             raise SelectorCapError(
                 "selector %r 命中 %d 行超上限 %d（D1：显式拒不截断）"
@@ -307,19 +316,28 @@ def makeSelectorRunner(store: Any, agentId: str, tenantId: str = "default",
 
     def _resolveSubjectKey(expected: str) -> str:
         """先按 subject_key 精确匹配，再按规范标签解析（绑定值语义是规范标签）。"""
+        connection = TenantConnection(store.connection, scope=scope)
+        firstSql = (
+            "SELECT subject_key FROM knowledge_subjects WHERE " + tenantSqlPredicate()
+            + " AND agent_id = :agentId AND subject_key = :expected"
+            + " AND status = 'active'"
+        )
+        secondSql = (
+            "SELECT subject_key FROM knowledge_subjects WHERE " + tenantSqlPredicate()
+            + " AND agent_id = :agentId AND normalized_label = :normalizedLabel"
+            + " AND status = 'active'"
+        )
         with store._lock:
-            keyClause, keyParams = tenant_sql_where(tenantId)
-            row = store._conn.execute(
-                "SELECT subject_key FROM knowledge_subjects"
-                " WHERE agent_id = ? AND %s AND subject_key = ?"
-                " AND status = 'active'" % keyClause,
-                (agentId, *keyParams, expected)).fetchone()
-            if row is None:
-                row = store._conn.execute(
-                    "SELECT subject_key FROM knowledge_subjects"
-                    " WHERE agent_id = ? AND %s AND normalized_label = ?"
-                    " AND status = 'active'" % keyClause,
-                    (agentId, *keyParams, expected.strip().casefold())).fetchone()
+            try:
+                row = connection.fetchOne(
+                    firstSql, {"agentId": agentId, "expected": expected})
+                if row is None:
+                    row = connection.fetchOne(secondSql, {
+                        "agentId": agentId,
+                        "normalizedLabel": expected.strip().casefold(),
+                    })
+            finally:
+                connection.close()
         return str(row["subject_key"]) if row is not None else "\x00no-such-subject"
 
     return run
