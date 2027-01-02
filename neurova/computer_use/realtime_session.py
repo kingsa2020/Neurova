@@ -352,6 +352,10 @@ class RealtimeProvider:
     async def pump(self) -> Dict[str, Any]:
         return {"actions": [], "overlay": None, "speech": []}
 
+    def liveness(self) -> Dict[str, Any]:
+        """provider 存活度：断线/对端关闭须如实报否，由会话状态机终止会话。"""
+        return {"alive": True, "reason": ""}
+
 
 class LocalDuplexProvider(RealtimeProvider):
     """本地假 duplex provider：无网络/无付费模型验证流控、背压、中断与安全门。"""
@@ -1164,9 +1168,31 @@ class RealtimeSession:
         })
         return {"allowed": True, "code": "allow", "text": raw, "audio_delivered": delivered}
 
+    def _checkProviderLiveness(self) -> None:
+        """provider 断线如实进状态机：active/paused 会话转 failed，不留空转的 active。
+
+        适配器只把 `connected=False` 记在自己身上时，会话无从得知——帧/音频继续推给
+        已断的连接、采集不停、面板仍显示进行中。存活度是会话状态机的事实源之一。
+        """
+        with self._lock:
+            if self._state not in (SessionState.ACTIVE, SessionState.PAUSED):
+                return
+        live = self.provider.liveness()
+        if not isinstance(live, dict) or bool(live.get("alive", True)):
+            return
+        reason = f"provider_disconnected:{live.get('reason') or 'unknown'}"
+        with self._lock:
+            self._pauseCause = ""
+            tasks = list(self._inFlightTasks)
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        self._transition(SessionState.FAILED, reason=reason)
+
     async def step(self) -> Dict[str, Any]:
         """驱动假 duplex 泵 + 挂起语音文本（异步测试/运行时步进）。"""
         results: Dict[str, Any] = {"actions": [], "overlay": None, "speech": []}
+        self._checkProviderLiveness()
         with self._lock:
             pending = list(self._pendingVoiceTexts)
             self._pendingVoiceTexts.clear()

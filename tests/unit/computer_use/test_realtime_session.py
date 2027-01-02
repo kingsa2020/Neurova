@@ -755,6 +755,96 @@ class TestWindowsRealtimeRuntime:
         runtime.stop("done")
         rw.resetRuntimesForTest()
 
+    @pytest.mark.asyncio
+    async def testSessionFailsHonestlyWhenProviderDisconnects(self):
+        """provider 断线：会话须如实转 failed 并拒收输入，不得停留在 active 空转。"""
+        from neurova.computer_use import realtime_session as rs
+        from neurova.computer_use.scoped_state import SessionScope
+
+        class _DyingProvider(rs.LocalDuplexProvider):
+            alive = True
+
+            def liveness(self):
+                return {"alive": self.alive, "reason": "" if self.alive else "connection_lost"}
+
+        provider = _DyingProvider()
+        session = rs.RealtimeSession(SessionScope("t1", "s-live"), provider=provider)
+        session.start()
+        assert session.state() == "active"
+        provider.alive = False
+        await session.step()
+        assert session.state() == "failed"
+        reason = session.status()["reason"]
+        assert "provider_disconnected" in reason and "connection_lost" in reason
+        outcome = session.pushVideoFrame(
+            rs.VideoFrame(1, 0.0, 4, 4, "image/jpeg", b"f")
+        )
+        assert outcome["accepted"] is False
+        session.stop("done")
+
+    @pytest.mark.asyncio
+    async def testRuntimeReclaimsCaptureWhenSessionEndsByItself(self):
+        """会话自行终止（provider 断线/失败）后泵送退出：采集须回收，不留无人消费的流。"""
+        from neurova.computer_use import realtime_windows as rw
+        from neurova.computer_use.scoped_state import SessionScope
+
+        class _Mgr:
+            def captureScreenImage(self):
+                return Image.new("RGB", (96, 60), (30, 40, 50))
+
+            def screen_metadata(self):
+                return None
+
+        rw.resetRuntimesForTest()
+        scope = SessionScope("t1", "s-reclaim")
+        runtime = rw.WindowsRealtimeRuntime(
+            scope, manager=_Mgr(), fps=20.0, max_edge=64, enableAudio=False,
+        )
+        runtime.start()
+        deadline = time.monotonic() + 0.6
+        while runtime.status()["runtime"]["frame_updates"] < 1 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert runtime.status()["frames"]["running"] is True
+        # 模拟 provider 侧终止（断线由会话存活度检查置 failed）
+        runtime.session.stop("provider_disconnected:connection_lost")
+        await runtime.pumpLoop()
+        after = runtime.status()
+        assert after["frames"]["running"] is False
+        assert after["runtime"]["started"] is False
+        assert rw.getActiveRuntime("t1", "s-reclaim") is None
+        assert after["session"]["reason"] == "provider_disconnected:connection_lost"
+        rw.resetRuntimesForTest()
+
+    def testRuntimeDoesNotStartCaptureWhenProviderConnectFails(self):
+        """provider 连接被拒：会话 failed 如实回报，不起采集、不登记运行时。"""
+        from neurova.computer_use import realtime_session as rs
+        from neurova.computer_use import realtime_windows as rw
+        from neurova.computer_use.scoped_state import SessionScope
+
+        class _RefusingProvider(rs.LocalDuplexProvider):
+            def connect(self, config=None):
+                raise ConnectionError("refused")
+
+        class _Mgr:
+            def captureScreenImage(self):
+                return Image.new("RGB", (96, 60), (30, 40, 50))
+
+            def screen_metadata(self):
+                return None
+
+        rw.resetRuntimesForTest()
+        runtime = rw.WindowsRealtimeRuntime(
+            SessionScope("t1", "s-refuse"), provider=_RefusingProvider(),
+            manager=_Mgr(), fps=20.0, max_edge=64, enableAudio=False,
+        )
+        status = runtime.start()
+        assert status["session"]["state"] == "failed"
+        assert "connect_failed" in status["session"]["reason"]
+        assert status["frames"]["running"] is False
+        assert status["runtime"]["started"] is False
+        assert rw.getActiveRuntime("t1", "s-refuse") is None
+        rw.resetRuntimesForTest()
+
 
 class TestSessionSafetyWiring:
     @pytest.mark.asyncio

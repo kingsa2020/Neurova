@@ -442,6 +442,52 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
     非采集丢失。音频路径未动（max_gap 63ms）。该读数仍只是传输/夹具基线，非真实模型加速比。
     `test_realtime_session.py` 增节拍截止期用例（共 26 项）；连续帧用例的「动作占主线程」改在
     独立线程带 1ms 让出，纯 Python 死循环会饿死采集线程致偶发 0 帧。
+  - **生产入口接线（2027-01-02 第四批，NEUR-4）**：
+    - `computer_use/realtime_host.py`：把 `WindowsRealtimeRuntime` 接成产品入口装配点——
+      `startRealtimeForSession` 解析/创建真实时 provider（`NEUROVA_REALTIME_*` 优先）→
+      用解析出的实时模型事实过 `negotiateRealtimeCapability`（复用 `resolveStreamLane`
+      同一道门，不新造第二道门；连续帧/语音开关与系统权限照旧生效）→ 建运行时 + 泵送任务
+      并转发 UI 相关事件（status/safety_verdict/overlay/speech/voice_control；frame_meta
+      与动作明细不灌 UI 通道）；active 时幂等；`stopRealtimeForSession` 先停运行时再取消
+      泵送；`submitRealtimeText` / `approveRealtimeReview` 路由到会话单源；能力不可用与
+      provider 不可创建如实拒绝（结果不含 API 密钥）。
+    - `realtime_providers.py` `OpenAIRealtimeWSProvider.liveness`、`realtime_session.py`
+      `RealtimeProvider.liveness` 默认 + `_checkProviderLiveness`（provider 断线把
+      active/paused 会话转 failed，不留空转 active）、`realtime_windows.py`
+      `_reclaimCapture`/`_reclaimIfSessionEnded`（泵送退出时会话已终止则回收采集并注销
+      登记）。
+    - `/v1/computer/desktop/realtime/{start,stop,status,text,review}`（`api/endpoints/computer.py`）：
+      与 `/desktop/*` 家族同一属主校验 `_requireSessionController`（非属主 403、未知会话
+      404）；事件以既有 `EventType.COMPUTER_ACTION` 帧广播（`tool=realtime`，前端零新订阅）；
+      诚实失败：实时通道关闭 403 `unsupported_method` 点名 `stream_disabled`（message 含
+      `NEUROVA_CU_STREAM`）、provider 不可用 409 `realtime_provider_unavailable` 点名原因、
+      未请求任何媒体且无初始文本 400 `missing_params`、无运行时 text 404
+      `realtime_not_active`、空文本 400、评审过期/未知 409。
+    - **真 HTTP live-verify（隔离数据根 + 临时端口 + bootstrap admin 登录；本地 OpenAI
+      Realtime-compatible WS 服务充当 provider；真实桌面连续帧采集）**：登录 200 → 真会话
+      创建 200 → start 200（active，响应无 API 密钥）→ status active 且
+      `runtime.frame_updates>=1`、`frames.running=true`（WS 收到 `session.input_video.frame`）
+      → text 空 400 / 正常 200（WS 收到 `conversation.item.create`，回执经
+      `computer_action(tool=realtime,kind=speech)` 广播为「已收到：输入 hello」）→ WS 推
+      `computer_type` 函数调用触发安全栈 `review_required`（广播带 `review_id`）→ review
+      200 `approved=true`（approver=1）→ stop 200 `state=stopped`、status
+      `active=false/realtime=null`、重复 stop `stopped=false`、运行时登记清空；
+      `NEUROVA_CU_STREAM=off` → 403 `stream_disabled` 点名 `NEUROVA_CU_STREAM`；响应与
+      广播历史均不含 API 密钥。
+    - **边界**：live-verify 的 provider 为本地 WS 协议夹具（真实付费实时模型仍因
+      OpenCode 余额/WebRTC 阻塞不可跑）；live-verify 关闭音频上行（避免占用麦克风，音频
+      路径仍由既有 R1 测试覆盖）；评审单由 WS 函数调用经真泵送+安全栈产生后经 HTTP 批准；
+      前端面板未新增订阅（仅消费既有 `computer_action` 帧）；动作明细与逐帧元数据不在此
+      转发（由工具层/采集状态面各自下行）；`start` 允许纯文字会话（入口层拒绝既无媒体
+      又无初始文本的请求）。
+    - **测试**：`tests/unit/computer_use/test_realtime_host.py`（8 项）、
+      `tests/unit/api/test_desktop_realtime_api.py`（7 项）、`test_realtime_session.py`
+      增运行时自回收 2 项、`test_realtime_provider_ws.py` 增 WS 存活度 1 项；另根修该
+      文件 `_waitPump` 只返回单步结果导致 speech/overlay 跨相邻 step 时偶发假红的夹具
+      竞态（跨步累加结果，断言不变；单文件连跑 10 次全绿）；4 个实时测试文件 53 passed；
+      `tests/unit/computer_use` 全量 1923 passed / 3 存量无关失败 / 2 skipped（失败集合与
+      上一批基线一致，零新增）；教义/路径守卫 67 passed；OpenAPI 快照与 API 清单/读数已随
+      5 个新端点重生成（路径 1218→1223、操作 1425→1430）。
 - 测试新增：`tests/unit/computer_use/test_realtime_provider_ws.py`（8 项：嵌套实时元数据识别、
   WS 握手/会话更新、帧/音频/文本协议、函数调用派发与 tool output 回执、语音/音频/overlay/
   出口安全、用户转写停继续、错误/断线如实态、配置解析与 WebRTC 诚实拒绝）、

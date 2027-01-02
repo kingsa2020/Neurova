@@ -493,10 +493,52 @@ class TestOpenAIRealtimeWSProvider:
 
 async def _waitPump(session, provider, predicate, timeout=3.0):
     deadline = time.monotonic() + timeout
+    merged = {"actions": [], "overlay": None, "speech": []}
     last = {"actions": [], "overlay": None, "speech": []}
     while time.monotonic() < deadline:
         last = await session.step()
+        if isinstance(last, dict):
+            if last.get("actions"):
+                merged["actions"].extend(last.get("actions") or [])
+            if last.get("overlay") is not None:
+                merged["overlay"] = last.get("overlay")
+            if last.get("speech"):
+                merged["speech"].extend(last.get("speech") or [])
         if predicate():
-            return last
+            return merged
         await asyncio.sleep(0.02)
     raise AssertionError(f"等待 provider 泵送结果超时: {last}")
+
+
+class TestProviderLiveness:
+    @pytest.mark.asyncio
+    async def testDisconnectReportsNotAliveAndFailsSession(self):
+        """服务端断开：provider 存活度如实为否，会话经存活度检查转 failed（不空转）。"""
+        from neurova.computer_use.realtime_providers import OpenAIRealtimeWSProvider
+        from neurova.computer_use.realtime_session import RealtimeSession
+        from neurova.computer_use.scoped_state import SessionScope
+
+        server = _LocalRealtimeServer().start()
+        try:
+            provider = OpenAIRealtimeWSProvider(
+                baseUrl=f"http://127.0.0.1:{server.port}/v1",
+                model="gpt-live-1",
+                apiKey="sk-test-secret",
+            )
+            session = RealtimeSession(SessionScope("t1", "s-live"), provider=provider)
+            session.start()
+            server.waitFor(lambda ev: ev.get("type") == "session.update")
+            assert provider.liveness() == {"alive": True, "reason": ""}
+            server.stop()  # 服务端断开
+            deadline = time.monotonic() + 3.0
+            while provider.liveness()["alive"] and time.monotonic() < deadline:
+                await asyncio.sleep(0.02)
+            live = provider.liveness()
+            assert live["alive"] is False and live["reason"] == "connection_lost"
+            await session.step()
+            assert session.state() == "failed"
+            assert "provider_disconnected" in session.status()["reason"]
+            assert "sk-test-secret" not in json.dumps(session.status(), ensure_ascii=False)
+            session.stop("done")
+        finally:
+            server.stop()

@@ -660,6 +660,24 @@ class DesktopControlModeRequest(DesktopControlRequest):
     fallback_mode: Optional[str] = Field(default=None, description="可选租约到期回落档 view|background（禁 operate）")
 
 
+class DesktopRealtimeStartRequest(DesktopControlRequest):
+    enable_audio: bool = Field(default=True, description="是否请求麦克风音频上行（受 NEUROVA_CU_VOICE 开关约束）")
+    enable_frames: bool = Field(default=True, description="是否请求连续桌面帧上行（受 NEUROVA_CU_STREAM 开关约束）")
+    fps: float = Field(default=10.0, description="连续帧目标帧率")
+    max_edge: int = Field(default=960, description="连续帧最长边像素")
+    text: Optional[str] = Field(default=None, description="启动后立即送入实时会话的初始文字指令")
+    provider_id: str = Field(default="", description="指定实时 provider（缺省按 NEUROVA_REALTIME_* 或既有实时模型配置解析）")
+    model: str = Field(default="", description="指定实时模型（缺省按 NEUROVA_REALTIME_* 或既有实时模型配置解析）")
+
+
+class DesktopRealtimeTextRequest(DesktopControlRequest):
+    text: str = Field(default="", description="送入实时会话的文字指令")
+
+
+class DesktopRealtimeReviewRequest(DesktopControlRequest):
+    review_id: str = Field(default="", description="待人工批准的评审单号")
+
+
 def _requireSessionController(session_id, current_user, action):
     """会话控制权校验：属主本人或 admin；未知会话 404（暂停一个不存在的
     会话没有意义，不静默）。"""
@@ -899,6 +917,308 @@ async def desktop_emergency_resume(current_user: Any = Depends(get_current_user)
         "paused": False, "scope": "tenant", "tenant_id": tenant,
         "resumed": resumed,
     }}
+
+
+# ── 实时会话（Realtime Lane）产品入口：/desktop/realtime/* ──────────────
+# 属主本人或 admin（与 /desktop/* 家族同一 _requireSessionController）；能力门复用
+# resolveStreamLane（realtime_host → negotiateRealtimeCapability 同一道门，不新造）；
+# 会话事件经 computer_action 帧（tool=realtime）广播给前端既有订阅，前端零新订阅。
+_PENDING_REALTIME_BROADCASTS: set = set()
+
+
+def _realtimeScope(session_id: str):
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use.scoped_state import SessionScope
+
+    return SessionScope(str(currentUserTenantId() or "default"), str(session_id))
+
+
+def _realtimeEventSummary(kind: str, fields: Dict[str, Any]) -> str:
+    if kind == "status":
+        state = str(fields.get("state") or "")
+        reason = str(fields.get("reason") or "")
+        return f"实时会话状态：{state}" + (f"（{reason}）" if reason else "")
+    if kind == "speech":
+        return str(fields.get("text") or "实时语音输出")
+    if kind == "overlay":
+        return str(fields.get("summary") or "实时覆盖层更新")
+    if kind == "safety_verdict":
+        return str(fields.get("message") or fields.get("code") or "实时安全裁决")
+    if kind == "voice_control":
+        return f"语音控制：{fields.get('action', '')}"
+    return f"实时会话事件：{kind}"
+
+
+async def _broadcastRealtimeEvent(session_id: str, event: Dict[str, Any]) -> None:
+    """实时会话 UI 事件广播（computer_action 帧，tool=realtime；失败静默不影响会话）。"""
+    try:
+        from datetime import datetime
+
+        from neurova.sync.session_sync_manager import (
+            EventType,
+            SessionEvent,
+            get_session_sync_manager,
+        )
+
+        kind = str((event or {}).get("kind") or "")
+        fields = dict((event or {}).get("payload") or {})
+        actionTool = str(fields.pop("tool", "") or "")
+        payload = {
+            "tool": "realtime",
+            "kind": kind,
+            **fields,
+            "params": {},
+            "success": True,
+            "summary": _realtimeEventSummary(kind, fields),
+            "timestamp": datetime.now().isoformat(),
+        }
+        if actionTool and actionTool != "realtime":
+            payload["action_tool"] = actionTool
+        mgr = get_session_sync_manager()
+        mgr.register_or_create_session(session_id=session_id, user_id="agent")
+        syncEvent = SessionEvent(
+            event_type=EventType.COMPUTER_ACTION,
+            session_id=session_id,
+            source_channel="tool",
+            payload=payload,
+        )
+        await mgr.broadcast_event(session_id, syncEvent)
+    except Exception:  # noqa: BLE001 - 广播失败不影响实时会话本身
+        logger.debug("realtime 事件广播失败", exc_info=True)
+
+
+def _realtimeForwarder(loop: asyncio.AbstractEventLoop, session_id: str):
+    """会话事件转发回调：把同步事件投递到请求所在事件循环广播。"""
+
+    def forward(scope, event) -> None:
+        coro = _broadcastRealtimeEvent(session_id, dict(event or {}))
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop and not loop.is_closed():
+            task = loop.create_task(coro)
+            _PENDING_REALTIME_BROADCASTS.add(task)
+            task.add_done_callback(_PENDING_REALTIME_BROADCASTS.discard)
+            return
+        if loop.is_closed():
+            coro.close()
+            return
+        try:
+            future = asyncio.run_coroutine_threadsafe(coro, loop)
+        except RuntimeError:
+            coro.close()
+            return
+        _PENDING_REALTIME_BROADCASTS.add(future)
+        future.add_done_callback(_PENDING_REALTIME_BROADCASTS.discard)
+
+    return forward
+
+
+def _realtimeUnavailableMessage(reason: str) -> str:
+    if reason == "stream_disabled":
+        return "实时通道已关闭（NEUROVA_CU_STREAM=off），回退快慢批模式"
+    if reason == "no_realtime_capability":
+        return "当前模型不支持实时协议（no_realtime_capability）"
+    if reason in ("permission_denied", "system_permission_missing"):
+        return f"系统权限不足，无法启动实时会话（{reason}）"
+    return f"实时会话不可用：{reason}"
+
+
+@router.post("/desktop/realtime/start")
+async def desktop_realtime_start(body: DesktopRealtimeStartRequest,
+                                 current_user: Any = Depends(get_current_user)):
+    """启动该会话的实时会话（属主/admin；能力门/ provider 不可用如实拒绝）。"""
+    from neurova.computer_use import realtime_host as rh
+
+    _requireSessionController(body.session_id, current_user, "启动实时会话")
+    enableAudio = bool(body.enable_audio)
+    enableFrames = bool(body.enable_frames)
+    initialText = str(body.text or "").strip()
+    if not enableAudio and not enableFrames and not initialText:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "missing_params",
+                "reason": "no_media_requested",
+                "message": "未请求任何媒体：至少开启 enable_audio 或 enable_frames 之一，或提供初始 text",
+            },
+        )
+    scope = _realtimeScope(body.session_id)
+    loop = asyncio.get_running_loop()
+    uid = str((current_user or {}).get("user_id") or "")
+    result = rh.startRealtimeForSession(
+        scope,
+        manager=_get_manager(),
+        enableAudio=enableAudio,
+        enableFrames=enableFrames,
+        fps=body.fps,
+        maxEdge=body.max_edge,
+        providerId=body.provider_id,
+        model=body.model,
+        eventForward=_realtimeForwarder(loop, body.session_id),
+        owner=uid,
+    )
+    if not result.get("ok"):
+        code = str(result.get("code") or "realtime_start_failed")
+        reason = str(result.get("reason") or code)
+        if code == "realtime_unavailable":
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "unsupported_method",
+                    "reason": reason,
+                    "message": _realtimeUnavailableMessage(reason),
+                    "lane": result.get("lane") or {},
+                },
+            )
+        if code == "realtime_provider_unavailable":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "realtime_provider_unavailable",
+                    "reason": reason,
+                    "message": f"实时 provider 不可用：{reason}（配置 NEUROVA_REALTIME_* 或既有实时模型配置）",
+                    "provider": result.get("provider") or {},
+                },
+            )
+        if code == "missing_params":
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "missing_params", "reason": reason,
+                        "message": "实时会话参数不足"},
+            )
+        raise HTTPException(
+            status_code=503,
+            detail={"code": code, "reason": reason,
+                    "message": f"实时会话启动失败：{reason}"},
+        )
+    if initialText:
+        sent = rh.submitRealtimeText(scope, initialText, source="rest")
+        if not sent.get("ok"):
+            rh.stopRealtimeForSession(scope, reason="initial_text_failed")
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": str(sent.get("code") or "initial_text_failed"),
+                    "reason": str(sent.get("reason") or "initial_text_failed"),
+                    "message": "实时会话已建立但初始文字指令被拒，已回收会话",
+                },
+            )
+        result = {**result, "initial_text": {"ok": True}}
+    return {"code": 0, "data": result}
+
+
+@router.post("/desktop/realtime/stop")
+async def desktop_realtime_stop(body: DesktopControlRequest,
+                                current_user: Any = Depends(get_current_user)):
+    """停止该会话的实时会话（回收采集、关闭 provider；未运行如实回报 stopped=False）。"""
+    from neurova.computer_use import realtime_host as rh
+
+    _requireSessionController(body.session_id, current_user, "停止实时会话")
+    scope = _realtimeScope(body.session_id)
+    result = rh.stopRealtimeForSession(scope, reason="stopped")
+    return {"code": 0, "data": {"session_id": body.session_id, **result}}
+
+
+@router.get("/desktop/realtime/status")
+async def desktop_realtime_status(session_id: str,
+                                  current_user: Any = Depends(get_current_user)):
+    """读取该会话的实时会话状态（无运行时 active=False / realtime=None）。"""
+    from neurova.computer_use import realtime_host as rh
+
+    _requireSessionController(session_id, current_user, "读取实时会话状态")
+    scope = _realtimeScope(session_id)
+    runtime = rh.activeRealtimeForScope(scope)
+    entry = rh.getRealtimeEntry(scope)
+    realtime = None
+    if runtime is not None:
+        rt = runtime.status()
+        sessionStatus = dict(rt.get("session") or {})
+        realtime = {
+            "state": sessionStatus.get("state"),
+            "reason": sessionStatus.get("reason") or "",
+            "provider": sessionStatus.get("provider") or "",
+            "contract": sessionStatus.get("contract"),
+            "scope": rt.get("scope"),
+            "runtime": rt.get("runtime"),
+            "session": sessionStatus,
+            "frames": rt.get("frames"),
+            "audio": rt.get("audio"),
+            "media_policy": rt.get("media_policy"),
+            "lane": dict(entry.lane) if entry is not None else {},
+            "owner": entry.owner if entry is not None else "",
+        }
+    return {"code": 0, "data": {
+        "session_id": session_id,
+        "active": runtime is not None,
+        "realtime": realtime,
+    }}
+
+
+@router.post("/desktop/realtime/text")
+async def desktop_realtime_text(body: DesktopRealtimeTextRequest,
+                                current_user: Any = Depends(get_current_user)):
+    """文字指令进实时会话（与语音同入口；无运行时 404、空文本 400、被拒 409）。"""
+    from neurova.computer_use import realtime_host as rh
+
+    _requireSessionController(body.session_id, current_user, "向实时会话发送文字")
+    scope = _realtimeScope(body.session_id)
+    result = rh.submitRealtimeText(scope, body.text, source="rest")
+    code = str(result.get("code") or "")
+    reason = str(result.get("reason") or "")
+    if code == "realtime_not_active":
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "realtime_not_active", "reason": reason or code,
+                    "message": "该会话没有运行中的实时会话"},
+        )
+    if code == "missing_params":
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "missing_params", "reason": reason or "empty_text",
+                    "message": "实时会话文字指令不能为空"},
+        )
+    if not result.get("ok"):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": code or "realtime_rejected", "reason": reason,
+                    "message": f"实时会话拒绝了文字指令：{reason or code}"},
+        )
+    return {"code": 0, "data": {"session_id": body.session_id, **result}}
+
+
+@router.post("/desktop/realtime/review")
+async def desktop_realtime_review(body: DesktopRealtimeReviewRequest,
+                                  current_user: Any = Depends(get_current_user)):
+    """人工批准一笔停在 review_required 的实时动作（属主/admin；过期/未知如实拒绝）。"""
+    from neurova.computer_use import realtime_host as rh
+
+    _requireSessionController(body.session_id, current_user, "批准实时会话评审")
+    reviewId = str(body.review_id or "").strip()
+    if not reviewId:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "missing_params", "reason": "empty_review_id",
+                    "message": "review_id 不能为空"},
+        )
+    scope = _realtimeScope(body.session_id)
+    uid = str((current_user or {}).get("user_id") or "")
+    result = rh.approveRealtimeReview(scope, reviewId, approver=uid)
+    if result.get("code") == "realtime_not_active":
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "realtime_not_active", "reason": "realtime_not_active",
+                    "message": "该会话没有运行中的实时会话"},
+        )
+    if not result.get("approved"):
+        rejectedCode = str(result.get("code") or "review_rejected")
+        raise HTTPException(
+            status_code=409,
+            detail={"code": rejectedCode, "reason": rejectedCode,
+                    "message": "评审单已过期或不存在，无法批准"},
+        )
+    return {"code": 0, "data": {"session_id": body.session_id, **result}}
 
 
 async def _terminateShellProcess(proc) -> None:

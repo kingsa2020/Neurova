@@ -7,7 +7,9 @@
 - 音频块持续流入会话（内存，不落盘）；
 - 会话动作派发前过同步安全栈（AS-1..7）；语音停/继续走 `handleVoiceTranscript`；
 - 覆盖层经 `OverlayBoard` 发射；状态可读（供 `computer_status.realtime_runtime`）；
-- 回退：`NEUROVA_CU_STREAM=off` 时 `capability()` 报不可用，运行时不启动采集。
+- 回退：`NEUROVA_CU_STREAM=off` 时 `capability()` 报不可用，运行时不启动采集；
+- 回收：显式 `stop`、以及泵送退出时会话已自行终止（provider 断线/失败）都回收采集，
+  不留无人消费的帧/音频流。
 """
 from __future__ import annotations
 
@@ -26,6 +28,9 @@ from neurova.computer_use.realtime_session import (
 )
 from neurova.computer_use.scoped_state import SessionScope
 from neurova.computer_use.stream_lane import StreamFrameProducer
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
 
 __all__ = [
     "WindowsRealtimeRuntime",
@@ -74,6 +79,7 @@ class WindowsRealtimeRuntime:
             self.session.bindEventSink(eventSink)
         self._lock = threading.RLock()
         self._started = False
+        self._finalized = False
         self._frameUpdates = 0
         self._frameRejected = 0
         self._audioChunks = 0
@@ -119,8 +125,12 @@ class WindowsRealtimeRuntime:
 
     def start(self, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         status = self.session.start(config)
+        if status.get("state") != "active":
+            # provider 连接失败：会话已如实 failed，不起采集、不登记
+            return self.status()
         with self._lock:
             self._started = True
+            self._finalized = False
         if self.audio is not None:
             self.audio.start()
         if self.producer is not None:
@@ -146,16 +156,34 @@ class WindowsRealtimeRuntime:
                 self.producer.start()
         return {"resumed": outcome.get("resumed", False), "status": self.status()}
 
-    def stop(self, reason: str = "stopped") -> Dict[str, Any]:
+    def _reclaimCapture(self, reason: str) -> None:
+        """回收连续帧/音频采集并注销登记（幂等；不动会话状态）。"""
+        with self._lock:
+            if self._finalized:
+                return
+            self._finalized = True
+            self._started = False
         if self.producer is not None:
             self.producer.stop(reason)
         if self.audio is not None:
             self.audio.stop(reason)
-        self.session.stop(reason)
-        with self._lock:
-            self._started = False
+        key = (self.scope.tenantId, self.scope.sessionKey)
         with _LOCK:
-            _RUNTIMES.pop((self.scope.tenantId, self.scope.sessionKey), None)
+            if _RUNTIMES.get(key) is self:
+                _RUNTIMES.pop(key, None)
+
+    def _reclaimIfSessionEnded(self) -> None:
+        """泵送退出时会话已不在 active/paused（provider 断线/失败/对端结束）→ 回收采集。
+
+        显式 `stop` 已回收过则跳过；会话原因原样保留（failed/stopped 不被改写）。
+        """
+        if self.session.state() in ("active", "paused"):
+            return
+        self._reclaimCapture(self.session.status().get("reason") or "session_ended")
+
+    def stop(self, reason: str = "stopped") -> Dict[str, Any]:
+        self._reclaimCapture(reason)
+        self.session.stop(reason)
         return self.status()
 
     def _ensureProducerForActive(self) -> None:
@@ -198,16 +226,23 @@ class WindowsRealtimeRuntime:
         return await self.session.step()
 
     async def pumpLoop(self, *, intervalSeconds: float = 0.01) -> None:
-        """持续泵送 provider 下行事件直到会话停止（可被 CancelledError 停止）。"""
+        """持续泵送 provider 下行事件直到会话停止（可被 CancelledError 停止）。
+
+        退出时（含异常/取消）会话若已自行终止，回收采集——泵送是唯一消费下行事件的
+        循环，它退出后采集到的帧/音频只会推给一个不再被驱动的会话。
+        """
         interval = max(0.001, float(intervalSeconds or 0.01))
-        while self.session.state() in ("active", "paused"):
-            try:
-                await self.session.step()
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001 - 单次泵送失败不终止循环
-                pass
-            await asyncio.sleep(interval)
+        try:
+            while self.session.state() in ("active", "paused"):
+                try:
+                    await self.session.step()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.warning("实时会话泵送单步失败", exc_info=True)
+                await asyncio.sleep(interval)
+        finally:
+            self._reclaimIfSessionEnded()
 
     def status(self) -> Dict[str, Any]:
         with self._lock:

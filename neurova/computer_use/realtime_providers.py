@@ -364,6 +364,13 @@ class OpenAIRealtimeWSProvider(RealtimeProvider):
             reader.join(timeout=1.0)
         self._reader = None
 
+    def liveness(self) -> Dict[str, Any]:
+        """连接存活度（读线程在断线/对端关闭时置 connected=False 并记原因码）。"""
+        with self._stateLock:
+            alive = bool(self.connected)
+            reason = "" if alive else str((self.lastError or {}).get("code") or "disconnected")
+        return {"alive": alive, "reason": reason}
+
     # ── 上行协议 ────────────────────────────────────────────────
     def _sendJson(self, event: Dict[str, Any]) -> bool:
         with self._sendLock:

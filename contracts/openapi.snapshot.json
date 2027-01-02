@@ -5402,6 +5402,108 @@
           "title": "DesktopControlRequest",
           "type": "object"
         },
+        "DesktopRealtimeReviewRequest": {
+          "properties": {
+            "review_id": {
+              "default": "",
+              "description": "待人工批准的评审单号",
+              "title": "Review Id",
+              "type": "string"
+            },
+            "session_id": {
+              "description": "目标会话 id",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id"
+          ],
+          "title": "DesktopRealtimeReviewRequest",
+          "type": "object"
+        },
+        "DesktopRealtimeStartRequest": {
+          "properties": {
+            "enable_audio": {
+              "default": true,
+              "description": "是否请求麦克风音频上行（受 NEUROVA_CU_VOICE 开关约束）",
+              "title": "Enable Audio",
+              "type": "boolean"
+            },
+            "enable_frames": {
+              "default": true,
+              "description": "是否请求连续桌面帧上行（受 NEUROVA_CU_STREAM 开关约束）",
+              "title": "Enable Frames",
+              "type": "boolean"
+            },
+            "fps": {
+              "default": 10.0,
+              "description": "连续帧目标帧率",
+              "title": "Fps",
+              "type": "number"
+            },
+            "max_edge": {
+              "default": 960,
+              "description": "连续帧最长边像素",
+              "title": "Max Edge",
+              "type": "integer"
+            },
+            "model": {
+              "default": "",
+              "description": "指定实时模型（缺省按 NEUROVA_REALTIME_* 或既有实时模型配置解析）",
+              "title": "Model",
+              "type": "string"
+            },
+            "provider_id": {
+              "default": "",
+              "description": "指定实时 provider（缺省按 NEUROVA_REALTIME_* 或既有实时模型配置解析）",
+              "title": "Provider Id",
+              "type": "string"
+            },
+            "session_id": {
+              "description": "目标会话 id",
+              "title": "Session Id",
+              "type": "string"
+            },
+            "text": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "启动后立即送入实时会话的初始文字指令",
+              "title": "Text"
+            }
+          },
+          "required": [
+            "session_id"
+          ],
+          "title": "DesktopRealtimeStartRequest",
+          "type": "object"
+        },
+        "DesktopRealtimeTextRequest": {
+          "properties": {
+            "session_id": {
+              "description": "目标会话 id",
+              "title": "Session Id",
+              "type": "string"
+            },
+            "text": {
+              "default": "",
+              "description": "送入实时会话的文字指令",
+              "title": "Text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id"
+          ],
+          "title": "DesktopRealtimeTextRequest",
+          "type": "object"
+        },
         "DetectCapabilitiesRequest": {
           "description": "能力检测请求：默认批量元数据检测；deep=True 对单模型做一键综合探测。",
           "properties": {
@@ -33295,6 +33397,232 @@
             }
           ],
           "summary": "Desktop Pause",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/realtime/review": {
+        "post": {
+          "description": "人工批准一笔停在 review_required 的实时动作（属主/admin；过期/未知如实拒绝）。",
+          "operationId": "desktop_realtime_review_api_v1_computer_desktop_realtime_review_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopRealtimeReviewRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Realtime Review",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/realtime/start": {
+        "post": {
+          "description": "启动该会话的实时会话（属主/admin；能力门/ provider 不可用如实拒绝）。",
+          "operationId": "desktop_realtime_start_api_v1_computer_desktop_realtime_start_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopRealtimeStartRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Realtime Start",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/realtime/status": {
+        "get": {
+          "description": "读取该会话的实时会话状态（无运行时 active=False / realtime=None）。",
+          "operationId": "desktop_realtime_status_api_v1_computer_desktop_realtime_status_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "session_id",
+              "required": true,
+              "schema": {
+                "title": "Session Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Realtime Status",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/realtime/stop": {
+        "post": {
+          "description": "停止该会话的实时会话（回收采集、关闭 provider；未运行如实回报 stopped=False）。",
+          "operationId": "desktop_realtime_stop_api_v1_computer_desktop_realtime_stop_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopControlRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Realtime Stop",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/realtime/text": {
+        "post": {
+          "description": "文字指令进实时会话（与语音同入口；无运行时 404、空文本 400、被拒 409）。",
+          "operationId": "desktop_realtime_text_api_v1_computer_desktop_realtime_text_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopRealtimeTextRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Realtime Text",
           "tags": [
             "Computer API"
           ]
