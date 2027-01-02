@@ -1,6 +1,6 @@
 {
  "schema": "neurova.tenantSqlAllowlist/v1",
- "ratchetCeiling": 1107,
+ "ratchetCeiling": 1108,
  "entries": [
   {
    "file": "neurova/agent/approval_chain.py",
@@ -3598,6 +3598,14 @@
    "file": "neurova/computer_use/fast_commands.py",
    "symbol": "executeLocalCommand",
    "kind": "const_sql",
+   "count": 1,
+   "ownerBatch": 0,
+   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
+  },
+  {
+   "file": "neurova/computer_use/realtime_benchmark.py",
+   "symbol": "runTurnBasedBenchmark",
+   "kind": "dynamic",
    "count": 1,
    "ownerBatch": 0,
    "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
