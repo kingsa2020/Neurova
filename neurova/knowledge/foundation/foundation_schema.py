@@ -15,7 +15,7 @@ from typing import List
 
 from neurova.core.db_migration import migrate as applyMigrations, register_migration
 
-from .knowledge_facts import (
+from .fact_schema import (
     _SCHEMA,
     _SCHEMA_V2,
     _SCHEMA_V3,
@@ -74,9 +74,10 @@ from ..ontology.term_registry import (
     _SCHEMA_V8,
     _SCHEMA_V12,
 )
-from .knowledge_facts import (
+from .fact_schema import (
     _SCHEMA_V36, _SCHEMA_V66_SUBJECT_SOURCE_IDS, _SCHEMA_V67_IDENTITY_REVIEWS,
-    backupBeforeV64, migrateV64StatePlan)
+)
+from .knowledge_facts import backupBeforeV64, migrateV64StatePlan
 from .narratives import NARRATIVE_DOMAIN, _SCHEMA_V4, _SCHEMA_V6, _SCHEMA_V7
 
 def _migrateV61SubjectExternalKey(conn) -> None:

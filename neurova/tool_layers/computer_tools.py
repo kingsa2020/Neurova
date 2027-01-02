@@ -12,6 +12,18 @@ from neurova.core.logger import get_logger
 from neurova.tool_layers import tool_park
 from neurova.tool_layers.tool_process import reapToolProcessTree
 from neurova.tool_layers.tool_unsupported import toolUnsupportedResult
+from neurova.tool_layers.computer_preview import (
+    REFRESH_PREVIEW_JPEG_QUALITY,
+    REFRESH_PREVIEW_MAX_EDGE,
+    _encodeRefreshPreview,
+)
+from neurova.tool_layers.computer_surface_tables import (
+    BUTTON_ALIASES as _BUTTON_ALIASES,
+    COMPUTER_TOOL_PARAM_KEYS as _COMPUTER_TOOL_PARAM_KEYS,
+    COMPUTER_USE_TOOLS as _COMPUTER_USE_TOOLS_BASE,
+    FLOAT_KEYS as _FLOAT_KEYS,
+    INT_KEYS as _INT_KEYS,
+)
 
 logger = get_logger(__name__)
 
@@ -19,88 +31,6 @@ ACTION_REFRESH_NOTE = "操作后的画面已实时回传到操作面板（如需
 
 __all__ = ["ComputerToolsMixin"]
 
-
-# ── 电脑/浏览器操作工具（Computer Use）─────────────────────────
-# 执行后向会话广播 computer_action 实时事件，驱动聊天页分屏面板
-COMPUTER_USE_TOOLS = frozenset(
-    {
-        "computer_screenshot",
-        "computer_wait",
-        "computer_wait_surface",
-        "computer_wait_element",
-        "computer_read_text",
-        "computer_find_element",
-        "computer_click_text",
-        "computer_wait_text",
-        "computer_assert_text_present",
-        "computer_verify",
-        "computer_retry_alternative",
-        "computer_history",
-        "computer_failure_memory",
-        "computer_action_status",
-        "computer_status",
-        "computer_probe",
-        "computer_launch_app",
-        "computer_window_control",
-        "computer_clipboard_get",
-        "computer_clipboard_set",
-        "computer_remote_open",
-        "computer_remote_list",
-        "computer_remote_select",
-        "computer_remote_clear",
-        "computer_remote_close",
-        "computer_record_workflow",
-        "computer_click",
-        "computer_type",
-        "computer_scroll",
-        "computer_shell",
-        "computer_dom_snapshot",
-        "computer_click_element",
-        "computer_set_value",
-        "computer_som_snapshot",
-        "computer_click_mark",
-        "computer_point_at",
-        "computer_doc_edit",
-        "computer_ssh_exec",
-        "computer_list_windows",
-        "computer_key",
-        "computer_paste",
-        "computer_drag",
-        "browser_navigate",
-        "browser_click",
-        "browser_type",
-        "browser_screenshot",
-        "browser_extract_text",
-        "browser_dom_snapshot",
-        "browser_dom_read",
-        "browser_click_role",
-        "browser_fill_role",
-        "browser_click_ref",
-        "browser_fill_ref",
-        "browser_tab_open",
-        "browser_tab_list",
-        "browser_tab_switch",
-        "browser_tab_close",
-        "browser_eval",
-        "browser_back",
-        "browser_forward",
-        "browser_reload",
-        "browser_wait",
-        "browser_scroll",
-        "browser_press",
-        "browser_hover",
-        "browser_select",
-        "browser_check",
-        "browser_cookies",
-        "browser_storage",
-        "browser_console",
-        "browser_download",
-        "browser_pdf",
-        "browser_drag",
-        "browser_upload",
-        "browser_install",
-    }
-)
 
 # T-09 感知缺口由哪几条工具判定：**空正文对它不可能成立**。
 #
@@ -139,40 +69,12 @@ def computerActionRefreshTools() -> frozenset:
 
     return frozenset(listBuiltinToolsWithFlag("interactive_desktop"))
 ACTION_REFRESH_DELAY_SECONDS = 0.5  # 等待 UI 渲染出动作效果后再补拍
-# E1-0/AS-E9：面板补拍预览降档口径（与 manager.screenshot jpeg_quality/max_edge 同源）
-REFRESH_PREVIEW_JPEG_QUALITY = 60
-REFRESH_PREVIEW_MAX_EDGE = 1600
 # AS-E6：wait_element 全树快照预算（原 600/40 → 300/24）；首探聚焦子树预算 120/12。
 WAIT_ELEMENT_MAX_NODES = 300
 WAIT_ELEMENT_MAX_DEPTH = 24
 WAIT_ELEMENT_FOCUSED_MAX_NODES = 120
 WAIT_ELEMENT_FOCUSED_MAX_DEPTH = 12
 
-
-def _encodeRefreshPreview(payload: Any) -> Optional[bytes]:
-    """AS-E9：把已捕获的 settled 帧（PIL 图/字节）在内存降档为 JPEG 面板预览。"""
-    try:
-        import io
-
-        from neurova.computer_use import evidence_frames
-
-        image = evidence_frames.frameRgbImage(payload)
-        if image is None:
-            return None
-        edge = REFRESH_PREVIEW_MAX_EDGE
-        if max(image.size) > edge:
-            ratio = edge / max(image.size)
-            image = image.resize(
-                (max(1, int(image.size[0] * ratio)), max(1, int(image.size[1] * ratio)))
-            )
-        buf = io.BytesIO()
-        image.convert("RGB").save(
-            buf, format="JPEG", quality=REFRESH_PREVIEW_JPEG_QUALITY
-        )
-        return buf.getvalue()
-    except Exception as exc:  # noqa: BLE001 - 预捕获帧不可用则回落自适应等待
-        logger.debug("预捕获补拍帧降档失败: %s", exc)
-        return None
 
 # ── P2-5 跨会话前台输入租约（CONTROLLER_BUSY）──────────────────
 # 鼠标/键盘是全局单例：一个会话正在注入前台输入时，其它会话的前台桌面动作
@@ -182,110 +84,15 @@ def _encodeRefreshPreview(payload: Any) -> Optional[bytes]:
 # （REST 手动面与 agent 路径消费同一份状态，双向互斥可判）；本文件只留方法委托。
 
 
+# A2 manifest 投影（单一声明源）：快模工具名/参数白名单从 fast_tool_manifest 派生
+from neurova.computer_use.fast_tool_manifest import fastToolNames, fastToolParamKeys
+COMPUTER_USE_TOOLS = frozenset(_COMPUTER_USE_TOOLS_BASE | set(fastToolNames()))
+_COMPUTER_TOOL_PARAM_KEYS = {**_COMPUTER_TOOL_PARAM_KEYS, **fastToolParamKeys()}
+
+
 # ── R1-3 执行前归一化层──────────────────
 # computer/browser 工具的 LLM 产出参数在分发前统一归一：button 词表、
 # 数值强转、未知键拒绝（HTTP 侧 extra="forbid" 精神推广到 agent 侧）。
-
-_COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
-    "computer_screenshot": frozenset({"region"}),
-        "computer_wait": frozenset({"condition", "stable_ms", "timeout_ms", "region", "poll_interval_ms"}),
-        "computer_wait_surface": frozenset({"kind", "window_title", "pid", "timeout_ms"}),
-        "computer_wait_element": frozenset({"role", "name", "exact", "ignore_case", "expect",
-                                            "window_title", "timeout_ms", "poll_interval_ms"}),
-    "computer_read_text": frozenset({"region"}),
-    "computer_find_element": frozenset({"text", "exact", "ignore_case", "limit", "region"}),
-    "computer_click_text": frozenset({"text", "exact", "ignore_case", "match_index", "button", "frame_id"}),
-    "computer_wait_text": frozenset({"text", "expect", "exact", "ignore_case",
-                                     "timeout_ms", "poll_interval_ms", "region"}),
-    "computer_assert_text_present": frozenset({"text", "exact", "ignore_case", "region"}),
-    "computer_action_status": frozenset({"action_id", "journal_id"}),
-    "computer_status": frozenset(),
-    "computer_probe": frozenset({"app", "window_title", "target_text", "include"}),
-    "computer_launch_app": frozenset({"name", "executable", "args", "cwd"}),
-    "computer_window_control": frozenset({"action", "window_title", "hwnd", "rect"}),
-    "computer_clipboard_get": frozenset({"max_chars"}),
-    "computer_clipboard_set": frozenset({"text"}),
-    "computer_verify": frozenset({"conditions", "window_title", "timeout_ms",
-                                  "poll_interval_ms", "resolves"}),
-    "computer_retry_alternative": frozenset({"attempts", "success_conditions", "verify_timeout_ms"}),
-    "computer_history": frozenset({"tool", "agent_id", "session_id", "since_seconds",
-                                    "success", "needs_human", "limit"}),
-    "computer_failure_memory": frozenset({"agent_id", "session_id", "since_seconds",
-                                          "scan_limit", "limit"}),
-    "computer_remote_open": frozenset(),
-    "computer_remote_list": frozenset(),
-    "computer_remote_select": frozenset({"session_id"}),
-    "computer_remote_clear": frozenset(),
-    "computer_remote_close": frozenset({"session_id"}),
-    "computer_record_workflow": frozenset({"action", "name", "limit"}),
-    "computer_click": frozenset({"x", "y", "button", "frame_id", "operation_id"}),
-    "computer_type": frozenset({"text", "interval", "operation_id", "baseline_frame_id"}),
-    "computer_scroll": frozenset({"scroll_x", "scroll_y", "x", "y", "operation_id", "frame_id"}),
-    "computer_shell": frozenset({"command", "timeout", "workdir", "operation_id"}),
-    "computer_dom_snapshot": frozenset(
-        {"window_title", "max_nodes", "max_depth", "root_index", "root_runtime_id", "skeleton", "surface_hwnd"}
-    ),
-    "computer_click_element": frozenset({"index", "runtime_id", "window_title", "button", "generation", "surface_hwnd"}),
-    "computer_set_value": frozenset({"value", "index", "runtime_id", "window_title", "generation", "surface_hwnd"}),
-    "computer_som_snapshot": frozenset(),
-    "computer_click_mark": frozenset({"index", "button", "frame_id"}),
-    "computer_point_at": frozenset({"target_description", "window_title"}),
-    "computer_doc_edit": frozenset({"file_path", "cell_values", "sheet_name"}),
-    "computer_list_windows": frozenset(),
-    "computer_key": frozenset({"key", "repeat", "interval", "operation_id", "baseline_frame_id"}),
-    "computer_paste": frozenset({"text", "operation_id", "baseline_frame_id"}),
-    "computer_drag": frozenset({"start_x", "start_y", "end_x", "end_y", "duration", "button", "operation_id", "frame_id"}),
-    "computer_ssh_exec": frozenset({"host", "command", "user", "port", "timeout", "operation_id"}),
-    "browser_navigate": frozenset({"url", "generation"}),
-    "browser_click": frozenset({"selector", "text"}),
-    "browser_type": frozenset({"selector", "text"}),
-    "browser_screenshot": frozenset(),
-    "browser_extract_text": frozenset(),
-    "browser_dom_snapshot": frozenset({"generation", "max_nodes", "max_depth"}),
-    "browser_dom_read": frozenset({"session_id", "offset", "chunk_size"}),
-    "browser_click_role": frozenset({"role", "name", "generation"}),
-    "browser_fill_role": frozenset({"role", "name", "text", "generation"}),
-    "browser_click_ref": frozenset({"ref", "generation"}),
-    "browser_fill_ref": frozenset({"ref", "text", "generation"}),
-    "browser_tab_open": frozenset({"url"}),
-    "browser_tab_list": frozenset(),
-    "browser_tab_switch": frozenset({"target_id", "generation"}),
-    "browser_tab_close": frozenset({"target_id", "generation"}),
-    "browser_eval": frozenset({"script"}),
-    "browser_back": frozenset({"generation"}),
-    "browser_forward": frozenset({"generation"}),
-    "browser_reload": frozenset({"generation"}),
-    "browser_wait": frozenset({"ms", "selector", "state", "generation"}),
-    "browser_scroll": frozenset({"scroll_x", "scroll_y", "generation"}),
-    "browser_press": frozenset({"key", "delay", "generation"}),
-    "browser_hover": frozenset({"role", "name", "generation"}),
-    "browser_select": frozenset({"role", "name", "values", "generation"}),
-    "browser_check": frozenset({"role", "name", "checked", "generation"}),
-    "browser_cookies": frozenset({"action", "name", "value", "url", "domain", "path", "generation"}),
-    "browser_storage": frozenset({"kind", "action", "key", "value", "generation"}),
-    "browser_console": frozenset({"limit"}),
-    "browser_download": frozenset({"url", "filename", "generation"}),
-    "browser_pdf": frozenset({"generation"}),
-    "browser_drag": frozenset({"source_role", "source_name", "target_role", "target_name", "generation"}),
-    "browser_upload": frozenset({"role", "name", "paths", "generation"}),
-    "browser_install": frozenset({"browser"}),
-}
-
-# A2 manifest 投影（单一声明源）：快模工具名/参数白名单从 fast_tool_manifest 派生
-from neurova.computer_use.fast_tool_manifest import fastToolNames, fastToolParamKeys
-COMPUTER_USE_TOOLS = frozenset(COMPUTER_USE_TOOLS | set(fastToolNames()))
-_COMPUTER_TOOL_PARAM_KEYS = {**_COMPUTER_TOOL_PARAM_KEYS, **fastToolParamKeys()}
-
-_BUTTON_ALIASES = {
-    "left": "left", "right": "right", "middle": "middle",
-    "left_click": "left", "right_click": "right", "middle_click": "middle",
-    "primary": "left", "secondary": "right", "middle_button": "middle",
-}
-
-_INT_KEYS = frozenset({"scroll_x", "scroll_y", "max_nodes", "max_depth", "generation", "index", "offset", "chunk_size", "ms", "delay", "repeat", "surface_hwnd", "pid", "timeout", "timeout_ms", "poll_interval_ms", "limit", "match_index", "verify_timeout_ms", "since_seconds", "scan_limit"})
-_FLOAT_KEYS = frozenset({"x", "y", "interval", "start_x", "start_y", "end_x", "end_y", "duration"})
-
-
 def normalize_computer_params(tool_name: str, params: Optional[Dict]) -> Dict:
     """computer/browser 工具参数执行前归一。
 
