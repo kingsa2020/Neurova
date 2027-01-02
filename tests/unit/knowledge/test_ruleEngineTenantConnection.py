@@ -55,3 +55,54 @@ def test_ruleRegistryIsTenantScoped():
         assert [r["rule_id"] for r in engine.rules(tenantId="t2")] == ["r_t2"]
     finally:
         store.close()
+
+def test_ruleEngineEvaluationSqlSitesUseTenantConnection():
+    for fn in (
+        ForwardChainingEngine._alphaHasMatches,
+        ForwardChainingEngine._fireRule,
+        ForwardChainingEngine._relayChainQuery,
+        ForwardChainingEngine._negatedHolds,
+        ForwardChainingEngine._fireConjunction,
+        ForwardChainingEngine._negatedConstHolds,
+        ForwardChainingEngine._negatedFactExists,
+        ForwardChainingEngine._fireInverse,
+        ForwardChainingEngine._activeConclusionsOfRule,
+        ForwardChainingEngine.transitiveClosure,
+    ):
+        source = inspect.getsource(fn)
+        assert "TenantConnection" in source or "tenantSqlPredicate" in source, fn.__name__
+        assert "tenant_sql_where" not in source, fn.__name__
+        assert "._conn.execute" not in source, fn.__name__
+    for fn in (
+        ForwardChainingEngine._alphaHasMatches,
+        ForwardChainingEngine._fireRule,
+        ForwardChainingEngine._negatedHolds,
+        ForwardChainingEngine._fireConjunction,
+        ForwardChainingEngine._negatedConstHolds,
+        ForwardChainingEngine._negatedFactExists,
+        ForwardChainingEngine._fireInverse,
+        ForwardChainingEngine._activeConclusionsOfRule,
+        ForwardChainingEngine.transitiveClosure,
+    ):
+        source = inspect.getsource(fn)
+        assert "TenantConnection" in source, fn.__name__
+        assert "tenantSqlPredicate" in source, fn.__name__
+    relaySource = inspect.getsource(ForwardChainingEngine._relayChainQuery)
+    assert "tenantSqlPredicate" in relaySource
+    assert "currentFactWhereNamed" in relaySource
+
+
+def test_ruleEngineEvaluationHonorsTenantIsolation():
+    store = KnowledgeFactStore(":memory:")
+    try:
+        engine = ForwardChainingEngine(store)
+        key = store.upsertSubject("a1", "订单R1", tenantId="t1")
+        store.upsertFact("a1", key, "is_a", "Order", "is_a Order 正文", tenantId="t1")
+        body = [{"atom": "is_a", "subject": "X", "object": "Y"},
+                {"atom": "is_a", "subject": "Y", "object": "Z"}]
+        rule = {"rule_id": "r_eval", "head_predicate": "is_a", "body": body,
+                "shape": "relay", "enabled": True, "depends_on": ["is_a"]}
+        assert engine.transitiveClosure("a1", "is_a", tenantId="t1") == [(key, "Order")]
+        assert engine.transitiveClosure("a1", "is_a", tenantId="t2") == []
+    finally:
+        store.close()

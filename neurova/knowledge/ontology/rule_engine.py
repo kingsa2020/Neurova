@@ -27,7 +27,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from .term_registry import IS_A_PREDICATE
 from ..foundation.knowledge_facts import KnowledgeFactStore
 from neurova.core.time_utils import nowIso as _now
-from neurova.core.tenant_scope import tenant_sql_where
 
 _SCHEMA_V9 = """
 CREATE TABLE IF NOT EXISTS ontology_rules (
@@ -778,27 +777,34 @@ class ForwardChainingEngine:
                          tenantId: str) -> bool:
         """rete alpha 节点：规则 body 各原子的谓词在域内是否有 active 事实
         （单次 COUNT 命中即真——零命中规则跳过整轮求值）。"""
-        currentClause, currentParams = KnowledgeFactStore.currentFactWhere()
-        alphaTenantClause, alphaTenantParams = tenant_sql_where(tenantId)
-        for atom in rule.get("body") or []:
-            pred = str(atom.get("predicate") or atom.get("atom") or "")
-            if not pred:
-                continue
-            if str(atom.get("kind") or "atom") == "not":
-                continue  # 否定原子反向命中不做 alpha 预筛（保守全量）
-            sql = ("SELECT 1 FROM knowledge_facts WHERE predicate_term_id = ?"
-                   " AND %s AND record_kind = 'triple'" % currentClause)
-            params: List[Any] = [pred, *currentParams]
-            if agentId:
-                sql += " AND agent_id = ?"
-                params.append(agentId)
-            if alphaTenantClause:
-                sql += " AND " + alphaTenantClause
-                params.extend(alphaTenantParams)
-            sql += " LIMIT 1"
-            with self._store._lock:
-                if self._store._conn.execute(sql, params).fetchone() is not None:
-                    return True
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed()
+        try:
+            for atom in rule.get("body") or []:
+                pred = str(atom.get("predicate") or atom.get("atom") or "")
+                if not pred:
+                    continue
+                if str(atom.get("kind") or "atom") == "not":
+                    continue  # 否定原子反向命中不做 alpha 预筛（保守全量）
+                sql = (
+                    "SELECT 1 FROM knowledge_facts WHERE " + tenantSqlPredicate()
+                    + " AND predicate_term_id = :predicate AND " + currentClause
+                    + " AND record_kind = 'triple'"
+                )
+                params: Dict[str, Any] = {"predicate": pred, **currentParams}
+                if agentId:
+                    sql += " AND agent_id = :agentId"
+                    params["agentId"] = agentId
+                sql += " LIMIT 1"
+                with self._store._lock:
+                    if connection.fetchOne(sql, params) is not None:
+                        return True
+        finally:
+            connection.close()
         return False
 
     def _fireRule(self, rule: Dict[str, Any], agentId: Optional[str],
@@ -814,54 +820,71 @@ class ForwardChainingEngine:
         atoms = [a for a in rule["body"]]
         positive = [a for a in atoms if a["kind"] == "atom"]
         negated = [a for a in atoms if a["kind"] == "not"]
-        params: List[Any] = []
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
         first, second = positive[0], (positive[1] if len(positive) > 1 else None)
-        currentClause, currentParams = KnowledgeFactStore.currentFactWhere()
-        moment = currentParams[0]
-        aCurrentClause, aCurrentParams = KnowledgeFactStore.currentFactWhere("a", now=moment)
-        bCurrentClause, bCurrentParams = KnowledgeFactStore.currentFactWhere("b", now=moment)
-        # KNOW-02：前提组合全链带租户——规则按租户分区，跨租户事实不得进入
-        # 本租户规则的前提（否则他租户事实会推出本租户结论与血缘）。
-        tenantClause, tenantParams = tenant_sql_where(tenantId)
-        aTenantClause, aTenantParams = tenant_sql_where(tenantId, alias="a")
-        bTenantClause, bTenantParams = tenant_sql_where(tenantId, alias="b")
+        currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed()
+        moment = currentParams["__factNowFrom"]
+        aCurrentClause, aCurrentParams = KnowledgeFactStore.currentFactWhereNamed(
+            "a", now=moment)
+        bCurrentClause, bCurrentParams = KnowledgeFactStore.currentFactWhereNamed(
+            "b", now=moment)
         if len(positive) > 2:
             # rete_network 档放宽出的 3 原子接力链：与两原子路径同一接法逐跳 JOIN，
             # 结论集与 Rete 网络逐字一致（test_reteNetwork 对拍钉住）。
             sql, params = self._relayChainQuery(positive, agentId, tenantId=tenantId)
         elif second is None:
-            scope = " AND agent_id = ?" if agentId else ""
-            sql = ("SELECT subject_key, object_term, fact_id AS pair FROM knowledge_facts"
-                   " WHERE predicate_term_id = ? AND %s AND record_kind = 'triple'%s AND %s"
-                   % (currentClause, scope, tenantClause))
-            params = ([first["predicate"], *currentParams]
-                      + ([agentId] if agentId else []) + tenantParams)
+            sql = (
+                "SELECT subject_key, object_term, fact_id AS pair FROM knowledge_facts"
+                " WHERE " + tenantSqlPredicate()
+                + " AND predicate_term_id = :firstPred AND " + currentClause
+                + " AND record_kind = 'triple'"
+            )
+            params: Dict[str, Any] = {"firstPred": first["predicate"], **currentParams}
+            if agentId:
+                sql += " AND agent_id = :agentId"
+                params["agentId"] = agentId
         else:
             # 中项靠"上一跳的客体 = 下一跳主体的规范标签"接上。没被登记成主体的客体接不上，
             # 那是消解段（006）的活，不在推理层偷偷做字符串相似。
-            scope = " AND a.agent_id = ?" if agentId else ""
-            sql = ("SELECT a.subject_key AS subject_key, b.object_term AS object_term,"
-                   " a.fact_id || '+' || b.fact_id AS pair"
-                   " FROM knowledge_facts a"
-                   " JOIN knowledge_subjects s2 ON s2.agent_id = a.agent_id"
-                   "  AND s2.normalized_label = lower(trim(a.object_term)) AND s2.status = 'active'"
-                   " JOIN knowledge_facts b ON b.subject_key = s2.subject_key"
-                   "  AND b.agent_id = a.agent_id AND b.tenant_id = a.tenant_id"
-                   " WHERE a.predicate_term_id = ? AND b.predicate_term_id = ?"
-                   " AND %s AND %s AND a.record_kind = 'triple'"
-                   " AND b.record_kind = 'triple'%s AND %s AND %s"
-                   % (aCurrentClause, bCurrentClause, scope, aTenantClause, bTenantClause))
-            params = ([first["predicate"], second["predicate"],
-                       *aCurrentParams, *bCurrentParams]
-                      + ([agentId] if agentId else [])
-                      + aTenantParams + bTenantParams)
-        sql = ("SELECT t.subject_key, t.object_term, MIN(s.canonical_label) AS label,"
-               " GROUP_CONCAT(DISTINCT t.pair) AS pairs"
-               " FROM (%s) t JOIN knowledge_subjects s ON s.subject_key = t.subject_key"
-               " GROUP BY t.subject_key, t.object_term"
-               " ORDER BY t.subject_key, t.object_term" % sql)
+            # KNOW-02：前提组合全链带租户——规则按租户分区，跨租户事实不得进入
+            # 本租户规则的前提（否则他租户事实会推出本租户结论与血缘）。
+            sql = (
+                "SELECT a.subject_key AS subject_key, b.object_term AS object_term,"
+                " a.fact_id || '+' || b.fact_id AS pair"
+                " FROM knowledge_facts a"
+                " JOIN knowledge_subjects s2 ON s2.agent_id = a.agent_id"
+                "  AND s2.normalized_label = lower(trim(a.object_term)) AND s2.status = 'active'"
+                " JOIN knowledge_facts b ON b.subject_key = s2.subject_key"
+                "  AND b.agent_id = a.agent_id AND b.tenant_id = a.tenant_id"
+                " WHERE " + tenantSqlPredicate("a") + " AND " + tenantSqlPredicate("s2")
+                + " AND " + tenantSqlPredicate("b")
+                + " AND a.predicate_term_id = :firstPred"
+                + " AND b.predicate_term_id = :secondPred"
+                + " AND " + aCurrentClause + " AND a.record_kind = 'triple'"
+                + " AND b.record_kind = 'triple' AND " + bCurrentClause
+            )
+            params = {"firstPred": first["predicate"], "secondPred": second["predicate"],
+                      **aCurrentParams, **bCurrentParams}
+            if agentId:
+                sql += " AND a.agent_id = :agentId"
+                params["agentId"] = agentId
+        sql = (
+            "SELECT t.subject_key, t.object_term, MIN(s.canonical_label) AS label,"
+            " GROUP_CONCAT(DISTINCT t.pair) AS pairs"
+            " FROM (%s) t JOIN knowledge_subjects s ON s.subject_key = t.subject_key"
+            " WHERE %s"
+            " GROUP BY t.subject_key, t.object_term"
+            " ORDER BY t.subject_key, t.object_term"
+        ) % (sql, tenantSqlPredicate("s"))
+        connection = TenantConnection(self._store.connection, scope=scope)
         with self._store._lock:
-            rows = self._store._conn.execute(sql, params).fetchall()
+            try:
+                rows = connection.fetchAll(sql, params)
+            finally:
+                connection.close()
 
         head = rule["head_predicate"]
         written: List[str] = []
@@ -879,20 +902,22 @@ class ForwardChainingEngine:
 
     @staticmethod
     def _relayChainQuery(positive: List[Dict[str, str]], agentId: Optional[str],
-                         tenantId: str = "default") -> Tuple[str, List[Any]]:
+                         tenantId: str = "default") -> Tuple[str, Dict[str, Any]]:
         """≥3 个正原子的接力链 SQL（rete_network 档放宽，登记闸限 3）。
 
         与两原子路径同一接法：上一跳客体按规范标签找到下一跳主体，逐跳 JOIN；
         head 主语取首原子主体、head 客体取末原子客体；agent 圈域、租户过滤
-        （KNOW-02：每个 fact 别名都带 tenant 谓词）与当前事实判据同源。
+        （KNOW-02：每个 fact 与 subject 别名都带 tenant 谓词）与当前事实判据同源。
         """
         from string import ascii_lowercase
+        from neurova.core.tenant_scope import tenantSqlPredicate
 
         aliases = ["f%s" % c for c in ascii_lowercase[:len(positive)]]
         sql = ("SELECT %s.subject_key AS subject_key, %s.object_term AS object_term,"
                " %s AS pair FROM knowledge_facts %s"
                % (aliases[0], aliases[-1],
                   " || '+' || ".join("%s.fact_id" % a for a in aliases), aliases[0]))
+        subjectAliases: List[str] = []
         for i in range(1, len(positive)):
             prev, cur, subj = aliases[i - 1], aliases[i], "s%d" % i
             sql += (" JOIN knowledge_subjects %s ON %s.agent_id = %s.agent_id"
@@ -901,25 +926,28 @@ class ForwardChainingEngine:
                     " JOIN knowledge_facts %s ON %s.subject_key = %s.subject_key"
                     "  AND %s.agent_id = %s.agent_id"
                     % (subj, subj, prev, subj, prev, subj, cur, cur, subj, cur, prev))
-        where = ["%s.predicate_term_id = ?" % alias for alias in aliases]
-        params: List[Any] = [atom["predicate"] for atom in positive]
+            subjectAliases.append(subj)
+        where: List[str] = []
+        params: Dict[str, Any] = {}
         moment = None
-        for alias in aliases:
+        for index, alias in enumerate(aliases):
+            where.append("%s.predicate_term_id = :pred%d" % (alias, index))
+            params["pred%d" % index] = positive[index]["predicate"]
             if moment is None:
-                currentClause, currentParams = KnowledgeFactStore.currentFactWhere(alias)
-                moment = currentParams[0]
+                currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed(alias)
+                moment = currentParams["__factNowFrom"]
             else:
-                currentClause, currentParams = KnowledgeFactStore.currentFactWhere(alias, now=moment)
+                currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed(
+                    alias, now=moment)
             where.append(currentClause)
+            params.update(currentParams)
             where.append("%s.record_kind = 'triple'" % alias)
-            params.extend(currentParams)
-            aliasClause, aliasParams = tenant_sql_where(tenantId, alias=alias)
-            if aliasClause:
-                where.append(aliasClause)
-                params.extend(aliasParams)
+            where.append(tenantSqlPredicate(alias))
+        for subj in subjectAliases:
+            where.append(tenantSqlPredicate(subj))
         if agentId:
-            where.append("%s.agent_id = ?" % aliases[0])
-            params.append(agentId)
+            where.append("%s.agent_id = :agentId" % aliases[0])
+            params["agentId"] = agentId
         sql += " WHERE " + " AND ".join(where)
         return sql, params
 
@@ -930,19 +958,31 @@ class ForwardChainingEngine:
         SQL 带 tenant 过滤（KNOW-02，否定判定不跨租户找阻断事实）。"""
         if not negated:
             return False
-        for atom in negated:
-            clause, negParams = tenant_sql_where(tenantId)
-            currentClause, currentParams = KnowledgeFactStore.currentFactWhere()
-            params: List[Any] = [agentId or "", subjectKey, atom["predicate"],
-                                 objectTerm, *currentParams, *negParams]
-            with self._store._lock:
-                row = self._store._conn.execute(
-                    "SELECT 1 FROM knowledge_facts WHERE agent_id = ? AND subject_key = ?"
-                    " AND predicate_term_id = ? AND object_term = ?"
-                    " AND " + currentClause + " AND " + clause,
-                    params).fetchone()
-            if row:
-                return True
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed()
+        sql = (
+            "SELECT 1 FROM knowledge_facts WHERE " + tenantSqlPredicate()
+            + " AND agent_id = :agentId AND subject_key = :subjectKey"
+            + " AND predicate_term_id = :predicate AND object_term = :objectTerm"
+            + " AND " + currentClause
+        )
+        try:
+            for atom in negated:
+                params: Dict[str, Any] = {
+                    "agentId": agentId or "", "subjectKey": subjectKey,
+                    "predicate": atom["predicate"], "objectTerm": objectTerm,
+                    **currentParams,
+                }
+                with self._store._lock:
+                    row = connection.fetchOne(sql, params)
+                if row:
+                    return True
+        finally:
+            connection.close()
         return False
 
     def _fireConjunction(self, rule: Dict[str, Any], agentId: Optional[str],
@@ -955,78 +995,96 @@ class ForwardChainingEngine:
         """
         positive = [a for a in rule["body"] if a["kind"] == "atom"]
         negated = [a for a in rule["body"] if a["kind"] == "not"]
-        conjTenantClause, conjTenantParams = tenant_sql_where(tenantId)
-        currentClause, currentParams = KnowledgeFactStore.currentFactWhere()
-        moment = currentParams[0]
-        aCurrentClause, aCurrentParams = KnowledgeFactStore.currentFactWhere("a", now=moment)
-        bCurrentClause, bCurrentParams = KnowledgeFactStore.currentFactWhere("b", now=moment)
-        cCurrentClause, cCurrentParams = KnowledgeFactStore.currentFactWhere("c", now=moment)
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed()
+        moment = currentParams["__factNowFrom"]
+        aClause, aParams = KnowledgeFactStore.currentFactWhereNamed("a", now=moment)
+        bClause, bParams = KnowledgeFactStore.currentFactWhereNamed("b", now=moment)
+        cClause, cParams = KnowledgeFactStore.currentFactWhereNamed("c", now=moment)
         if len(positive) == 1:
             a0 = positive[0]
-            inner = ("SELECT subject_key, fact_id AS pair FROM knowledge_facts"
-                     " WHERE predicate_term_id = ? AND object_term = ?"
-                     " AND %s AND %s AND record_kind = 'triple'"
-                     % (conjTenantClause, currentClause))
-            params: List[Any] = [a0["predicate"], a0["objectConst"],
-                                 *conjTenantParams, *currentParams]
+            inner = (
+                "SELECT subject_key, fact_id AS pair FROM knowledge_facts WHERE "
+                + tenantSqlPredicate()
+                + " AND predicate_term_id = :p0 AND object_term = :o0"
+                + " AND " + currentClause + " AND record_kind = 'triple'"
+            )
+            params: Dict[str, Any] = {
+                "p0": a0["predicate"], "o0": a0["objectConst"], **currentParams,
+            }
             if agentId:
-                inner += " AND agent_id = ?"
-                params.append(agentId)
+                inner += " AND agent_id = :agentId"
+                params["agentId"] = agentId
         elif len(positive) == 2:
             a0, a1 = positive[0], positive[1]
-            aTenantClause, aTenantParams = tenant_sql_where(tenantId, alias="a")
-            bTenantClause, bTenantParams = tenant_sql_where(tenantId, alias="b")
-            inner = ("SELECT a.subject_key AS subject_key,"
-                     " a.fact_id || '+' || b.fact_id AS pair"
-                     " FROM knowledge_facts a"
-                     " JOIN knowledge_facts b ON b.subject_key = a.subject_key"
-                     "  AND b.agent_id = a.agent_id AND b.tenant_id = a.tenant_id"
-                     " WHERE a.predicate_term_id = ? AND a.object_term = ?"
-                     "  AND %s AND %s AND a.record_kind = 'triple'"
-                     "  AND b.predicate_term_id = ? AND b.object_term = ?"
-                     "  AND %s AND %s AND b.record_kind = 'triple'"
-                     % (aTenantClause, aCurrentClause, bTenantClause, bCurrentClause))
-            params = [a0["predicate"], a0["objectConst"], *aTenantParams, *aCurrentParams,
-                      a1["predicate"], a1["objectConst"], *bTenantParams, *bCurrentParams]
+            inner = (
+                "SELECT a.subject_key AS subject_key,"
+                " a.fact_id || '+' || b.fact_id AS pair"
+                " FROM knowledge_facts a"
+                " JOIN knowledge_facts b ON b.subject_key = a.subject_key"
+                "  AND b.agent_id = a.agent_id AND b.tenant_id = a.tenant_id"
+                " WHERE " + tenantSqlPredicate("a") + " AND " + tenantSqlPredicate("b")
+                + " AND a.predicate_term_id = :p0 AND a.object_term = :o0"
+                + " AND " + aClause + " AND a.record_kind = 'triple'"
+                + " AND b.predicate_term_id = :p1 AND b.object_term = :o1"
+                + " AND " + bClause + " AND b.record_kind = 'triple'"
+            )
+            params = {
+                "p0": a0["predicate"], "o0": a0["objectConst"],
+                "p1": a1["predicate"], "o1": a1["objectConst"],
+                **aParams, **bParams,
+            }
             if agentId:
-                inner += " AND a.agent_id = ?"
-                params.append(agentId)
+                inner += " AND a.agent_id = :agentId"
+                params["agentId"] = agentId
         else:
             # rete_network 档放宽出的 3 原子同主体合取（登记闸限 3）：全部正原子
             # 钉在同一 subject_key 上、客体全为常量；同 agent 同租户的接法与
             # 两原子路径同源，结论集与 Rete 网络逐字一致。
             a0, a1, a2 = positive[0], positive[1], positive[2]
-            aTenantClause, aTenantParams = tenant_sql_where(tenantId, alias="a")
-            bTenantClause, bTenantParams = tenant_sql_where(tenantId, alias="b")
-            cTenantClause, cTenantParams = tenant_sql_where(tenantId, alias="c")
-            inner = ("SELECT a.subject_key AS subject_key,"
-                     " a.fact_id || '+' || b.fact_id || '+' || c.fact_id AS pair"
-                     " FROM knowledge_facts a"
-                     " JOIN knowledge_facts b ON b.subject_key = a.subject_key"
-                     "  AND b.agent_id = a.agent_id AND b.tenant_id = a.tenant_id"
-                     " JOIN knowledge_facts c ON c.subject_key = a.subject_key"
-                     "  AND c.agent_id = a.agent_id AND c.tenant_id = a.tenant_id"
-                     " WHERE a.predicate_term_id = ? AND a.object_term = ?"
-                     "  AND %s AND %s AND a.record_kind = 'triple'"
-                     "  AND b.predicate_term_id = ? AND b.object_term = ?"
-                     "  AND %s AND %s AND b.record_kind = 'triple'"
-                     "  AND c.predicate_term_id = ? AND c.object_term = ?"
-                     "  AND %s AND %s AND c.record_kind = 'triple'"
-                     % (aTenantClause, aCurrentClause, bTenantClause, bCurrentClause,
-                        cTenantClause, cCurrentClause))
-            params = [a0["predicate"], a0["objectConst"], *aTenantParams, *aCurrentParams,
-                      a1["predicate"], a1["objectConst"], *bTenantParams, *bCurrentParams,
-                      a2["predicate"], a2["objectConst"], *cTenantParams, *cCurrentParams]
+            inner = (
+                "SELECT a.subject_key AS subject_key,"
+                " a.fact_id || '+' || b.fact_id || '+' || c.fact_id AS pair"
+                " FROM knowledge_facts a"
+                " JOIN knowledge_facts b ON b.subject_key = a.subject_key"
+                "  AND b.agent_id = a.agent_id AND b.tenant_id = a.tenant_id"
+                " JOIN knowledge_facts c ON c.subject_key = a.subject_key"
+                "  AND c.agent_id = a.agent_id AND c.tenant_id = a.tenant_id"
+                " WHERE " + tenantSqlPredicate("a") + " AND " + tenantSqlPredicate("b")
+                + " AND " + tenantSqlPredicate("c")
+                + " AND a.predicate_term_id = :p0 AND a.object_term = :o0"
+                + " AND " + aClause + " AND a.record_kind = 'triple'"
+                + " AND b.predicate_term_id = :p1 AND b.object_term = :o1"
+                + " AND " + bClause + " AND b.record_kind = 'triple'"
+                + " AND c.predicate_term_id = :p2 AND c.object_term = :o2"
+                + " AND " + cClause + " AND c.record_kind = 'triple'"
+            )
+            params = {
+                "p0": a0["predicate"], "o0": a0["objectConst"],
+                "p1": a1["predicate"], "o1": a1["objectConst"],
+                "p2": a2["predicate"], "o2": a2["objectConst"],
+                **aParams, **bParams, **cParams,
+            }
             if agentId:
-                inner += " AND a.agent_id = ?"
-                params.append(agentId)
-        sql = ("SELECT t.subject_key, MIN(s.canonical_label) AS label,"
-               " GROUP_CONCAT(DISTINCT t.pair) AS pairs"
-               " FROM (%s) t JOIN knowledge_subjects s ON s.subject_key = t.subject_key"
-               " GROUP BY t.subject_key"
-               " ORDER BY t.subject_key" % inner)
+                inner += " AND a.agent_id = :agentId"
+                params["agentId"] = agentId
+        sql = (
+            "SELECT t.subject_key, MIN(s.canonical_label) AS label,"
+            " GROUP_CONCAT(DISTINCT t.pair) AS pairs"
+            " FROM (%s) t JOIN knowledge_subjects s ON s.subject_key = t.subject_key"
+            " WHERE %s"
+            " GROUP BY t.subject_key"
+            " ORDER BY t.subject_key"
+        ) % (inner, tenantSqlPredicate("s"))
         with self._store._lock:
-            rows = self._store._conn.execute(sql, params).fetchall()
+            try:
+                rows = connection.fetchAll(sql, params)
+            finally:
+                connection.close()
 
         head = rule["head_predicate"]
         headConst = str(rule.get("head_object_const") or "")
@@ -1045,21 +1103,33 @@ class ForwardChainingEngine:
     def _negatedConstHolds(self, agentId: Optional[str], negated: List[Dict[str, str]],
                            subjectKey: str, tenantId: str = "default") -> bool:
         """条件类的否定判定：每个否定原子自带常量客体，逐原子查活事实。"""
-        for atom in negated:
-            negTenantClause, negTenantParams = tenant_sql_where(tenantId)
-            currentClause, currentParams = KnowledgeFactStore.currentFactWhere()
-            sql = ("SELECT 1 FROM knowledge_facts WHERE subject_key = ?"
-                   " AND predicate_term_id = ? AND object_term = ?"
-                   " AND %s AND %s" % (negTenantClause, currentClause))
-            params: List[Any] = [subjectKey, atom["predicate"], atom["objectConst"],
-                                 *negTenantParams, *currentParams]
-            if agentId:
-                sql += " AND agent_id = ?"
-                params.append(agentId)
-            with self._store._lock:
-                row = self._store._conn.execute(sql, params).fetchone()
-            if row:
-                return True
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed()
+        sql = (
+            "SELECT 1 FROM knowledge_facts WHERE " + tenantSqlPredicate()
+            + " AND subject_key = :subjectKey AND predicate_term_id = :predicate"
+            + " AND object_term = :objectTerm AND " + currentClause
+        )
+        try:
+            for atom in negated:
+                params: Dict[str, Any] = {
+                    "subjectKey": subjectKey, "predicate": atom["predicate"],
+                    "objectTerm": atom["objectConst"], **currentParams,
+                }
+                stmt = sql
+                if agentId:
+                    stmt += " AND agent_id = :agentId"
+                    params["agentId"] = agentId
+                with self._store._lock:
+                    row = connection.fetchOne(stmt, params)
+                if row:
+                    return True
+        finally:
+            connection.close()
         return False
 
     def _retireNegationBlocked(self, rule: Dict[str, Any],
@@ -1092,16 +1162,26 @@ class ForwardChainingEngine:
     def _activeConclusionsOfRule(self, ruleId: str,
                                  tenantId: str) -> List[Tuple[str, str, str]]:
         """本规则（不分版本——推导账是追加的）名下仍 active 的结论行。"""
-        clause, params = tenant_sql_where(tenantId, alias="f")
-        currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
-        sql = ("SELECT f.fact_id AS fact_id, f.agent_id AS agent_id,"
-               " s.canonical_label AS label FROM knowledge_derivation_edges e"
-               " JOIN knowledge_facts f ON f.fact_id = e.derived_fact_id"
-               " JOIN knowledge_subjects s ON s.subject_key = f.subject_key"
-               " WHERE e.rule_id = ? AND " + currentClause + " AND " + clause)
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed("f")
+        sql = (
+            "SELECT f.fact_id AS fact_id, f.agent_id AS agent_id,"
+            " s.canonical_label AS label FROM knowledge_derivation_edges e"
+            " JOIN knowledge_facts f ON f.fact_id = e.derived_fact_id"
+            " JOIN knowledge_subjects s ON s.subject_key = f.subject_key"
+            " WHERE e.rule_id = :ruleId AND " + currentClause
+            + " AND " + tenantSqlPredicate("f") + " AND " + tenantSqlPredicate("s")
+        )
+        args: Dict[str, Any] = {"ruleId": ruleId, **currentParams}
         with self._store._lock:
-            rows = self._store._conn.execute(
-                sql, (ruleId, *currentParams, *params)).fetchall()
+            try:
+                rows = connection.fetchAll(sql, args)
+            finally:
+                connection.close()
         return [(r["fact_id"], r["agent_id"], r["label"]) for r in rows]
 
     def _conclusionBlockedByNegation(self, rule: Dict[str, Any],
@@ -1138,17 +1218,29 @@ class ForwardChainingEngine:
 
     def _negatedFactExists(self, agentId: Optional[str], subjectKey: Any,
                            predicate: str, objectTerm: Any, tenantId: str) -> bool:
-        clause, params = tenant_sql_where(tenantId)
-        currentClause, currentParams = KnowledgeFactStore.currentFactWhere()
-        sql = ("SELECT 1 FROM knowledge_facts WHERE subject_key = ?"
-               " AND predicate_term_id = ? AND object_term = ?"
-               " AND " + currentClause + " AND " + clause)
-        args: List[Any] = [subjectKey, predicate, objectTerm, *currentParams, *params]
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed()
+        sql = (
+            "SELECT 1 FROM knowledge_facts WHERE " + tenantSqlPredicate()
+            + " AND subject_key = :subjectKey AND predicate_term_id = :predicate"
+            + " AND object_term = :objectTerm AND " + currentClause
+        )
+        args: Dict[str, Any] = {
+            "subjectKey": subjectKey, "predicate": predicate,
+            "objectTerm": objectTerm, **currentParams,
+        }
         if agentId:
-            sql += " AND agent_id = ?"
-            args.append(agentId)
+            sql += " AND agent_id = :agentId"
+            args["agentId"] = agentId
         with self._store._lock:
-            return self._store._conn.execute(sql, args).fetchone() is not None
+            try:
+                return connection.fetchOne(sql, args) is not None
+            finally:
+                connection.close()
 
     def _fireInverse(self, rule: Dict[str, Any], agentId: Optional[str],
                      tenantId: str = "default") -> List[str]:
@@ -1162,22 +1254,32 @@ class ForwardChainingEngine:
         positive = [a for a in rule["body"] if a["kind"] == "atom"]
         negated = [a for a in rule["body"] if a["kind"] == "not"]
         a0 = positive[0]
-        invTenantClause, invTenantParams = tenant_sql_where(tenantId, alias="a")
-        currentClause, currentParams = KnowledgeFactStore.currentFactWhere("a")
-        inner = ("SELECT a.subject_key AS x_key, MIN(s1.canonical_label) AS x_label,"
-                 " a.object_term AS y_label,"
-                 " GROUP_CONCAT(DISTINCT a.fact_id) AS pairs"
-                 " FROM knowledge_facts a"
-                 " JOIN knowledge_subjects s1 ON s1.subject_key = a.subject_key"
-                 " WHERE a.predicate_term_id = ? AND %s AND %s"
-                 "  AND a.record_kind = 'triple'" % (invTenantClause, currentClause))
-        params: List[Any] = [a0["predicate"], *invTenantParams, *currentParams]
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed("a")
+        inner = (
+            "SELECT a.subject_key AS x_key, MIN(s1.canonical_label) AS x_label,"
+            " a.object_term AS y_label,"
+            " GROUP_CONCAT(DISTINCT a.fact_id) AS pairs"
+            " FROM knowledge_facts a"
+            " JOIN knowledge_subjects s1 ON s1.subject_key = a.subject_key"
+            " WHERE " + tenantSqlPredicate("a") + " AND " + tenantSqlPredicate("s1")
+            + " AND a.predicate_term_id = :predicate AND " + currentClause
+            + " AND a.record_kind = 'triple'"
+        )
+        params: Dict[str, Any] = {"predicate": a0["predicate"], **currentParams}
         if agentId:
-            inner += " AND a.agent_id = ?"
-            params.append(agentId)
+            inner += " AND a.agent_id = :agentId"
+            params["agentId"] = agentId
         inner += " GROUP BY a.subject_key, a.object_term ORDER BY a.subject_key, y_label"
         with self._store._lock:
-            rows = self._store._conn.execute(inner, params).fetchall()
+            try:
+                rows = connection.fetchAll(inner, params)
+            finally:
+                connection.close()
 
         head = rule["head_predicate"]
         written: List[str] = []
@@ -1326,18 +1428,22 @@ class ForwardChainingEngine:
         `UNION`（不是 UNION ALL）自带行去重，再加一条 path 判重防同一客体被反复绕。
         返回 (主体键, 可达客体) 对，不含自反。
         """
-        rootClause, rootParams = KnowledgeFactStore.currentFactWhere()
-        stepClause, stepParams = KnowledgeFactStore.currentFactWhere("f", now=rootParams[0])
-        tenantClause, tenantParams = tenant_sql_where(tenantId)
-        stepTenantClause, stepTenantParams = tenant_sql_where(tenantId, alias="f")
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        rootClause, rootParams = KnowledgeFactStore.currentFactWhereNamed()
+        moment = rootParams["__factNowFrom"]
+        stepClause, stepParams = KnowledgeFactStore.currentFactWhereNamed("f", now=moment)
         sql = (
             "WITH RECURSIVE closure(agent_id, subject_key, object_term, path) AS ("
             "  SELECT agent_id, subject_key, object_term,"
             "         '|' || subject_key || '|' || object_term || '|'"
             "  FROM knowledge_facts"
-            "  WHERE agent_id = ? AND predicate_term_id = ?"
+            "  WHERE " + tenantSqlPredicate()
+            + "    AND agent_id = :agentId AND predicate_term_id = :rootPredicate"
             "    AND " + rootClause + " AND record_kind = 'triple'"
-            "    AND " + tenantClause +
             "  UNION"
             "  SELECT c.agent_id, c.subject_key, f.object_term,"
             "         c.path || f.object_term || '|'"
@@ -1345,21 +1451,27 @@ class ForwardChainingEngine:
             "  JOIN knowledge_subjects s2 ON s2.agent_id = c.agent_id"
             "    AND s2.normalized_label = lower(trim(c.object_term)) AND s2.status = 'active'"
             "  JOIN knowledge_facts f ON f.subject_key = s2.subject_key"
-            "    AND f.agent_id = c.agent_id AND f.predicate_term_id = ?"
+            "    AND f.agent_id = c.agent_id AND f.predicate_term_id = :stepPredicate"
             "    AND " + stepClause + " AND f.record_kind = 'triple'"
-            "    AND " + stepTenantClause +
-            "    AND instr(c.path, '|' || f.object_term || '|') = 0"
+            "  WHERE " + tenantSqlPredicate("f") + " AND " + tenantSqlPredicate("s2")
+            + "    AND instr(c.path, '|' || f.object_term || '|') = 0"
             ") SELECT c.subject_key, c.object_term FROM closure c"
             " LEFT JOIN knowledge_subjects s3 ON s3.agent_id = c.agent_id"
             "   AND s3.normalized_label = lower(trim(c.object_term)) AND s3.status = 'active'"
+            "   AND s3.tenant_id = :__tenantScope"
             # 自反的一对（A 可达 A）是环的副产物，不是结论；客体没登记成主体的照原样留着。
             " WHERE s3.subject_key IS NULL OR c.subject_key <> s3.subject_key"
             " ORDER BY c.subject_key, c.object_term"
         )
+        args: Dict[str, Any] = {
+            "agentId": agentId, "rootPredicate": predicate, "stepPredicate": predicate,
+            **rootParams, **stepParams,
+        }
         with self._store._lock:
-            rows = self._store._conn.execute(
-                sql, (agentId, predicate, *rootParams, *tenantParams,
-                      predicate, *stepParams, *stepTenantParams)).fetchall()
+            try:
+                rows = connection.fetchAll(sql, args)
+            finally:
+                connection.close()
         # B8：传递闭包上限——超限显式报错，不静默截断（截断的闭包是错的语义）。
         maxClosureRows = int(os.environ.get("NEUROVA_TRANSITIVE_CLOSURE_MAX", "200000") or 200000)
         if len(rows) > maxClosureRows:

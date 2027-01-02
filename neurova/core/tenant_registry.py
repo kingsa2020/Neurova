@@ -73,6 +73,11 @@ _DEFAULT_SPECS = (
         "knowledge_fts",
         "FTS5 虚拟倒排索引表无租户列；查询经 JOIN knowledge_fts_docs 的租户谓词/分享子句约束",
     ),
+    _global(
+        "knowledge_derivation_edges",
+        "推导边账本主键为事实推导关系、无租户列；租户归属由 derived_fact_id join "
+        "knowledge_facts 的 tenant 谓词约束（rule_engine._activeConclusionsOfRule 等）",
+    ),
     _scoped("knowledge_pack_registry"),
     _scoped("ontology_terms"),
     _scoped("ontology_rules"),

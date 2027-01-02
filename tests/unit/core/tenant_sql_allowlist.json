@@ -1,6 +1,6 @@
 {
  "schema": "neurova.tenantSqlAllowlist/v1",
- "ratchetCeiling": 1121,
+ "ratchetCeiling": 1107,
  "entries": [
   {
    "file": "neurova/agent/approval_chain.py",
@@ -6691,14 +6691,6 @@
    "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
   },
   {
-   "file": "neurova/knowledge/foundation/lineage_view.py",
-   "symbol": "FactLineageView.findDerivedBy",
-   "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
    "file": "neurova/knowledge/foundation/narratives.py",
    "symbol": "NarrativeStore._conn",
    "kind": "raw_connect",
@@ -7324,22 +7316,6 @@
   },
   {
    "file": "neurova/knowledge/ontology/derivation_ledger.py",
-   "symbol": "DerivationLedger.derivationsOf",
-   "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/derivation_ledger.py",
-   "symbol": "DerivationLedger.derivedFactIds",
-   "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/derivation_ledger.py",
    "symbol": "DerivationLedger.fires",
    "kind": "dynamic",
    "count": 1,
@@ -7358,22 +7334,6 @@
    "file": "neurova/knowledge/ontology/derivation_ledger.py",
    "symbol": "DerivationLedger.hiddenDerivedFactIds",
    "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/derivation_ledger.py",
-   "symbol": "DerivationLedger.premisesOf",
-   "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/derivation_ledger.py",
-   "symbol": "DerivationLedger.recordDerivation",
-   "kind": "const_sql",
    "count": 1,
    "ownerBatch": 0,
    "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
@@ -7599,78 +7559,6 @@
    "symbol": "_AlphaIndex.__init__",
    "kind": "dynamic",
    "count": 2,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/rule_engine.py",
-   "symbol": "ForwardChainingEngine._activeConclusionsOfRule",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/rule_engine.py",
-   "symbol": "ForwardChainingEngine._alphaHasMatches",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/rule_engine.py",
-   "symbol": "ForwardChainingEngine._fireConjunction",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/rule_engine.py",
-   "symbol": "ForwardChainingEngine._fireInverse",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/rule_engine.py",
-   "symbol": "ForwardChainingEngine._fireRule",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/rule_engine.py",
-   "symbol": "ForwardChainingEngine._negatedConstHolds",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/rule_engine.py",
-   "symbol": "ForwardChainingEngine._negatedFactExists",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/rule_engine.py",
-   "symbol": "ForwardChainingEngine._negatedHolds",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/rule_engine.py",
-   "symbol": "ForwardChainingEngine.transitiveClosure",
-   "kind": "dynamic",
-   "count": 1,
    "ownerBatch": 0,
    "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
   },
