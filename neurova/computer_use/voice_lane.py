@@ -29,13 +29,29 @@ from neurova.computer_use.stream_lane import VOICE_ENV, voiceEnabled
 __all__ = [
     "VOICE_ENV",
     "INCOMPLETE_ENDINGS",
+    "VOICE_CONTROL_PHRASES",
     "voiceEnabled",
     "isCompleteUtterance",
+    "parseVoiceControl",
     "transcribeVoiceInput",
     "handleVoiceText",
     "processVoiceTurn",
     "synthesizeVoiceReply",
 ]
+
+#: 本地短命令封闭白名单（实时打断/恢复）；只认完整匹配，不做子串猜测。
+VOICE_CONTROL_PHRASES = {
+    "pause": (
+        "停", "停下", "停止", "停一下", "停一停", "暂停", "暂停一下",
+        "停止执行", "停下动作", "stop", "pause", "halt",
+    ),
+    "resume": (
+        "继续", "继续吧", "继续执行", "继续动作", "恢复", "恢复执行",
+        "接着来", "继续干", "continue", "resume", "go on",
+    ),
+}
+_STRIP_CHARS = " \t\r\n。！？!?，,、；;：:.。\"'“”‘’"
+
 
 INCOMPLETE_ENDINGS = (
     "and", "then", "or", "but", "because", "so", "if", "when",
@@ -74,6 +90,37 @@ def isCompleteUtterance(text: Any, *, final: bool = True) -> bool:
             else:
                 return False
     return _balancedQuotesAndBrackets(raw)
+
+
+#: ASR 常见繁体字形 → 简体（只覆盖封闭短命令白名单用到的字，不做通用转写）
+_TRAD_TO_SIMPLE = str.maketrans({
+    "繼": "继", "續": "续", "執": "执", "動": "动", "暫": "暂",
+    "復": "复", "恢": "恢", "停": "停", "下": "下", "進": "进",
+    "來": "来", "幹": "干", "請": "请", "說": "说",
+})
+
+
+def _normalizeControlText(text: Any) -> str:
+    raw = str(text or "").strip()
+    return " ".join(raw.translate(_TRAD_TO_SIMPLE).strip(_STRIP_CHARS).split()).casefold()
+
+
+_CONTROL_ALIASES = {
+    _normalizeControlText(phrase): action
+    for action, phrases in VOICE_CONTROL_PHRASES.items()
+    for phrase in phrases
+}
+
+
+def parseVoiceControl(text: Any) -> Optional[Dict[str, str]]:
+    """本地短命令识别（停/继续）：完整匹配封闭白名单，未命中返回 None。"""
+    normalized = _normalizeControlText(text)
+    if not normalized:
+        return None
+    action = _CONTROL_ALIASES.get(normalized)
+    if not action:
+        return None
+    return {"action": action, "text": normalized}
 
 
 async def transcribeVoiceInput(

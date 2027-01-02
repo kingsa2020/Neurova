@@ -181,6 +181,23 @@ class ComputerInsightToolsMixin:
                 "fallback": "fast_slow",
             }
         try:
+            from neurova.computer_use import realtime_session as _realtime_session
+
+            if isinstance(laneBlock, dict):
+                laneBlock = {
+                    **laneBlock,
+                    "contract": _realtime_session.REALTIME_CONTRACT,
+                    "media_policy": _realtime_session.mediaPolicy(),
+                }
+        except Exception:  # noqa: BLE001 - 契约元数据失败不拖垮状态面
+            pass
+        try:
+            from neurova.computer_use import realtime_windows as _realtime_windows
+
+            runtimeBlock = _realtime_windows.activeRuntimeSummary(tenant, session)
+        except Exception as exc:  # noqa: BLE001 - 运行时状态读取失败不拖垮状态面
+            runtimeBlock = {"error": type(exc).__name__}
+        try:
             from neurova.computer_use import control_mode as _control_mode
 
             controlModeBlock = _control_mode.status(tenant, session)
@@ -205,6 +222,7 @@ class ComputerInsightToolsMixin:
             "computer_use_mode": modeBlock,
             "computer_state": stateBlock,
             "realtime_lane": laneBlock,
+            "realtime_runtime": runtimeBlock,
         }
 
     async def _execute_computer_probe(self, params: Dict) -> Dict:

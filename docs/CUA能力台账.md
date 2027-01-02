@@ -347,6 +347,60 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
   `NeurUI/src/composables/__tests__/useComputerPanel.test.ts`、
   `NeurUI/src/components/chat/__tests__/ComputerUsePanel.overlay.test.ts`。
 
+## 实时会话 R0 + Windows R1 垂直切片（2027-01-02，reference_sk）
+
+- **R0 契约 `neurova/computer_use/realtime_session.py`**（契约 `neurova.cu.realtime.v1`）：
+  `RealtimeSession` 状态机（idle/connecting/active/paused/stopped/failed）、
+  `VideoFrame`/`AudioChunk` 输入（单调时间戳/序号/尺寸/显示器/采样率，构造校验）、
+  `LocalDuplexProvider` 假全双工（动作/覆盖层/语音脚本 + 帧送达回调）、
+  `negotiateRealtimeCapability` 复用 `stream_lane.resolveStreamLane` 能力门、
+  `mediaPolicy` 默认 `memory_only`（帧/音频仅内存环形缓冲，停止清空，显式录制未实现
+  且 `recording_supported=false`）、SLO 内存埋点（`frame_to_model_ms`/`first_action_ms`/
+  `action_to_feedback_ms`/`barge_in_stop_ms`/`safety_block_ms`/fps/bytes/dropped，
+  p50/p95 汇总）、事件载荷净化（无 base64/像素）。
+- **语音停/继续打断**：`voice_lane.parseVoiceControl` 封闭白名单（停/暂停/继续/恢复中英
+  短命令 + 繁简归一），`RealtimeSession.handleVoiceTranscript` 走同一 `isCompleteUtterance`
+  半句闸；停 → `pause(voice_stop)` 置 `desktop_pause` 并取消在途动作任务；继续 →
+  物理接管未本地恢复时拒绝 `resume_denied`，否则清暂停位恢复；`barge_in_stop_ms` 埋点。
+- **同步安全栈 `neurova/computer_use/realtime_safety.py`**：单一组合层（不造第二套策略），
+  动作前调 `desktop_policy.preDispatchGate`（AS-1/2/3）、`desktop_pause`/`physical_takeover`/
+  取消令牌（AS-4）、`buildSubprocessEnv` 探针（AS-5）、`control_mode.gateTool`（AS-6）、
+  `fast_risk.assessPlan` 不可逆动作 `review_required` 停顿评审（TTL+人工批准单次放行）、
+  可选第二层复核回调与 `evaluatePreResponse` 响应出口规则；AS-7 动作后调
+  `effect_verifier.verifyStepEffect`；`gates` 固定输出 AS-1..7 状态与延迟。
+- **Windows 连续采集**：`stream_lane.StreamFrameProducer` 后台线程按 fps 采帧（复用
+  `frame_cache.captureFrame(cache=False)` 内存图，JPEG 降采样、环形缓冲、丢帧计数、
+  暂停/取消/停止即停、快照无像素）；`realtime_capture.WindowsAudioCapture` winmm `waveIn`
+  ctypes 16k/mono/20ms 块连续采集（`waveInAddBuffer` 保留 `WHDR_PREPARED` 位；内存环形缓冲，
+  不落盘）；`realtime_windows.WindowsRealtimeRuntime` 装配帧/音频/会话/语音打断与状态读面，
+  `computer_status.realtime_runtime` 可读。
+- **覆盖层**：`overlay.OverlayBoard` 持续文本/标记/清除生命周期（`mark/note/clear/clear_all`、
+  TTL、revision、summary），兼容既有四形状 `buildOverlayPayload`；`RealtimeSession.applyOverlay`
+  发 `overlay` 事件（无像素）。
+- **真机 live-verify（2027-01-02，真 Notepad + 真 ToolExecutor + 真采集线程 + SAPI5 TTS →
+  本地 whisper ASR）**：真 Notepad 连续 typing 动作执行期间连续帧 18→27（动作阶段最大帧间隔
+  266ms、无 300ms+ 断档，overall max_gap 485ms 出现在 whisper CPU 转写阶段）、连续音频
+  141→210 块（全局 max_gap 78ms）；TTS「暂停一下」→ ASR「暂停一下」→ 动作在 2/18 块处取消
+  （typed 4/35 字符，handler 0.111ms，barge-in p50 0.111ms）；TTS「继续执行」→ ASR「繼續執行」
+  （繁简归一）→ resume 后连续帧 32→35 重启、后续真动作成功；AS-1 `policy_blocked`（真
+  blocked_apps=Notepad）、AS-2 `protected_entry`（真 WinForms 密码框 `IsPassword` 证据）、
+  AS-3 `hit_test_failed`、AS-4 `physical_takeover`（语音继续被拒 `resume_denied`）、AS-5 真
+  `computer_shell` 子进程不可见 `NEUROVA_LIVE_SECRET/LIVE_API_KEY`、AS-6 `mode_guide_only`、
+  AS-7 真本地 HTTP 验证器返回 `effect`（schema `neurova.cu.verify.v1`）；overlay note/mark/clear
+  事件可读；媒体阶段写文件拦截 0 次 + 停止后环形缓冲清零（默认不落盘）；`NEUROVA_CU_STREAM=off`
+  回退 `fast_slow/stream_disabled`；SLO 读数：first_action p50 1491ms（含首次 shell 工具初始化）、
+  action_to_feedback p50 106ms/p95 481ms、safety_block p50 3.99ms/p95 8.85ms、observed_fps 5.94
+  （目标 10fps，PIL ImageGrab 全屏均耗 52.9ms 为当前瓶颈）、bitrate 1.57Mbps。
+- **已知边界/未做**：未接真实实时 provider（local-duplex 假服务 + 真实 ASR/音频输入）；帧源为
+  PIL `ImageGrab`（WGC/DXGI 原生抓屏未做，Windows 观察 fps ~6）；音频为 winmm 麦克风输入
+  （无系统回环/AEC/降噪）；语音停/继续真机证据用 TTS 合成音频 → 真实 whisper ASR（未用物理
+  麦克风说“停”）；Web 前端覆盖层渲染仍只消费既有 `computer_action.payload.overlay` 四形状
+  （实时 `overlay` 的 note/clear 前端渲染与 WS 推送留 R3）；显式本地录制未实现（默认且当前
+  仅 memory_only）；macOS/Linux 仍留接口未落。
+- 测试：`tests/unit/computer_use/test_realtime_session.py`（24 项：能力门、状态机、假 duplex
+  往返、环形背压与不落盘、TTS/ASR 繁简短命令、降停/恢复/接管拒绝、AS-1..7 与评审暂停、
+  second layer/pre-response、overlay 生命周期、连续帧源、音频块/设备探针、Windows 运行时装配）。
+
 ## 收口记录（2026-12-20）
 
 - 前端覆盖层：`NeurUI/src/composables/useComputerPanel.ts` 新增 `parseOverlayPayload`

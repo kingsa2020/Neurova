@@ -25,8 +25,11 @@
 """
 from __future__ import annotations
 
+import io
 import os
+import threading
 import time
+from collections import deque
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from neurova.computer_use import frame_cache, overlay
@@ -36,16 +39,19 @@ __all__ = [
     "STREAM_ENV",
     "VOICE_ENV",
     "STREAM_MAX_FPS",
+    "STREAM_PRODUCER_MAX_FPS",
     "streamEnabled",
     "voiceEnabled",
     "resolveStreamLane",
     "prepareStreamFrame",
     "StreamFrameLane",
+    "StreamFrameProducer",
 ]
 
 STREAM_ENV = "NEUROVA_CU_STREAM"
 VOICE_ENV = "NEUROVA_CU_VOICE"
 STREAM_MAX_FPS = 1.0
+STREAM_PRODUCER_MAX_FPS = 30.0
 
 
 def _envMap(env: Optional[Mapping[str, str]]) -> Mapping[str, str]:
@@ -196,6 +202,26 @@ def _imageSize(pngBytes: bytes) -> Tuple[int, int]:
         return 0, 0
 
 
+def _sessionStopReason(scope: SessionScope) -> str:
+    """共享停止判据：取消令牌（Stop/Esc）与暂停位/物理接管。"""
+    try:
+        from neurova.core import cancel_token as _ct
+
+        token = _ct.getTurnCancelToken()
+        if token is not None and token.cancelled():
+            return "cancelled"
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from neurova.computer_use import desktop_pause
+
+        if desktop_pause.checkPaused(scope.tenantId, scope.sessionKey):
+            return "paused"
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 class StreamFrameLane:
     """变更门控的按需帧源（无后台线程；调用方驱动 `emitIfChanged()`）。"""
 
@@ -243,22 +269,7 @@ class StreamFrameLane:
     def _stopReason(self) -> str:
         if self._stoppedReason:
             return self._stoppedReason
-        try:
-            from neurova.core import cancel_token as _ct
-
-            token = _ct.getTurnCancelToken()
-            if token is not None and token.cancelled():
-                return "cancelled"
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            from neurova.computer_use import desktop_pause
-
-            if desktop_pause.checkPaused(self.scope.tenantId, self.scope.sessionKey):
-                return "paused"
-        except Exception:  # noqa: BLE001
-            pass
-        return ""
+        return _sessionStopReason(self.scope)
 
     def _skip(self, reason: str, frameId: str = "", **extra: Any) -> Dict[str, Any]:
         self.stats["skipped"] += 1
@@ -328,3 +339,243 @@ class StreamFrameLane:
         self._lastFrameId = frame.frame_id
         self.stats["sent"] += 1
         return info
+
+
+class StreamFrameProducer:
+    """Windows 连续帧生产者（内存环形缓冲；动作执行期间持续采帧）。
+
+    - 复用 `frame_cache.captureFrame(cache=False)` 内存图快路径（不编全屏 PNG）；
+    - 帧带单调时间戳/序号/显示器/尺寸/字节数，编码为 JPEG（降采样到 `max_edge`）；
+    - 环形缓冲仅保存最近 N 帧（内存，**不落盘**），慢消费时丢最旧帧并计数；
+    - 后台守护线程按 `fps` 节拍采帧；`stop()`/取消令牌/暂停位/物理接管即停；
+    - 状态快照只暴露元数据，不含像素/base64。
+    """
+
+    def __init__(
+        self,
+        scope: SessionScope,
+        manager: Any = None,
+        *,
+        fps: float = 10.0,
+        max_edge: Optional[int] = 960,
+        quality: int = 70,
+        jpeg_quality: Optional[int] = None,
+        ringCapacity: int = 8,
+        onFrame: Optional[Callable[[Any], Any]] = None,
+        clock: Optional[Callable[[], float]] = None,
+    ) -> None:
+        if not isinstance(scope, SessionScope):
+            raise TypeError("StreamFrameProducer 只接受 SessionScope(tenantId, sessionKey)")
+        try:
+            rate = float(fps or 10.0)
+        except (TypeError, ValueError):
+            rate = 10.0
+        self.fps = max(1.0, min(rate, STREAM_PRODUCER_MAX_FPS))
+        self.scope = scope
+        self.manager = manager
+        self.max_edge = max_edge
+        chosenQuality = quality if jpeg_quality is None else jpeg_quality
+        self.quality = max(10, min(int(chosenQuality or 70), 95))
+        self.ringCapacity = max(1, int(ringCapacity or 8))
+        self._onFrame = onFrame
+        self._clock = clock or time.monotonic
+        self._lock = threading.RLock()
+        self._stopEvent = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._running = False
+        self._stopReason = ""
+        self._seq = 0
+        self._ring: deque = deque(maxlen=self.ringCapacity)
+        self._frameTimes: deque = deque(maxlen=64)
+        self._lastFrameTs: Optional[float] = None
+        self._maxGapMs = 0.0
+        self._captureMsTotal = 0.0
+        self.stats: Dict[str, Any] = {
+            "frames_captured": 0,
+            "frames_delivered": 0,
+            "frames_dropped": 0,
+            "capture_failed": 0,
+            "callback_failed": 0,
+            "bytes_captured": 0,
+        }
+
+    def _manager(self) -> Any:
+        if self.manager is None:
+            from neurova.computer_use import get_computer_use_manager
+
+            self.manager = get_computer_use_manager()
+        return self.manager
+
+    def _encode(self, image: Any) -> Optional[Tuple[bytes, int, int]]:
+        from PIL import Image
+
+        try:
+            if not isinstance(image, Image.Image):
+                if isinstance(image, (bytes, bytearray)):
+                    image = Image.open(io.BytesIO(bytes(image)))
+                else:
+                    return None
+            rgb = image.convert("RGB") if image.mode != "RGB" else image
+            edge = self.max_edge
+            if edge:
+                try:
+                    limit = int(edge)
+                except (TypeError, ValueError):
+                    limit = 0
+                if limit > 0 and max(rgb.size) > limit:
+                    ratio = limit / max(rgb.size)
+                    rgb = rgb.resize(
+                        (max(1, int(rgb.size[0] * ratio)), max(1, int(rgb.size[1] * ratio)))
+                    )
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=self.quality)
+            return buf.getvalue(), int(rgb.size[0]), int(rgb.size[1])
+        except Exception:  # noqa: BLE001 - 单帧编码失败按失败计数
+            return None
+
+    def _captureOne(self) -> bool:
+        started = time.perf_counter()
+        try:
+            stored = frame_cache.captureFrame(
+                self.scope, self._manager(), source="stream", cache=False, issue=False
+            )
+        except Exception:  # noqa: BLE001 - 抓帧失败按失败计数（不伪造）
+            stored = None
+        if stored is None:
+            with self._lock:
+                self.stats["capture_failed"] += 1
+            return False
+        payloadSource = frame_cache.framePayload(stored)
+        encoded = self._encode(payloadSource)
+        captureMs = (time.perf_counter() - started) * 1000.0
+        if encoded is None:
+            with self._lock:
+                self.stats["capture_failed"] += 1
+            return False
+        payload, width, height = encoded
+        from neurova.computer_use.realtime_session import VideoFrame
+
+        with self._lock:
+            self._seq += 1
+            seq = self._seq
+            ts = float(self._clock())
+            if self._lastFrameTs is not None:
+                gapMs = max(0.0, (ts - self._lastFrameTs) * 1000.0)
+                self._maxGapMs = max(self._maxGapMs, gapMs)
+            self._lastFrameTs = ts
+            self._frameTimes.append(ts)
+            frame = VideoFrame(
+                seq=seq,
+                ts=ts,
+                width=width,
+                height=height,
+                mime="image/jpeg",
+                payload=payload,
+                region=None,
+                monitor="0",
+                frameId=stored.frame_id,
+                source="stream",
+            )
+            if len(self._ring) == self._ring.maxlen:
+                self.stats["frames_dropped"] += 1
+            self._ring.append(frame)
+            self.stats["frames_captured"] += 1
+            self.stats["bytes_captured"] += len(payload)
+            self._captureMsTotal += captureMs
+        if callable(self._onFrame):
+            try:
+                self._onFrame(frame)
+            except Exception:  # noqa: BLE001 - 消费方失败不中断采集
+                with self._lock:
+                    self.stats["callback_failed"] += 1
+                return False
+        with self._lock:
+            self.stats["frames_delivered"] += 1
+        return True
+
+    def _run(self) -> None:
+        interval = 1.0 / self.fps
+        while not self._stopEvent.is_set():
+            if self._stopReason:
+                break
+            stop = _sessionStopReason(self.scope)
+            if stop:
+                with self._lock:
+                    self._stopReason = "paused" if stop == "paused" else stop
+                break
+            self._captureOne()
+            if self._stopEvent.wait(interval):
+                break
+        with self._lock:
+            self._running = False
+
+    def start(self) -> Dict[str, Any]:
+        with self._lock:
+            if self._running:
+                return {"started": False, "reason": "already_running"}
+            self._stopEvent.clear()
+            self._stopReason = ""
+            self._running = True
+            self._thread = threading.Thread(
+                target=self._run, name="neurova-stream-frame-producer", daemon=True
+            )
+            self._thread.start()
+            return {"started": True, "fps": self.fps}
+
+    def stop(self, reason: str = "stopped") -> Dict[str, Any]:
+        with self._lock:
+            if not self._stopReason:
+                self._stopReason = str(reason or "stopped")
+            self._stopEvent.set()
+            thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
+        with self._lock:
+            self._running = False
+            self._thread = None
+        return {"stopped": True, "reason": self._stopReason}
+
+    def latest(self) -> Any:
+        with self._lock:
+            return self._ring[-1] if self._ring else None
+
+    def statsSnapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            times = list(self._frameTimes)
+            observedFps = 0.0
+            if len(times) >= 2 and times[-1] > times[0]:
+                observedFps = (len(times) - 1) / (times[-1] - times[0])
+            last = self._ring[-1] if self._ring else None
+            lastMeta = None
+            if last is not None:
+                lastMeta = {
+                    "seq": last.seq,
+                    "ts": round(float(last.ts), 4),
+                    "width": last.width,
+                    "height": last.height,
+                    "mime": last.mime,
+                    "bytes": len(last.payload),
+                    "frame_id": getattr(last, "frameId", ""),
+                    "monitor": last.monitor,
+                }
+            captured = int(self.stats["frames_captured"])
+            return {
+                "running": bool(self._running),
+                "stop_reason": self._stopReason,
+                "fps_target": self.fps,
+                "fps_observed": round(observedFps, 2),
+                "ring_capacity": self.ringCapacity,
+                "ring_size": len(self._ring),
+                "max_gap_ms": round(self._maxGapMs, 2),
+                "avg_capture_ms": round(
+                    (self._captureMsTotal / captured) if captured else 0.0, 2
+                ),
+                "codec": "image/jpeg",
+                "frames_captured": captured,
+                "frames_delivered": int(self.stats["frames_delivered"]),
+                "frames_dropped": int(self.stats["frames_dropped"]),
+                "capture_failed": int(self.stats["capture_failed"]),
+                "callback_failed": int(self.stats["callback_failed"]),
+                "bytes_captured": int(self.stats["bytes_captured"]),
+                "last_frame": lastMeta,
+            }
