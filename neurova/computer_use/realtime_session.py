@@ -809,6 +809,7 @@ class RealtimeSession:
                     "second_layer": self.safety.secondLayerSnapshot(),
                     "auto_review": dict(self.safety.stats.get("auto_review") or {}),
                     "misalignment": dict(self.safety.stats.get("misalignment") or {}),
+                    "pending_reviews": self.safety.pendingReviews(),
                 },
                 "events": len(self._events),
             }

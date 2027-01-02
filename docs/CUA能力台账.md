@@ -964,6 +964,100 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
     散落 raw 前缀日志与对话历史无自动 TTL 已如实登记为剩余边界；`realtime.session.overlay`
     状态读面仍含 note 文本（R3 已登记）；生产部署应配置 `NEUROVA_MASTER_KEY`。
 
+- **R4 MCP host：受治理实时桌面 MCP 面（2027-01-02 第十批）**：
+  - **新 MCP 面**：新增 `neurova/mcp_realtime_desktop_server.py`（server name
+    `neurova-desktop-realtime`、version `1.0.0`），挂载 `/v1/mcp/desktop-realtime`
+    （`include_in_schema=False`、无尾斜杠 307 归一、挂载失败 `logger.error`）；ASGI 运输复用
+    agent-tools 同款（每请求新建 StreamableHTTPSessionManager，stateless + json_response，
+    GET 405、POST/DELETE 允许）。MCP 挂载装配（agent-tools、desktop-realtime、`/v1/mcp`
+    本体）整体迁入 `neurova/api/app_registry.py::mountMcpSurfaces(app, app_state)`，
+    `app.py` 只留一行调用，同时把 HEAD 已超基线的 app 尺寸棘轮（618 行 / create_app 221 行
+    vs 基线 614/218）收回到 579/181 行（`test_appSizeRatchet.py` 4 passed）。只读面
+    `mcp_agent_tools_server` 未动（live-verify 实测仍只有 `data_query`/`device_status`/
+    `knowledge_search`/`memory_search`/`team_list` 五个只读工具）。
+  - **工具集（五工具）**：`desktop_realtime_status`（只读）、`desktop_realtime_start`、
+    `desktop_realtime_stop`、`desktop_realtime_text`、`desktop_realtime_review`；注解
+    `readOnlyHint` 仅 status 为 True。写工具全部转交 `realtime_host` 单源
+    （start/stop/text/review），不另起实时会话实现；失败码与 REST 同义：
+    `unsupported_method` + `stream_disabled`、`realtime_provider_unavailable`、
+    `missing_params/no_media_requested`、`realtime_not_active`、
+    `missing_params/empty_text`、`review_expired_or_unknown`、`session_access_denied`。
+  - **治理**：鉴权复用 `mcp_ontology_server._resolveIdentity` 三通道（JWT / 服务令牌 /
+    API key，缺凭据 fail-closed 401），入口写一次请求身份通道（`set_request_user_id`），
+    登记进 `tests/unit/agent/test_requestUserIdEntryConsistency.py` 的 notATurnEntry。
+    会话作用域＝凭据租户 `_tenantOf(user)` + `session_id`，属主租户按
+    `resolveDepartmentByUserId(owner)` 解析，仅属主或同租户 admin 放行；会话不存在 /
+    非属主 / 跨租户同形 `session_access_denied`（不泄露存在性）。写面开关
+    `NEUROVA_MCP_DESKTOP_REALTIME` 默认关（`1/true/yes/on` 开）：写工具拒绝
+    `capability_disabled` 并点名开关，`desktop_realtime_status` 只读仍可用
+    （`write_enabled=False`）。风险动作仍经 `RealtimeSafetyStack`：`review_required`
+    恒停人工批准（第二层不豁免；发送 / 凭据 / 永久删除不豁免），批准只经
+    `desktop_realtime_review`，approver 取调用者身份。
+  - **状态脱敏与有界输出**：`status` 输出 state/lane/capability/overlay 摘要（marks 计数、
+    `note_digests` 仅 `text_len`/`text_sha256`、`summary` 无原文）/safety 计数与
+    `pending_reviews`（新增 `realtime_safety.pendingReviews()`，仅 review_id/tool/signals/
+    created_at/expires_in_ms，无参数原文无凭据）/hud/media_policy/retention/slo；递归去
+    密钥键 + `redactSensitiveText` + 复用 agent-tools 的 `_clipTexts/_boundedPayload`
+    三层截断。`realtime_session.status()["safety"]` 增 `pending_reviews`（同一事实源）。
+  - **审计**：写工具落 `desktop_audit`（`tool_name='realtime_mcp'`），evidence 只记
+    action/code/reason/detail 摘要/review_id/approver/text_chars/stopped/state，无原文无
+    密钥；safety/overlay 审计沿用既有行。
+  - **live-verify（2027-01-02，真 `create_app()` + uvicorn、隔离数据根 + 临时端口 +
+    bootstrap admin 登录、本地假 OpenAI Realtime WS 服务、真 HTTP MCP JSON-RPC
+    initialize/tools/list/tools/call；场景 A 纯文字会话 `enable_audio=false`/
+    `enable_frames=false`，不占麦克风/不采连续帧；清宿主代理 `NO_PROXY=127.0.0.1,localhost`）**：
+    ```text
+    PASS unauth_401 status=401
+    PASS no_slash_307 status=307 location=/v1/mcp/desktop-realtime/
+    PASS service_token_tools_list count=5 names=['desktop_realtime_review', 'desktop_realtime_start', 'desktop_realtime_status', 'desktop_realtime_stop', 'desktop_realtime_text'] status_readOnly=True write_readOnly=False
+    PASS read_only_face_untouched count=5 names=['data_query', 'device_status', 'knowledge_search', 'memory_search', 'team_list']
+    PASS login 200 session_created session_id=dc3b696b admin_id=1
+    PASS access_control non_owner_code=session_access_denied cross_tenant_code=session_access_denied same_as_unknown=True
+    PASS start state=active lane_available=True write_enabled=True ws_session_update=True initial_text_ws=True no_api_key=True
+    PASS pump_after_start overlay_rev=1 notes=1 note_len=33 note_redacted=True hud_present=True capability_present=True
+    PASS review_required pending=1 tool=computer_type review_required_count=1 no_raw_action_text=True
+    PASS review_approved approver=1 pending_after=0 auto_review_approved=1 unknown_review_code=review_expired_or_unknown
+    PASS text_sent empty_code=missing_params/empty_text provider_ok=True ws_item_creates=3
+    PASS overlay_cleared revision=2 notes=0 summary=实时覆盖层已清除（rev 2）
+    PASS stop stopped=True state=stopped status_active=False second_stop_stopped=False ws_connections_active=0
+    PASS audit_readable realtime_mcp_rows=7 actions=['review', 'start', 'stop', 'text'] safety_rows=1 overlay_rows=2 no_raw_no_secret=True
+    PASS no_secret_or_raw_responses_data_log responses=11 disk_hits=0 log_hits=0 backend_error_lines=0
+    PASS stream_disabled code=unsupported_method reason=stream_disabled names_env=NEUROVA_CU_STREAM no_api_key=True
+    PASS default_switch_off status_ok=True write_enabled=False start_code=capability_disabled names_env=NEUROVA_MCP_DESKTOP_REALTIME
+    LIVE_VERIFY_OK
+    ```
+    （命令：清宿主代理后 `.venv/Scripts/python.exe C:/Users/xccoo/.capy/work/scratch/r4_mcp_realtime_live_verify.py`，
+    29.5s；场景 B 真后端 `NEUROVA_CU_STREAM=off`；场景 C 真后端未设
+    `NEUROVA_MCP_DESKTOP_REALTIME`。后端日志
+    `Desktop realtime MCP server mounted at /v1/mcp/desktop-realtime` 在，`[ERROR]` 与
+    密钥/原文命中均为 0。）
+  - **测试**：新增 `tests/unit/api/test_mcp_realtime_desktop_server.py`（21 项）。红灯
+    （实现前）：`3 failed, 29 warnings, 18 errors in 11.80s`（3 failed 为 TestAppMount
+    三项；18 errors 为 `ModuleNotFoundError: neurova.mcp_realtime_desktop_server`）。
+    绿灯：新文件 21 passed；实时 9 文件基线 98 passed，加新测试 10 文件 119 passed；
+    `tests/unit/computer_use` 全量 `3 failed, 2003 passed, 2 skipped`（与基线失败集合
+    逐行一致、零新增：`test_browser_context_isolation.py::TestArtifactOwnership::test_downloadStemCarriesOwnerAndUniqueSuffix`、
+    `test_desktop_key_paste_drag.py::TestRegistration::test_param_whitelists`、
+    `test_route_vocabulary_is_single_source.py::TestNoSecondChannelVocabulary::test_banned_synonyms_absent[control_mode.py]`）；
+    教义/路径/审计/清单/台账守卫 6 文件 `122 passed, 1 skipped`；API 路由候选 5 文件
+    25 passed；`test_appSizeRatchet.py` 4 passed；ruff 改动文件 `All checks passed!`。
+    OpenAPI 快照重生成（`routeCount` 109→111、paths 1223 不变，
+    `scripts/check_openapi_snapshot.py` 一致）；`docs/02-api/api_inventory.md` 重生成
+    （+`/v1/mcp/desktop-realtime`，前缀 103→104）；`scripts/ci/architecture_policy.yaml`
+    增 `mcp_realtime_desktop_server` 分类。
+  - **如实边界**：架构策略守卫 `tests/unit/api/test_architecture_policy_guard.py` 当前仍红
+    （`scripts/ci/architecture_check.py --root neurova`：`模块 99 | 边 9 | 文件 1656 | 违规 6`），
+    6 条均为并行会话已提交文件的存量违规（`attachment_handles` 未分类、
+    `agent/chat_pipeline.py 351 > 348`、`knowledge/foundation/knowledge_facts.py 3368 > 3227`、
+    `knowledge/repository.py 3184 > 3052`、`llm/provider_manager.py 3076 > 3000`、
+    `tool_layers/computer_tools.py 3100 > 3000`），改动前后违规集合一致、本任务零新增，
+    未改并行会话文件或基线；本模块已登记分类。MCP 写面默认关、默认关时 status 只读仍
+    可用；status 的 `note_digests` 只给长度与 sha256 不给原文（`realtime.session.overlay`
+    REST 读面仍含 note 文本为 R3 已登记边界）；live-verify 的 provider 为本地假 OpenAI
+    Realtime WS 夹具（非真实付费实时模型），场景 A 为纯文字会话不覆盖音频/连续帧链路；
+    MCP 协议层为 stateless 每请求新建会话管理器，工具调用不依赖 MCP 会话状态；会话作用域
+    按 `session_id` 查本进程会话表（与 REST 同一边界，跨进程/多副本未做共享）。
+
 ## 收口记录（2026-12-20）
 
 - 前端覆盖层：`NeurUI/src/composables/useComputerPanel.ts` 新增 `parseOverlayPayload`

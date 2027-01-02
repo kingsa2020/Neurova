@@ -79,7 +79,7 @@
 
 > `NeurUI/src/api/index.ts` 是 axios 实例与鉴权拦截器，`NeurUI/src/api/auth.ts` / `NeurUI/src/api/neuron.ts` 是模块目录之外的单文件客户端，三者不属本表模块口径。
 
-## 二、后端挂载前缀（103 条）
+## 二、后端挂载前缀（104 条）
 
 | 端点模块 | 挂载前缀 |
 |------|------|
@@ -186,6 +186,7 @@
 | `neurova/api/endpoints/workspace_files.py` | `/api/v1/workspace` |
 | `builtins.py` | `/v1/mcp` |
 | `builtins.py` | `/v1/mcp/agent-tools` |
+| `builtins.py` | `/v1/mcp/desktop-realtime` |
 
 ## 三、差集（断点以显式名单暴露，不用「大致一致」带过）
 
@@ -199,7 +200,7 @@
 
 **未挂载路由模块**（全仓定义了路由、装配后却不在路由表里 —— 运行时不提供服务）：无
 
-**后端已注册、前端无模块直连的挂载点**（内部/平台面，通常由控制台或 SDK 消费）：`/api/acp`, `/api/coordination`, `/api/neuron`, `/api/v1/agent-communication`, `/api/v1/agent-enhancement`, `/api/v1/artifacts`, `/api/v1/auth`, `/api/v1/auth/2fa`, `/api/v1/auth/oidc`, `/api/v1/backups`, `/api/v1/builder`, `/api/v1/chat`, `/api/v1/computers`, `/api/v1/diagnostics`, `/api/v1/image`, `/api/v1/knowledge-integration`, `/api/v1/knowledge/categories`, `/api/v1/logs`, `/api/v1/logs-api`, `/api/v1/mcp`, `/api/v1/memory-assets`, `/api/v1/memory-proxy`, `/api/v1/mobile/push`, `/api/v1/openplatform`, `/api/v1/phase3`, `/api/v1/plugins`, `/api/v1/runtime`, `/api/v1/shared-config`, `/api/v1/skill-versions`, `/api/v1/skills`, `/api/v1/swarm-queue`, `/api/v1/synonyms`, `/api/v1/workspace`, `/v1/mcp`, `/v1/mcp/agent-tools`
+**后端已注册、前端无模块直连的挂载点**（内部/平台面，通常由控制台或 SDK 消费）：`/api/acp`, `/api/coordination`, `/api/neuron`, `/api/v1/agent-communication`, `/api/v1/agent-enhancement`, `/api/v1/artifacts`, `/api/v1/auth`, `/api/v1/auth/2fa`, `/api/v1/auth/oidc`, `/api/v1/backups`, `/api/v1/builder`, `/api/v1/chat`, `/api/v1/computers`, `/api/v1/diagnostics`, `/api/v1/image`, `/api/v1/knowledge-integration`, `/api/v1/knowledge/categories`, `/api/v1/logs`, `/api/v1/logs-api`, `/api/v1/mcp`, `/api/v1/memory-assets`, `/api/v1/memory-proxy`, `/api/v1/mobile/push`, `/api/v1/openplatform`, `/api/v1/phase3`, `/api/v1/plugins`, `/api/v1/runtime`, `/api/v1/shared-config`, `/api/v1/skill-versions`, `/api/v1/skills`, `/api/v1/swarm-queue`, `/api/v1/synonyms`, `/api/v1/workspace`, `/v1/mcp`, `/v1/mcp/agent-tools`, `/v1/mcp/desktop-realtime`
 
 
 ## 四、前端调用 ↔ 后端注册 差集

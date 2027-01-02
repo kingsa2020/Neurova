@@ -113,6 +113,7 @@ layers:
     - mem_core
     - mcp_ontology_server
     - mcp_agent_tools_server  # 2026-11-20 批入册：agent 工具 MCP 服务面（import mcp_ontology_server，同层）
+    - mcp_realtime_desktop_server  # 2027-01-02 批入册：受治理实时桌面 MCP 服务面（import mcp_ontology_server/mcp_agent_tools_server，同层）
     - router
   # L3 交付面：HTTP API、管理台、渠道接入与对外工作室。
   L3_delivery:

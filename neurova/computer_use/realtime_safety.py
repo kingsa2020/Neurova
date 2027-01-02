@@ -386,6 +386,26 @@ class RealtimeSafetyStack:
             "last_stage": str(bucket.get("last_stage") or ""),
         }
 
+    def pendingReviews(self) -> List[Dict[str, Any]]:
+        """待人工批准的评审单摘要（无动作参数原文/无凭据；供状态读面与 MCP 宿主取 review_id）。"""
+        now = float(self._clock())
+        with self._lock:
+            self._purgeReviewsLocked()
+            rows: List[Dict[str, Any]] = []
+            for rid, entry in self._reviews.items():
+                if entry.get("approved"):
+                    continue
+                rows.append({
+                    "review_id": str(rid),
+                    "tool": str(entry.get("tool") or ""),
+                    "signals": list(entry.get("signals") or []),
+                    "created_at": float(entry.get("created_at") or 0.0),
+                    "expires_in_ms": max(
+                        0, int((float(entry.get("expires_at") or 0.0) - now) * 1000.0)
+                    ),
+                })
+        return rows
+
     def approveReview(
         self, reviewId: str, *, approver: str = "local_user"
     ) -> Dict[str, Any]:

@@ -93427,7 +93427,7 @@
       }
     }
   },
-  "routeCount": 109,
+  "routeCount": 111,
   "websocketPaths": [
     "/api/v1/audio/asr/stream",
     "/api/v1/console/ws/{client_id}",

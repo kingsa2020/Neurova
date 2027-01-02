@@ -376,3 +376,58 @@ def _add_health_routes(app: FastAPI, app_state: AppState) -> None:
             "version": "1.0.0",
             "timestamp": time.time(),
         }
+
+
+def mountMcpSurfaces(app: FastAPI, app_state: AppState) -> None:
+    """挂载 MCP 服务面（agent-tools 只读面 / 实时桌面受治理面 / 本体面）。
+
+    挂载顺序约定：Starlette Mount 前缀先注册先命中，必须先挂深路径
+    `/v1/mcp/agent-tools`、`/v1/mcp/desktop-realtime`，再挂 `/v1/mcp` 本体，否则
+    深路径会被本体 Mount 吞掉后在其子应用里 404。Mount 前缀正则带尾斜杠，无尾斜杠
+    写法会被 `/v1/mcp` 本体先截走，故每个深路径补一条同路径 307 归一路由（处理函数
+    不写返回注解，避免 FastAPI openapi 生成期解析到局部导入的 ForwardRef；307 归一
+    与 Mount 同路径不进入 OpenAPI schema，否则自动生成重复 Operation ID）。挂载失败
+    不阻断启动但必须出声（静默跳过等于静撤开放面）。
+    """
+    from fastapi.responses import RedirectResponse
+
+    try:
+        from neurova.mcp_agent_tools_server import build_agent_tools_mcp_asgi
+
+        @app.api_route("/v1/mcp/agent-tools", methods=["GET", "POST", "DELETE"],
+                       include_in_schema=False)
+        async def _agentToolsMcpSlashRedirect():
+            return RedirectResponse(url="/v1/mcp/agent-tools/", status_code=307)
+
+        app.mount("/v1/mcp/agent-tools", build_agent_tools_mcp_asgi())
+        logger.info("Agent tools MCP server mounted at /v1/mcp/agent-tools")
+    except Exception as _atMountErr:  # noqa: BLE001
+        logger.error("外部代理工具 MCP server 挂载异常（MCP 面将不可用）: %s", _atMountErr)
+
+    try:
+        from neurova.mcp_realtime_desktop_server import (
+            build_realtime_desktop_mcp_asgi,
+        )
+
+        @app.api_route("/v1/mcp/desktop-realtime", methods=["GET", "POST", "DELETE"],
+                       include_in_schema=False)
+        async def _desktopRealtimeMcpSlashRedirect():
+            return RedirectResponse(url="/v1/mcp/desktop-realtime/", status_code=307)
+
+        app.mount("/v1/mcp/desktop-realtime", build_realtime_desktop_mcp_asgi())
+        logger.info("Desktop realtime MCP server mounted at /v1/mcp/desktop-realtime")
+    except Exception as _drMountErr:  # noqa: BLE001
+        logger.error("实时桌面 MCP server 挂载异常（MCP 面将不可用）: %s", _drMountErr)
+
+    try:
+        from neurova.mcp_ontology_server import build_ontology_mcp_asgi
+
+        _mcp_asgi, _mcp_lifespan = build_ontology_mcp_asgi()
+        app.mount("/v1/mcp", _mcp_asgi)
+        app_state.ontology_mcp_lifespan = _mcp_lifespan
+        app_state.ontology_mcp_asgi = _mcp_asgi
+        logger.info("Ontology MCP server mounted at /v1/mcp")
+    except Exception as _mcpMountErr:  # noqa: BLE001
+        logger.error("本体 MCP server 挂载异常（MCP 面将不可用）: %s", _mcpMountErr)
+        app_state.ontology_mcp_lifespan = None
+        app_state.ontology_mcp_asgi = None
