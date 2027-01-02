@@ -694,6 +694,32 @@ class TestWindowsRealtimeRuntime:
         rw.resetRuntimesForTest()
 
     @pytest.mark.asyncio
+    async def testRuntimePumpOnceDispatchesProviderAction(self):
+        from neurova.computer_use import realtime_session as rs
+        from neurova.computer_use import realtime_windows as rw
+        from neurova.computer_use.scoped_state import SessionScope
+
+        rw.resetRuntimesForTest()
+        calls = []
+
+        async def dispatcher(tool, params):
+            calls.append((tool, params))
+            return {"success": True}
+
+        provider = rs.LocalDuplexProvider()
+        runtime = rw.WindowsRealtimeRuntime(
+            SessionScope("t1", "s-pump"), provider=provider,
+            actionDispatcher=dispatcher, enableFrames=False, enableAudio=False,
+        )
+        runtime.start()
+        provider.queueAction("computer_type", {"text": "pump"})
+        out = await runtime.pumpOnce()
+        assert calls == [("computer_type", {"text": "pump"})]
+        assert out["actions"] and out["actions"][0]["dispatched"] is True
+        runtime.stop("done")
+        rw.resetRuntimesForTest()
+
+    @pytest.mark.asyncio
     async def testRuntimeVoiceAudioStopContinueThroughTranscriber(self):
         from neurova.computer_use import realtime_windows as rw
         from neurova.computer_use.scoped_state import SessionScope

@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 import threading
 from typing import Any, Callable, Dict, Optional
@@ -191,6 +192,22 @@ class WindowsRealtimeRuntime:
         outcome = await self.session.handleVoiceTranscript(text, final=final)
         self._ensureProducerForActive()
         return outcome
+
+    async def pumpOnce(self) -> Dict[str, Any]:
+        """驱动一次 provider 下行泵送（真实时 WS 适配器需循环调用）。"""
+        return await self.session.step()
+
+    async def pumpLoop(self, *, intervalSeconds: float = 0.01) -> None:
+        """持续泵送 provider 下行事件直到会话停止（可被 CancelledError 停止）。"""
+        interval = max(0.001, float(intervalSeconds or 0.01))
+        while self.session.state() in ("active", "paused"):
+            try:
+                await self.session.step()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - 单次泵送失败不终止循环
+                pass
+            await asyncio.sleep(interval)
 
     def status(self) -> Dict[str, Any]:
         with self._lock:

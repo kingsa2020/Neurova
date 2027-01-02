@@ -391,10 +391,19 @@ def modelCapabilityFacts(
             evidence["vision"] = capabilitiesSource
         evidence["capabilities"] = capabilitiesSource
 
+    nestedMeta = meta.get("metadata") if isinstance(meta.get("metadata"), dict) else {}
+    nestedApi = nestedMeta.get("api") if isinstance(nestedMeta.get("api"), dict) else {}
+    liveApi = nestedApi.get("live") if isinstance(nestedApi.get("live"), dict) else None
+    recommendedApi = str(
+        meta.get("recommended_api") or nestedMeta.get("recommended_api") or ""
+    ).strip().lower()
     realtime = (
         meta.get("realtime") is True
         or meta.get("realtime_protocol") is True
         or "realtime" in _capabilityNames(rawCaps)
+        or str(nestedMeta.get("type") or "").strip().lower() == "realtime"
+        or recommendedApi == "live"
+        or isinstance(liveApi, dict)
     )
     evidence["realtime"] = "metadata" if realtime else "none"
 

@@ -397,6 +397,44 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
   麦克风说“停”）；Web 前端覆盖层渲染仍只消费既有 `computer_action.payload.overlay` 四形状
   （实时 `overlay` 的 note/clear 前端渲染与 WS 推送留 R3）；显式本地录制未实现（默认且当前
   仅 memory_only）；macOS/Linux 仍留接口未落。
+- **真实时 provider 适配层与对照基准（2027-01-02 第二批）**：
+  - `llm/model_facts.py` 的 `realtime` 事实扩展识别嵌套 `metadata.type == "realtime"` /
+    `recommended_api == "live"` / `api.live`（仍不把 audio/video 理解位当实时）；据此本机既有
+    `opencode` provider 的 `gpt-live-1` / `gpt-live-1.1` 被正确识别为实时模型。
+  - `computer_use/realtime_providers.py`：`OpenAIRealtimeWSProvider`（真实 WebSocket 协议：
+    `session.update` / `session.input_video.frame` / `input_audio_buffer.append` /
+    `conversation.item.create` 文本与 `function_call_output` / `response.create` /
+    `response.cancel`；下行解析文本增量、音频增量、用户转写、函数调用与 `computer.overlay`；
+    `pump()` 交 RealtimeSession 既有派发/AS-1..7 安全门/overlay 单源；统计不含密钥）；
+    `resolveRealtimeProviderConfig` / `createRealtimeProvider`（env
+    `NEUROVA_REALTIME_WS_URL|BASE_URL|MODEL|API_KEY` 显式覆盖优先，其次读既有 provider 配置；
+    WebRTC-only 模型如实拒绝 `webrtc_transport_not_implemented` 不伪连接）。
+  - `computer_use/realtime_benchmark.py`：`runTurnBasedBenchmark`（真 ToolExecutor 回合式基线，
+    可注入每步模型延迟）/ `runRealtimeBenchmark`（实时回路 + provider 泵送 + 帧流读数）/
+    `compareBenchmarkReports`（耗时加速比安全除零 + 任务完成一致性）；`RealtimeSession` 增
+    `action_started` 事件使首动作时延与动作执行时延分离；`WindowsRealtimeRuntime` 增
+    `pumpOnce`/`pumpLoop` 供真实 WS provider 下行驱动。
+  - **真实 provider 阻塞事实（2027-01-02 实测）**：本机唯一声明的实时模型是 OpenCode 的
+    `gpt-live-1/1.1`（`api.live.base_url=https://opencode.ai/inference/openai/v1`，
+    `recommended_api=live`，仅 WebRTC 传输）；`POST .../live/sessions` 实测返回
+    **402 insufficient_funds**（工作区余额为空），且 `gpt-live` 走 WebRTC `/live/sessions`
+    + `oai-events` DataChannel 而非 WebSocket，`createRealtimeProvider` 诚实返回
+    `webrtc_transport_not_implemented`；OpenCode 免费聊天模型实测 429
+    `FreeUsageLimitError`；本机未配置 OpenAI/Gemini/xAI/DashScope 实时 key。
+    → 真实原生实时模型的延迟/任务对照**尚不可跑**，需用户决策：给 OpenCode 工作区充值并落地
+    WebRTC 传输，或提供 OpenAI Realtime-compatible WS / Gemini Live key（`NEUROVA_REALTIME_*`
+    已可直接接入）。
+  - **对照基准 live-verify（本地 OpenAI Realtime-compatible WS 服务 + 真 Notepad + 真
+    ToolExecutor + 连续帧/音频，3 次中位，无真实模型延迟，仅传输/夹具基线）**：回合式
+    total 1061ms / first_action 0.001ms；实时回路 total 1162ms（+~101ms 协议/帧音频开销）/
+    first_action 21ms；task_completion_parity=true（两侧均真 Notepad 键入成功）；实时窗口
+    帧 delta 7、max_gap 188ms，音频 delta 57、max_gap 63ms，safety_block p50 2.7ms。
+    该数字不得表述为真实模型加速比，真实模型延迟对照留待上述 provider 接通后重跑。
+- 测试新增：`tests/unit/computer_use/test_realtime_provider_ws.py`（8 项：嵌套实时元数据识别、
+  WS 握手/会话更新、帧/音频/文本协议、函数调用派发与 tool output 回执、语音/音频/overlay/
+  出口安全、用户转写停继续、错误/断线如实态、配置解析与 WebRTC 诚实拒绝）、
+  `tests/unit/computer_use/test_realtime_benchmark.py`（3 项：回合式/实时回路指标与安全对比），
+  以及 `test_realtime_session.py` 增运行时 `pumpOnce` 断言（共 25 项）。
 - 测试：`tests/unit/computer_use/test_realtime_session.py`（24 项：能力门、状态机、假 duplex
   往返、环形背压与不落盘、TTS/ASR 繁简短命令、降停/恢复/接管拒绝、AS-1..7 与评审暂停、
   second layer/pre-response、overlay 生命周期、连续帧源、音频块/设备探针、Windows 运行时装配）。

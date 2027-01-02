@@ -1069,6 +1069,7 @@ class RealtimeSession:
                 self._slo.record("first_action_ms", firstMs)
             self._actionStartAt = now
         self._slo.recordActionDispatched()
+        self._emit("action_started", {"tool": toolName, "source": source})
         task = asyncio.current_task()
         if task is not None:
             with self._lock:
