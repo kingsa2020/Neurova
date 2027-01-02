@@ -14,8 +14,8 @@ Neurova 是一个功能完整的 AI Agent 框架，核心特点是为每个 Agen
 | 测试文件数 | 以仓库根 `find tests -name 'test_*.py'` 实测为准 |
 | 前端页面组件 | 以 `NeurUI/src/pages/` 下 `*.vue` 当次盘点为准 |
 | API 端点模块 | 由真实 `create_app().openapi()` 生成，见下方读数 |
-| 通信渠道 | 14 种 |
-| 版本 | 1.0.1-beta3（`neurova/__init__.py` 的 `__version__`；代码内架构自称 CogArch 1.0.0） |
+| 通信渠道 | <!-- FACT:channels_zh -->19 种渠道类型 / 16 个适配器实现<!-- /FACT --> |
+| 版本 | <!-- FACT:version -->1.0.1-beta3<!-- /FACT -->（`neurova/__init__.py` 的 `__version__`；生成命令：`python scripts/ci/docs_facts_check.py --write`；代码内架构自称 CogArch 1.0.0） |
 
 <!-- API-FACTS:BEGIN -->
 > **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1223 条；HTTP 操作 1430 个（DELETE 88 / GET 652 / PATCH 2 / POST 583 / PUT 105）。
@@ -36,25 +36,27 @@ Agent 类是系统的心脏，通过深度模块化模式逐步拆分。
 > Phase 0（尺寸棘轮 + 公开契约快照守卫，常驻 CI）与 Phase 1（轮次状态
 > 门面 `neurova/agent/turn_state.py`）已完成；目标 ≤900 行/类 ≤400 行。
 
-当前实测（核对基准 2026-11-19）：**agent_core.py 2044 行；Agent 类（第 966 行
-`class Agent:` 起至文件尾）1079 行 / 55 方法**（口径：`wc -l neurova/agent_core.py`；
+当前实测（生成物；事实源 `neurova/agent_core.py`，生成命令 `python scripts/ci/docs_facts_check.py --write`）：**agent_core.py <!-- FACT:agent_core_lines -->2041<!-- /FACT --> 行；Agent 类（第 <!-- FACT:agent_class_line -->987<!-- /FACT --> 行
+`class Agent:` 起至文件尾）<!-- FACT:agent_class_lines -->1055<!-- /FACT --> 行 / <!-- FACT:agent_methods -->55<!-- /FACT --> 方法**（口径：按行数实测文件总行数；
 方法数按类体内 4 空格缩进的 `def` / `async def` 计；棘轮基线
 `tests/unit/agent/agent_core_size_baseline.json` 只降不升）。
 
 ```
-Agent (2044 行文件, 类 1079 行/55 方法，拆分中)
+Agent (拆分中；规模读数见上文生成值)
 ├── TurnState (agent/turn_state.py)    — 轮次级状态门面 (Phase 1)
 ├── MemCore (mem_core.py)              — 记忆检索/保存/温度管理
-├── ContextOrchestrator (orchestrator.py, 332 行) — 上下文 façade + 领域 mixin
+├── ContextOrchestrator (orchestrator.py) — 上下文 façade + 领域 mixin
 ├── ToolExecutor (tool_executor.py)    — 工具调用解析/执行/后处理钩子
-├── ChatPipeline (chat_pipeline.py, 346 行) — 对话流程 façade + 领域 mixin
-├── PostChatPipeline (423 行)          — 后处理 façade + 领域 mixin
+├── ChatPipeline (chat_pipeline.py) — 对话流程 façade + 领域 mixin
+├── PostChatPipeline                    — 后处理 façade + 领域 mixin
 └── LLMRouter (llm/llm_router.py)     — 多模态自适应路由
 ```
 
+> 管线行数（生成物）：`neurova/context/orchestrator.py` <!-- FACT:orchestrator_lines -->332<!-- /FACT --> 行；`neurova/agent/chat_pipeline.py` <!-- FACT:chat_pipeline_lines -->351<!-- /FACT --> 行；`neurova/post_chat_pipeline.py` <!-- FACT:post_chat_pipeline_lines -->422<!-- /FACT --> 行。
+
 **设计模式**: 所有深度模块通过 `agent_ref` 访问 Agent 属性，不反向导入 Agent，无循环依赖。
 
-### ChatPipeline 对话管线 (`neurova/agent/chat_pipeline.py`, 346 行，核对基准 2026-11-29)
+### ChatPipeline 对话管线 (`neurova/agent/chat_pipeline.py`；行数见上文生成读数)
 
 公共 façade 保留构造、`execute`、步骤编排与状态；附件、压缩、preflight/tooling、检索/知识、LLM/流式、落盘和生命周期分别由 `chat_*.py` 领域 mixin 承担。从 `Agent.chat()` 提取的 6 步管线：
 
@@ -194,7 +196,7 @@ Agent (2044 行文件, 类 1079 行/55 方法，拆分中)
 
 ### 多通道通信 (`neurova/channels/`)
 
-支持 14 种平台接入：飞书、钉钉、企业微信、微信、Telegram、Discord、QQ、MQTT、WebSocket、SIP、Webhook、移动设备（QR码配对）
+支持 <!-- FACT:channels_zh -->19 种渠道类型 / 16 个适配器实现<!-- /FACT -->；渠道类型以 `neurova/channels/models.py` 的 `MessageChannel` 枚举为单一事实源，适配器实现以 `neurova/channels/` 中继承 `ChannelAdapter` 的类为准（生成命令：`python scripts/ci/docs_facts_check.py --write`）。
 
 ### 前端 (`NeurUI/`)
 
@@ -215,7 +217,7 @@ Vue 3 + TypeScript + Vite + Pinia + Ant Design Vue（页面组件数以 `NeurUI/
 ```
                     ┌──────────────┐
                     │  Agent Class │
-                    │  (2044 行)   │
+                    │ (生成读数)  │
                     └──────┬───────┘
                            │ delegates
         ┌──────────────────┼──────────────────┐

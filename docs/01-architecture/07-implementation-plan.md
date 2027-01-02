@@ -44,7 +44,7 @@ neurova/
 │   │       ├── ollama_provider.py
 │   │       ├── openrouter_provider.py
 │   │       └── litellm_provider.py
-│   ├── channels/                 # 通信渠道 (14 种)
+│   ├── channels/                 # 通信渠道
 │   │   ├── base.py               # 渠道适配器基类
 │   │   ├── manager.py            # 渠道管理器
 │   │   ├── feishu.py             # 飞书适配器

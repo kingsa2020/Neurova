@@ -28,28 +28,32 @@
 | 国际化 | `docs/03-user-guide/i18n/` | 多语言事实源 |
 | 产品/品牌 | `docs/03-user-guide/PRODUCT_GUIDE.md` / `docs/03-user-guide/NEUROVA_BRAND.md` | 对外信息事实源 |
 | 鸿蒙端 | `HARMONYOS_*.md` | Mobile/harmony 端事实源 |
+| 发布与回滚 | [`docs/operations/release-rollback.md`](operations/release-rollback.md) | 回滚步骤、数据兼容校验与验证命令；发布说明模板 [`docs/operations/release-notes-template.md`](operations/release-notes-template.md)，发布说明目录 [`docs/releases/README.md`](releases/README.md) |
 
 <!-- API-FACTS:BEGIN -->
 > **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1223 条；HTTP 操作 1430 个（DELETE 88 / GET 652 / PATCH 2 / POST 583 / PUT 105）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 
-## 2. 文档真实分布（实测，2026-08-23）
+## 2. 文档真实分布（当前计数为生成物；2026-08-23 搬迁前快照仅作历史对照）
 
-> **口径说明（2026-09-21）**：本节及 2.1/2.2 是**搬迁前**的实测快照，正文按当时实况逐字保留；
-> 其中的旧目录路径（`docs/dev_progress/`、`docs/memory/`、`docs/reports/` 等）今天已按编号分层归位，
-> 当前归属一律以第 1 节表为准。保留原文是为了让重排前后可对照，不是当下导航。
+<!-- DOCS-FACTS:BEGIN -->
+> **文档计数（生成物）**：全仓 Markdown 文档 372 篇，其中 `docs/` 348 篇（`docs/` 根目录 15 篇，子目录 333 篇）。
+> 事实源：仓库跟踪的 `*.md` 文件（`git ls-files`）；生成命令：`python scripts/ci/docs_facts_check.py --write`。
+<!-- DOCS-FACTS:END -->
 
-> 说明：扫描时混入的 `.venv/`(102)、(22)、`flow-kb-sdk/`(18) 等是**虚拟环境/第三方工具缓存**，
-> 不属于项目文档，已排除。真实项目 markdown 约 **377 篇**，其中 `docs/` 占 **297 篇**。
+> **口径说明（2027-01-02）**：当前文档计数以本节顶部 `DOCS-FACTS` 生成区为准（CI `--check` 拦截漂移）。
+> 下面 2.1/2.2 与表格是**搬迁前**的实测快照，正文按当时实况保留；旧目录路径（`docs/dev_progress/`、`docs/memory/`、`docs/reports/` 等）今天已按编号分层归位，当前归属一律以第 1 节表为准。保留原文是为了让重排前后可对照，不是当下导航。
 
-| 位置 | 数量 | 性质 | 处置 |
+> 说明：扫描时混入的 `.venv/`(102)、(22)、`flow-kb-sdk/`(18) 等是**虚拟环境/第三方工具缓存**，不属于项目文档，已排除；当前篇数以上方生成区为准，下表数字为 2026-08-23 快照。
+
+| 位置 | 数量（2026-08-23 快照） | 性质 | 处置 |
 |------|------|------|------|
 | `docs/`（13 子目录 + 139 扁平文件） | 297 | **主文档库** | 单一事实源承载地，扁平文件需归类 |
 | 根目录 `.md`（`CONTEXT.md`/`AGENTS.md`/`README.md`/`CHANGELOG.md` 等） | 52 | 项目入口 + 报告 | 入口保留，报告类下沉到 `docs/reports` |
 | `tests/` `i18n/` `other/` 等其他项目目录 | ≤20 | 专题/测试文档 | 按领域归集到 `docs/` |
 
-**核心问题不是"合并 296 篇"，而是：`docs/` 有 139 个文件直接平铺在根（零层级），
+**核心问题不是"合并旧文档"，而是：`docs/` 有 139 个文件直接平铺在根（零层级），
 且存在记忆升级 6 篇、竞品对标 16 篇、grilling 评审 10 篇等明显冗余簇。**
 正确做法是**按主题移入已有子目录**（而非物理拼接成一个大文件，那会摧毁可检索性）。
 
@@ -283,4 +287,4 @@
 5. 本索引由人工/脚本在每次文档变更时同步更新；[`docs/INDEX.md`](INDEX.md) 是文档体系的唯一导航事实源。
 
 ---
-最后更新：2026-11-19（本轮修订索引指向与登记；第 2 节文档总数沿用 2026-08-23 快照口径） ｜ 文档总数：约 296 篇（含 `docs/` 子目录，2026-08-23 实测）
+最后更新：2027-01-02（本轮修订索引指向与登记；文档计数见第 2 节 `DOCS-FACTS` 生成区，不再手抄）

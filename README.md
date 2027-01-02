@@ -22,7 +22,7 @@ English | [简体中文](README_zh-CN.md)
 
 ---
 
-**Neurova** is a self-hosted AI agent platform licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Create your own agents — with a name, a personality, persistent memory, and constitutional guardrails — and reach them from the Web UI, a CLI REPL, native mobile apps (HarmonyOS / Android), or 14 messaging channels (Telegram, Discord, Feishu/Lark, DingTalk, WeCom, QQ, MQTT, SIP, webhooks…).
+**Neurova** is a self-hosted AI agent platform licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Create your own agents — with a name, a personality, persistent memory, and constitutional guardrails — and reach them from the Web UI, a CLI REPL, native mobile apps (HarmonyOS / Android), or <!-- FACT:channels_en -->19 channel types (16 adapter implementations)<!-- /FACT --> including Telegram, Discord, Feishu/Lark, DingTalk, WeCom, QQ, MQTT, SIP, and webhooks.
 
 - **Backend**: Python 3.10+ / FastAPI / SQLite (FTS5) — no external database required
 - **Embeddings**: local ONNX (bge-small-zh-v1.5), auto-degrading to TF-IDF / fastembed / FAISS by environment
@@ -41,7 +41,7 @@ English | [简体中文](README_zh-CN.md)
 | **Stack** | Python + FastAPI + SQLite (FTS5, no external DB) · Vue 3 |
 | **Run** | `docker compose up -d` → API on `127.0.0.1:9527` (Web UI: see [Quick start](#quick-start)) |
 | **License** | [MIT + NO CLAUDE (MITNC-1.0)](LICENSE) |
-| **Status** | v1.0.1-beta3 · backend/frontend test counts read from live test runs · CI coverage gate |
+| **Status** | v<!-- FACT:version -->1.0.1-beta3<!-- /FACT --> · backend/frontend test counts read from live test runs · CI coverage gate |
 | **Honest gaps** | Docs are Chinese-first · several subsystems are off by default · the Docker image ships the **backend only** |
 
 <!-- DEMO:GIF
@@ -592,7 +592,7 @@ Neurova/
 │   ├── computer_use/            # computer use + browser automation
 │   ├── evolution/               # RSI ratchet self-improvement
 │   ├── context/                 # living context pool
-│   ├── channels/                # 14 messaging channels
+│   ├── channels/                # messaging channels (generated counts in docs/CONTEXT.md)
 │   └── ...                      # auth, security, skills, tts/asr, media…
 ├── NeurUI/                      # frontend (Vue 3 + TS, 11 locales)
 ├── tests/                       # backend tests
@@ -608,7 +608,7 @@ Neurova/
 
 ## Where this is
 
-Solo-built since 2026-05, now v1.0.1-beta3 (2026-12-24). Backend pytest and
+Solo-built since 2026-05, now v<!-- FACT:version -->1.0.1-beta3<!-- /FACT --> (2026-12-24). Backend pytest and
 frontend Vitest suites run in CI, but this is one person's project, not a funded
 product — expect sharp edges and fast movement.
 

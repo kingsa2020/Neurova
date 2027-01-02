@@ -33,9 +33,10 @@
 | **是什么** | 自托管多智能体平台，记忆会衰减、会整理、也会遗忘 |
 | **为什么** | Agent 应该记住你 —— 而不是永远记住关于你的一切 |
 | **技术栈** | Python + FastAPI + SQLite（FTS5，无需外部数据库）· Vue 3 |
+| **渠道** | <!-- FACT:channels_zh -->19 种渠道类型 / 16 个适配器实现<!-- /FACT -->（事实源：`neurova/channels/models.py` 枚举与适配器实现） |
 | **怎么跑** | `docker compose up -d` → API 在 `127.0.0.1:9527`（Web UI 见[快速开始](#快速开始)） |
 | **协议** | [MIT + NO CLAUDE（MITNC-1.0）](LICENSE) |
-| **当前状态** | v1.0.1-beta3 · 后端测试见 `tests/README.md` · 前端测试见 `NeurUI` · CI 覆盖率门禁 |
+| **当前状态** | v<!-- FACT:version -->1.0.1-beta3<!-- /FACT --> · 后端测试见 `tests/README.md` · 前端测试见 `NeurUI` · CI 覆盖率门禁 |
 | **诚实的短板** | 文档以中文为先 · 多个子系统默认关闭 · Docker 镜像**只含后端** |
 
 <!-- DEMO:GIF
@@ -1988,7 +1989,7 @@ Neurova/
 │   ├── auth/                    # JWT 认证、用户管理
 │   ├── benchmark/               # 基准测试框架
 │   ├── builder/                 # Agent 声明式构建器
-│   ├── channels/                # 多渠道接入（飞书、钉钉、企业微信、Telegram、Discord 等 14 种）
+│   ├── channels/                # 多渠道接入（渠道类型与适配器数量见 docs/CONTEXT.md 生成读数）
 │   ├── cognitive_layers/        # 认知层（记忆、情感、元认知、MoE 路由）
 │   ├── collaboration/           # 协作隔离与模板
 │   ├── computer_use/            # Computer Use + 浏览器自动化（Camofox）

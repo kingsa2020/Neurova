@@ -2,10 +2,14 @@
 
 ## 支持版本
 
+<!-- SUPPORTED-VERSIONS:BEGIN -->
 | 版本 | 状态 |
 |---|---|
-| 1.0.0-beta1（main） | ✅ 接收安全报告 |
-| < 1.0.0 | ❌ 不再接收 |
+| `1.0.1-beta3`（main） | ✅ 接收安全报告 |
+| 其余版本 | ❌ 不再接收 |
+<!-- SUPPORTED-VERSIONS:END -->
+
+> 当前主线版本由 `neurova/__init__.py` 的 `__version__` 生成（生成命令：`python scripts/ci/docs_facts_check.py --write`；CI `--check` 校验）。
 
 ## 报告漏洞
 
@@ -30,8 +34,11 @@
 
 - Docker 容器内 Chromium `--no-sandbox`（`deploy/Dockerfile`）——宿主隔离依赖容器边界。
 - Windows 本地 Whisper 模型下载走管理员 opt-in 同意门（`b9901b9`）。
-- 依赖审计 pip-audit 为**非阻塞**门禁（CI `dependency-audit` job，allow-list 演进中）。
 - SQLite 在线热备未实现：`BackupOrchestrator` 不打包 `data/` 运行态库（在线文件打包不一致）——冷备请先停服。
+
+## 依赖审计与供应链门禁
+
+- 依赖审计（CI `dependency-audit` job）为**阻塞**门禁：pip-audit 经 `scripts/ci/pip_audit_gate.py` 扫描 `requirements-ci.lock` 与 `requirements-full.lock`；OSV 扫描非 pip 依赖树（`NeurUI/src-tauri/Cargo.lock`、`tools/npx-runtime/package-lock.json`），允许清单为 `scripts/ci/osv-allowlist.toml`（每条带理由与到期日）。扫出未允许漏洞即红灯；GitHub 与 CNB 双侧同源，由 `tests/unit/test_ci_parity_guard.py` 守护。
 
 ## 密钥管理
 

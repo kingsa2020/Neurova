@@ -12,7 +12,7 @@ Neurova 是一个功能完整的 AI Agent 框架，版本 v1.0.0-beta1 (CogArch 
 | 测试文件数 | 2817（2026-11-19 现读） |
 | 前端页面组件 | 67（`NeurUI/src/pages/*.vue` 顶层，2026-11-19 现读） |
 | API 端点 | 122 个文件（`neurova/api/endpoints/*.py`，其中路由模块 121） |
-| 通信渠道 | 14 种 |
+| 通信渠道 | 见 docs/CONTEXT.md 生成读数 |
 
 ## 当前项目结构
 
@@ -55,7 +55,7 @@ Neurova/
 │   ├── nl_tool_synthesizer.py        # 自然语言工具合成
 │   └── closed_loop.py                # 统一进化引擎
 │
-├── neurova/channels/                 # 多通道通信 (14种渠道)
+├── neurova/channels/                 # 多通道通信
 │   ├── feishu.py                     # 飞书适配器
 │   ├── dingtalk.py                   # 钉钉适配器
 │   ├── wecom.py                      # 企业微信适配器
@@ -214,7 +214,7 @@ Agent 类是系统的心脏，通过深度模块化模式逐步拆分：
 - **EvolutionOrchestrator** — 统一进化引擎
 
 ### 多通道通信 (`neurova/channels/`)
-支持 14 种平台接入：飞书、钉钉、企业微信、微信、Telegram、Discord、QQ、MQTT、WebSocket、SIP、Webhook、移动设备（QR码配对）
+支持多渠道接入（渠道类型与适配器数量以 docs/CONTEXT.md 生成读数为准）
 
 ### 前端 (`neuUI/`)
 Vue 3 + TypeScript + Vite + Pinia + Ant Design Vue，67 个页面组件：
