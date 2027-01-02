@@ -68,13 +68,21 @@ def resolveCacheCapacity(explicit: Optional[int] = None) -> int:
 
 def termsFingerprint(store: Any, tenantId: str) -> str:
     """本体侧指纹：terms＋rules 各 COUNT＋MAX(updated_at)（投影导出的两段）。"""
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    scope = TenantScope(str(tenantId or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
     with store._lock:
-        termRow = store._conn.execute(
-            "SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at), '') AS mx"
-            " FROM ontology_terms WHERE tenant_id = ?", (tenantId,)).fetchone()
-        ruleRow = store._conn.execute(
-            "SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at), '') AS mx"
-            " FROM ontology_rules WHERE tenant_id = ?", (tenantId,)).fetchone()
+        try:
+            termRow = connection.fetchOne(
+                "SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at), '') AS mx"
+                " FROM ontology_terms WHERE " + tenantSqlPredicate())
+            ruleRow = connection.fetchOne(
+                "SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at), '') AS mx"
+                " FROM ontology_rules WHERE " + tenantSqlPredicate())
+        finally:
+            connection.close()
     return "terms:%s:%s|rules:%s:%s" % (termRow["cnt"], termRow["mx"],
                                         ruleRow["cnt"], ruleRow["mx"])
 
@@ -87,14 +95,19 @@ def factsWatermark(store: Any, tenantId: str, agentId: Any) -> str:
     `valid_until` 入水印：边界前键稳定、跨边界键必变，既不靠 TTL 也不按每次
     时钟变化废掉缓存。行内容与 rowid 仍进哈希，增删和就地改写照常击穿。
     """
-    currentClause, currentParams = KnowledgeFactStore.currentFactWhere()
-    stamp = currentParams[0]
-    scopeSql = (" FROM knowledge_facts WHERE tenant_id = ?"
-                " AND record_kind = 'triple'")
-    scopeParams: list = [tenantId]
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    scope = TenantScope(str(tenantId or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed()
+    stamp = currentParams["__factNowFrom"]
+    scopeClauses = [tenantSqlPredicate(), "record_kind = 'triple'"]
+    scopeParams: Dict[str, Any] = {}
     if agentId:  # 与 serializeAll 的投影过滤同形：真值才按 agent 过滤
-        scopeSql += " AND agent_id = ?"
-        scopeParams.append(str(agentId))
+        scopeClauses.append("agent_id = :agentId")
+        scopeParams["agentId"] = str(agentId)
+    scopeSql = " FROM knowledge_facts WHERE " + " AND ".join(scopeClauses)
     sql = ("SELECT subject_key, predicate_term_id, object_term, fact_id,"
            " status, recorded_at, valid_from, valid_until, confidence,"
            " evidence_state, qualifier_json, source_turn_id, assertion_count, rowid"
@@ -103,17 +116,19 @@ def factsWatermark(store: Any, tenantId: str, agentId: Any) -> str:
     boundarySql = (
         "SELECT MIN(boundary) AS next_boundary FROM ("
         " SELECT " + effective + " AS boundary" + scopeSql +
-        " AND status = 'active' AND " + effective + " > ?"
+        " AND status = 'active' AND " + effective + " > :factStamp"
         " UNION ALL"
         " SELECT valid_until AS boundary" + scopeSql +
         " AND status = 'active' AND NULLIF(valid_until, '') IS NOT NULL"
-        " AND valid_until > ?)"
+        " AND valid_until > :factStamp)"
     )
     with store._lock:
-        rows = store._conn.execute(
-            sql, [*scopeParams, *currentParams]).fetchall()
-        boundaryRow = store._conn.execute(
-            boundarySql, [*scopeParams, stamp, *scopeParams, stamp]).fetchone()
+        try:
+            rows = connection.fetchAll(sql, {**scopeParams, **currentParams})
+            boundaryRow = connection.fetchOne(
+                boundarySql, {"factStamp": stamp, **scopeParams})
+        finally:
+            connection.close()
     rolling = 0
     for row in rows:
         item = (str(row["subject_key"]), str(row["predicate_term_id"]),
