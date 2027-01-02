@@ -1,6 +1,6 @@
 {
  "schema": "neurova.tenantSqlAllowlist/v1",
- "ratchetCeiling": 1136,
+ "ratchetCeiling": 1131,
  "entries": [
   {
    "file": "neurova/agent/approval_chain.py",
@@ -7517,46 +7517,6 @@
   {
    "file": "neurova/knowledge/ontology/inference_ledger.py",
    "symbol": "InferenceLedger.recordReport",
-   "kind": "const_sql",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/knowledge_pack_import.py",
-   "symbol": "_baseline",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/knowledge_pack_import.py",
-   "symbol": "importKnowledgePack",
-   "kind": "const_sql",
-   "count": 2,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/knowledge_pack_import.py",
-   "symbol": "importKnowledgePack",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/knowledge_pack_import.py",
-   "symbol": "precheckPack",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/knowledge_pack_import.py",
-   "symbol": "verifyKnowledgePack",
    "kind": "const_sql",
    "count": 1,
    "ownerBatch": 0,

@@ -8,7 +8,6 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
-from neurova.core.tenant_scope import tenant_sql_where
 
 from .knowledge_pack import (
     PackValidationError,
@@ -34,13 +33,21 @@ def _termsConflicts(registry: Any, pack: Dict[str, Any], tenant: str) -> List[st
 
 
 def _baseline(store: Any, agentId: str, tenantId: str):
-    clauses, params = tenant_sql_where(tenantId)
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    scope = TenantScope(str(tenantId or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    sql = (
+        "SELECT subject_key, predicate_term_id, object_term, qualifier_hash,"
+        " content_key, content FROM knowledge_facts WHERE " + tenantSqlPredicate()
+        + " AND agent_id = :agentId"
+    )
     with store._lock:
-        rows = store._conn.execute(
-            "SELECT subject_key, predicate_term_id, object_term, qualifier_hash,"
-            " content_key, content FROM knowledge_facts"
-            " WHERE agent_id = ? AND %s" % clauses,
-            (agentId, *params)).fetchall()
+        try:
+            rows = connection.fetchAll(sql, {"agentId": agentId})
+        finally:
+            connection.close()
     triples = {}
     contents = {}
     for row in rows:
@@ -83,11 +90,20 @@ def precheckPack(store: Any, pack: Dict[str, Any], *, targetTenantId: str,
 
     triples, contentsByKey = _baseline(store, agent, tenant)
     subjectsByLabel = {}
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    scope = TenantScope(tenant)
+    connection = TenantConnection(store.connection, scope=scope)
+    subjectsSql = (
+        "SELECT subject_key, canonical_label FROM knowledge_subjects WHERE "
+        + tenantSqlPredicate() + " AND agent_id = :agentId"
+    )
     with store._lock:
-        rows = store._conn.execute(
-            "SELECT subject_key, canonical_label FROM knowledge_subjects"
-            " WHERE agent_id = ? AND %s" % tenant_sql_where(tenant)[0],
-            (agent, *tenant_sql_where(tenant)[1])).fetchall()
+        try:
+            rows = connection.fetchAll(subjectsSql, {"agentId": agent})
+        finally:
+            connection.close()
     for row in rows:
         subjectsByLabel.setdefault(str(row["canonical_label"] or ""), []).append(row["subject_key"])
 
@@ -193,13 +209,21 @@ def importKnowledgePack(
 
     # 3) 主体先行（v2 externalKey/type；v1 只有 label/aliases）
     from neurova.knowledge.foundation.knowledge_facts import normalizeLabel
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
 
     existingLabels = set()
+    scope = TenantScope(targetTenant)
+    connection = TenantConnection(store.connection, scope=scope)
+    labelsSql = (
+        "SELECT canonical_label FROM knowledge_subjects WHERE " + tenantSqlPredicate()
+        + " AND agent_id = :agentId"
+    )
     with store._lock:
-        rows = store._conn.execute(
-            "SELECT canonical_label FROM knowledge_subjects"
-            " WHERE agent_id = ? AND %s" % tenant_sql_where(targetTenant)[0],
-            (agent, *tenant_sql_where(targetTenant)[1])).fetchall()
+        try:
+            rows = connection.fetchAll(labelsSql, {"agentId": agent})
+        finally:
+            connection.close()
     for row in rows:
         existingLabels.add(normalizeLabel(row["canonical_label"] or ""))
     subjectsAdded = 0
@@ -254,25 +278,34 @@ def importKnowledgePack(
         findings = gate.admitBatch(requests) if requests else []
         factsAdded = sum(1 for f in findings if f.get("ok"))
         # 5) 登记（同事务；漂移整包回滚）
-        existing = None
-        with store._lock:
-            existing = store._conn.execute(
-                "SELECT content_digest FROM knowledge_pack_registry"
-                " WHERE tenant_id = ? AND pack_id = ? AND pack_version = ?",
-                (targetTenant, str(pack.get("packId")), str(pack.get("packVersion")))).fetchone()
-        if existing is not None and str(existing[0] or "") != digest:
-            raise PackValidationError("pack_registry_drift")
-        with store._lock, store._conn:
-            store._conn.execute(
-                "INSERT OR IGNORE INTO knowledge_pack_registry"
-                " (tenant_id, pack_id, pack_version, content_digest,"
-                " source_tenant_id, source_agent_id, agent_id,"
-                " terms_json, created_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?)",
-                (targetTenant, str(pack.get("packId")), str(pack.get("packVersion")),
-                 digest, srcTenant, str(inventory.get("agentId") or ""), agent,
-                 termsJson,
-                 datetime.now(timezone.utc).isoformat()))
+        registryConnection = TenantConnection(store.connection, scope=scope)
+        try:
+            with store._lock:
+                existing = registryConnection.fetchOne(
+                    "SELECT content_digest FROM knowledge_pack_registry WHERE "
+                    + tenantSqlPredicate()
+                    + " AND pack_id = :packId AND pack_version = :packVersion",
+                    {"packId": str(pack.get("packId")),
+                     "packVersion": str(pack.get("packVersion"))})
+            if existing is not None and str(existing[0] or "") != digest:
+                raise PackValidationError("pack_registry_drift")
+            with store._lock, store._conn:
+                registryConnection.execute(
+                    "INSERT OR IGNORE INTO knowledge_pack_registry"
+                    " (tenant_id, pack_id, pack_version, content_digest,"
+                    " source_tenant_id, source_agent_id, agent_id,"
+                    " terms_json, created_at)"
+                    " VALUES (:__tenantScope, :packId, :packVersion, :digest,"
+                    " :sourceTenantId, :sourceAgentId, :agentId, :termsJson,"
+                    " :createdAt)",
+                    {"packId": str(pack.get("packId")),
+                     "packVersion": str(pack.get("packVersion")), "digest": digest,
+                     "sourceTenantId": srcTenant,
+                     "sourceAgentId": str(inventory.get("agentId") or ""),
+                     "agentId": agent, "termsJson": termsJson,
+                     "createdAt": datetime.now(timezone.utc).isoformat()})
+        finally:
+            registryConnection.close()
     indexDrop = {"files": 0}
     if dropScopeFn is not None:
         try:
@@ -302,13 +335,23 @@ def importKnowledgePack(
 
 def verifyKnowledgePack(store: Any, *, tenantId: str, packId: str,
                         packVersion: str, pack: Dict[str, Any]) -> Dict[str, Any]:
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
     tenant = str(tenantId or "").strip()
+    scope = TenantScope(tenant or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    sql = (
+        "SELECT content_digest, source_tenant_id, source_agent_id, terms_json"
+        " FROM knowledge_pack_registry WHERE " + tenantSqlPredicate()
+        + " AND pack_id = :packId AND pack_version = :packVersion"
+    )
     with store._lock:
-        row = store._conn.execute(
-            "SELECT content_digest, source_tenant_id, source_agent_id, terms_json"
-            " FROM knowledge_pack_registry"
-            " WHERE tenant_id = ? AND pack_id = ? AND pack_version = ?",
-            (tenant, str(packId), str(packVersion))).fetchone()
+        try:
+            row = connection.fetchOne(
+                sql, {"packId": str(packId), "packVersion": str(packVersion)})
+        finally:
+            connection.close()
     if row is None:
         return {"integrity": "missing", "registered_digest": "",
                 "computed_digest": contentDigest(pack)}
