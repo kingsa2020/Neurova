@@ -1171,6 +1171,7 @@ async def desktop_realtime_status(session_id: str,
             "frames": rt.get("frames"),
             "audio": rt.get("audio"),
             "media_policy": rt.get("media_policy"),
+            "provider_network": dict(sessionStatus.get("provider_network") or {}),
             "lane": dict(entry.lane) if entry is not None else {},
             "owner": entry.owner if entry is not None else "",
         }
@@ -1567,6 +1568,12 @@ async def get_status(refresh: bool = False, current_user: Dict[str, Any] = Depen
         native_hud = nativeHudSummary()
     except Exception as e:  # noqa: BLE001 - 原生 HUD 读数失败如实点名
         native_hud = {"enabled": False, "running": False, "error": type(e).__name__}
+    try:
+        from neurova.computer_use.realtime_providers import networkPolicySnapshot
+
+        realtime_network = networkPolicySnapshot()
+    except Exception as e:  # noqa: BLE001 - 实时网络策略读数失败如实点名
+        realtime_network = {"local_only": False, "source": "error", "error": type(e).__name__}
 
     return {
         "code": 0,
@@ -1585,6 +1592,7 @@ async def get_status(refresh: bool = False, current_user: Dict[str, Any] = Depen
             "computer_use_mode": computer_use_mode,
             "input_speed": input_speed,
             "native_hud": native_hud,
+            "realtime_network": realtime_network,
             # browser_url 不再回全局值：状态面无用户上下文，回任何一个用户的
             # 当前 URL 都是跨用户串读（审计 §3.1-16）；前端 URL 展示吃的是
             # 动作流 payload.url，不依赖该字段。

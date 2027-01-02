@@ -8,7 +8,7 @@ D1 任务重构版本：
 - 保留 chat 方法用于底层对话生成
 """
 
-from neurova.core.logger import get_logger
+from neurova.core.logger import get_logger, summarizeTextForLog
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
@@ -1196,7 +1196,7 @@ class Agent:
                     )
                     if pipeline_result.text:
                         transcribed_text = pipeline_result.text
-                        logger.info("ASR 转写结果: %s...", transcribed_text[:100])
+                        logger.info("ASR 转写结果: %s", summarizeTextForLog(transcribed_text))
                         media_desc = f"[语音识别结果: {transcribed_text}]"
                         # 构建语音上下文供后续 metadata 注入
                         voice_context = {
@@ -1222,7 +1222,7 @@ class Agent:
                     asr_result = await self.asr_manager.transcribe(audio_bytes)
                     if asr_result and "text" in asr_result:
                         transcribed_text = asr_result["text"]
-                        logger.info("ASR 转写结果（降级模式）: %s...", transcribed_text[:100])
+                        logger.info("ASR 转写结果（降级模式）: %s", summarizeTextForLog(transcribed_text))
                         media_desc = f"[语音识别结果: {transcribed_text}]"
                         voice_context = {
                             "text": transcribed_text,
@@ -1672,7 +1672,7 @@ class Agent:
         message.metadata["router"] = self._router
         message.metadata["skill_registry"] = self._skill_registry
 
-        logger.info("Agent %s 收到消息: %s...", self.config.name, content[:50])
+        logger.info("Agent %s 收到消息: %s", self.config.name, summarizeTextForLog(content))
 
         # 通过 Router 路由（现在是异步的）
         result = await self._router.route(message)
@@ -1714,7 +1714,7 @@ class Agent:
             "audio_data": b"音频数据（如果有）",
         }
         """
-        logger.info("收到用户输入: %s...", user_input[:50])
+        logger.info("收到用户输入: %s", summarizeTextForLog(user_input))
 
         # 聊天页手动模型切换：仅当显式指定了 model 且与当前配置不同时才热切换 Loop。
         # 未指定（model=None）时保持现有自动路由逻辑，不影响富媒体→多模态 LLM 的自动路由。

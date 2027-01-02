@@ -264,7 +264,7 @@ class WindowsRealtimeRuntime:
             "session": self.session.status(),
             "frames": self.producer.statsSnapshot() if self.producer is not None else None,
             "audio": self.audio.statsSnapshot() if self.audio is not None else None,
-            "media_policy": mediaPolicy(),
+            "media_policy": self.session.mediaStatus(),
         }
 
 

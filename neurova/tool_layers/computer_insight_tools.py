@@ -181,6 +181,7 @@ class ComputerInsightToolsMixin:
                 "fallback": "fast_slow",
             }
         try:
+            from neurova.computer_use import realtime_providers as _realtime_providers
             from neurova.computer_use import realtime_session as _realtime_session
 
             if isinstance(laneBlock, dict):
@@ -188,6 +189,7 @@ class ComputerInsightToolsMixin:
                     **laneBlock,
                     "contract": _realtime_session.REALTIME_CONTRACT,
                     "media_policy": _realtime_session.mediaPolicy(),
+                    "network_policy": _realtime_providers.networkPolicySnapshot(),
                 }
         except Exception:  # noqa: BLE001 - 契约元数据失败不拖垮状态面
             pass

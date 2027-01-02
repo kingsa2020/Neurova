@@ -252,7 +252,11 @@ class TestRealtimeFullChain:
                            json={"session_id": "sess-a1", "text": "输入 hello"})
             assert resp.status_code == 200, resp.text
             assert resp.json()["data"]["ok"] is True
-            server.waitFor(lambda ev: ev.get("type") == "conversation.item.create")
+            server.waitFor(
+                lambda ev: ev.get("type") == "conversation.item.create"
+                and len([e for e in server.events
+                         if e.get("type") == "conversation.item.create"]) >= 2
+            )
             assert len([ev for ev in server.events
                         if ev.get("type") == "conversation.item.create"]) >= 2
 
@@ -431,3 +435,57 @@ class TestRealtimeNativeHudApi:
         finally:
             server.stop()
             nh.resetNativeHudForTest()
+
+
+class TestRealtimeRecordingApi:
+    def testRecordingStateStatusAndAuditOverHttp(self, client, monkeypatch, tmp_path):
+        """显式录制开启：状态读面如实（mode/path/retention/active），停止后审计摘要可查。"""
+        from neurova.computer_use import realtime_host as rh
+        from neurova.security import desktop_audit
+
+        tc, _, _ = client
+        monkeypatch.setattr(rh, "negotiateRealtimeCapability", lambda **kw: _lane())
+        recordDir = tmp_path / "rec-api"
+        monkeypatch.setenv("NEUROVA_CU_REALTIME_RECORD", "on")
+        monkeypatch.setenv("NEUROVA_CU_REALTIME_RECORD_DIR", str(recordDir))
+        monkeypatch.setattr(desktop_audit, "_DEFAULT_DB", str(tmp_path / "audit.db"))
+        desktop_audit.reset_desktop_audit_store()
+        server = _LocalRealtimeServer(responder=_responder).start()
+        try:
+            monkeypatch.setenv("NEUROVA_REALTIME_WS_URL", f"ws://127.0.0.1:{server.port}/realtime")
+            monkeypatch.setenv("NEUROVA_REALTIME_MODEL", "fake-rt")
+            monkeypatch.setenv("NEUROVA_REALTIME_API_KEY", "sk-test-secret")
+            resp = tc.post("/api/v1/computer/desktop/realtime/start", json={
+                "session_id": "sess-a1", "enable_audio": False, "enable_frames": False,
+                "text": "开始录制状态验证",
+            })
+            assert resp.status_code == 200, resp.text
+            assert "sk-test-secret" not in resp.text
+            data = resp.json()["data"]
+            rec = data["status"]["media_policy"]["recording"]
+            assert data["status"]["media_policy"]["mode"] == "local_recording"
+            assert rec["active"] is True and rec["path"] == str(recordDir)
+            assert rec["retention_hours"] == 24.0
+            assert rec["max_bytes"] == 64 * 1024 * 1024
+            assert data["provider_network"]["egress"] == "loopback"
+            status = tc.get(
+                "/api/v1/computer/desktop/realtime/status",
+                params={"session_id": "sess-a1"},
+            ).json()["data"]
+            assert status["realtime"]["media_policy"]["recording"]["active"] is True
+            assert status["realtime"]["provider_network"]["egress"] == "loopback"
+            stop = tc.post(
+                "/api/v1/computer/desktop/realtime/stop", json={"session_id": "sess-a1"},
+            )
+            assert stop.status_code == 200, stop.text
+            rows = desktop_audit.get_desktop_audit_store().query_actions(
+                tool="realtime_recording", session="sess-a1",
+            )
+            actions = sorted(json.loads(r["evidence"])["action"] for r in rows)
+            assert actions == ["start", "stop"]
+            for row in rows:
+                assert "sk-test-secret" not in json.dumps(row, ensure_ascii=False)
+            assert list(recordDir.glob("*/manifest.json"))
+        finally:
+            server.stop()
+            desktop_audit.reset_desktop_audit_store()

@@ -37,6 +37,7 @@ from neurova.channels import (
     UnifiedMessage,
 )
 from neurova.channels.access_policy import truthySetting
+from neurova.core.logger import summarizeTextForLog
 
 
 class MQTTAdapter(ChannelAdapter):
@@ -278,7 +279,7 @@ class MQTTAdapter(ChannelAdapter):
         """收到消息回调"""
         try:
             payload = msg.payload.decode("utf-8", errors="replace")
-            logging.debug("MQTT 收到消息 [%s]: %s", msg.topic, payload[:100])
+            logging.debug("MQTT 收到消息 [%s]: %s", msg.topic, summarizeTextForLog(payload))
 
             # 显式接管事件优先：协议约定字段，命中即分发渠道事件，
             # 不再当普通消息走 LLM（否则接管标记会被答成一句聊天）。

@@ -16,8 +16,10 @@
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -26,6 +28,7 @@ from urllib.parse import quote, urlsplit
 
 from neurova.computer_use.realtime_session import (
     AudioChunk,
+    LocalDuplexProvider,
     RealtimeProvider,
     VideoFrame,
 )
@@ -35,6 +38,12 @@ __all__ = [
     "WS_MODEL_ENV",
     "WS_API_KEY_ENV",
     "WS_BASE_URL_ENV",
+    "PROVIDER_ENV",
+    "LOCAL_ONLY_ENV",
+    "LOCAL_HOSTS_ENV",
+    "localOnlyPolicy",
+    "networkPolicySnapshot",
+    "checkRealtimeEndpointAllowed",
     "defaultRealtimeTools",
     "buildRealtimeWsUrl",
     "OpenAIRealtimeWSProvider",
@@ -46,6 +55,194 @@ WS_URL_ENV = "NEUROVA_REALTIME_WS_URL"
 WS_MODEL_ENV = "NEUROVA_REALTIME_MODEL"
 WS_API_KEY_ENV = "NEUROVA_REALTIME_API_KEY"
 WS_BASE_URL_ENV = "NEUROVA_REALTIME_BASE_URL"
+PROVIDER_ENV = "NEUROVA_REALTIME_PROVIDER"
+LOCAL_ONLY_ENV = "NEUROVA_REALTIME_LOCAL_ONLY"
+LOCAL_HOSTS_ENV = "NEUROVA_REALTIME_LOCAL_HOSTS"
+
+_ON_VALUES = frozenset({"1", "true", "yes", "on"})
+_OFF_VALUES = frozenset({"0", "false", "no", "off"})
+_LOCAL_EGRESS = frozenset({"loopback", "private_network", "link_local", "local_name"})
+_HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")
+# 只认 RFC1918 / ULA 私网段；不用 ip.is_private（它把 TEST-NET、198.18/15、文档段也算私网）
+_PRIVATE_IPV4_NETS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+_ULA_IPV6_NET = ipaddress.ip_network("fc00::/7")
+
+
+def _parseAllowedHosts(raw: Any) -> tuple:
+    hosts: List[str] = []
+    invalid: List[str] = []
+    for part in re.split(r"[,;\s]+", str(raw or "").strip()):
+        entry = part.strip().lower()
+        if not entry:
+            continue
+        if "/" in entry:
+            try:
+                hosts.append(str(ipaddress.ip_network(entry, strict=False)))
+                continue
+            except ValueError:
+                invalid.append(entry[:60])
+                continue
+        try:
+            hosts.append(str(ipaddress.ip_address(entry.strip("[]"))))
+            continue
+        except ValueError:
+            pass
+        if (
+            len(entry) <= 253
+            and ".." not in entry
+            and _HOSTNAME_RE.match(entry)
+        ):
+            hosts.append(entry)
+        else:
+            invalid.append(entry[:60])
+    return hosts, invalid
+
+
+def localOnlyPolicy(env: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
+    """本地/内网出站策略（默认关＝保持既有 provider 路由语义；非法值 fail-closed 开启）。"""
+    envMap = os.environ if env is None else env
+    invalid: List[str] = []
+    raw = str(envMap.get(LOCAL_ONLY_ENV, "") or "").strip()
+    lowered = raw.lower()
+    if not raw:
+        localOnly, source = False, "default"
+    elif lowered in _ON_VALUES:
+        localOnly, source = True, "env"
+    elif lowered in _OFF_VALUES:
+        localOnly, source = False, "env"
+    else:
+        localOnly, source = True, "env_invalid"
+        invalid.append("local_only")
+    allowedHosts, invalidHosts = _parseAllowedHosts(envMap.get(LOCAL_HOSTS_ENV, ""))
+    return {
+        "local_only": bool(localOnly),
+        "source": source,
+        "allowed_hosts": allowedHosts,
+        "invalid_hosts": invalidHosts,
+        "invalid": invalid,
+    }
+
+
+def networkPolicySnapshot(env: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
+    """只读网络策略快照（无密钥/无 URL 查询串）。"""
+    envMap = os.environ if env is None else env
+    policy = localOnlyPolicy(envMap)
+    policy["provider_env"] = str(envMap.get(PROVIDER_ENV, "") or "").strip()[:40]
+    return policy
+
+
+def _hostEgressClass(host: str) -> str:
+    value = str(host or "").strip().strip("[]").lower().rstrip(".")
+    if not value:
+        return "missing"
+    if value == "localhost" or value.endswith(".localhost"):
+        return "loopback"
+    if value.endswith(".local"):
+        return "local_name"
+    try:
+        ip = ipaddress.ip_address(value)
+    except ValueError:
+        return "external"
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_unspecified:
+        return "unspecified"
+    if ip.is_loopback:
+        return "loopback"
+    if ip.is_link_local:
+        return "link_local"
+    if isinstance(ip, ipaddress.IPv6Address):
+        return "private_network" if ip in _ULA_IPV6_NET else "external"
+    if any(ip in net for net in _PRIVATE_IPV4_NETS):
+        return "private_network"
+    return "external"
+
+
+def _allowlistMatch(host: str, entries: Any) -> bool:
+    value = str(host or "").strip().strip("[]").lower().rstrip(".")
+    if not value:
+        return False
+    try:
+        hostIp = ipaddress.ip_address(value)
+    except ValueError:
+        hostIp = None
+    for entry in entries or ():
+        text = str(entry or "").strip().lower()
+        if not text:
+            continue
+        if "/" in text:
+            try:
+                network = ipaddress.ip_network(text, strict=False)
+            except ValueError:
+                continue
+            if hostIp is not None and hostIp.version == network.version and hostIp in network:
+                return True
+            continue
+        try:
+            entryIp = ipaddress.ip_address(text.strip("[]"))
+        except ValueError:
+            if hostIp is None and value == text.rstrip("."):
+                return True
+            continue
+        if hostIp is not None and hostIp == entryIp:
+            return True
+    return False
+
+
+def checkRealtimeEndpointAllowed(
+    url: str, *, env: Optional[Mapping[str, str]] = None,
+) -> Dict[str, Any]:
+    """检查实时 provider 目标端点是否允许出站（默认关只读分类；开启后仅本地/白名单）。"""
+    policy = localOnlyPolicy(env)
+    policyBlock = {
+        "local_only": policy["local_only"],
+        "source": policy["source"],
+        "allowed_hosts": list(policy["allowed_hosts"]),
+        "invalid_hosts": list(policy["invalid_hosts"]),
+    }
+    try:
+        parsed = urlsplit(str(url or "").strip())
+    except Exception:  # noqa: BLE001
+        return {
+            "allowed": False, "host": "", "egress": "", "local": False,
+            "local_only": bool(policy["local_only"]),
+            "reason": "invalid_url", "policy": policyBlock,
+        }
+    scheme = str(parsed.scheme or "").lower()
+    if scheme not in ("ws", "wss", "http", "https"):
+        return {
+            "allowed": False, "host": "", "egress": "", "local": False,
+            "local_only": bool(policy["local_only"]),
+            "reason": "unsupported_scheme", "policy": policyBlock,
+        }
+    host = str(parsed.hostname or "").lower()
+    if not host:
+        return {
+            "allowed": False, "host": "", "egress": "", "local": False,
+            "local_only": bool(policy["local_only"]),
+            "reason": "missing_host", "policy": policyBlock,
+        }
+    egressClass = _hostEgressClass(host)
+    allowlisted = _allowlistMatch(host, policy["allowed_hosts"])
+    local = egressClass in _LOCAL_EGRESS
+    egress = "allowlisted" if allowlisted else egressClass
+    result: Dict[str, Any] = {
+        "allowed": True,
+        "host": host,
+        "egress": egress,
+        "local": bool(local or allowlisted),
+        "local_only": bool(policy["local_only"]),
+        "reason": "",
+        "policy": policyBlock,
+    }
+    if policy["local_only"] and not (local or allowlisted):
+        result["allowed"] = False
+        result["reason"] = "realtime_local_only_blocked"
+    return result
 
 _MAX_TEXT_BUFFER = 16_000
 _MAX_AUDIO_BUFFER = 8 * 1024 * 1024
@@ -210,6 +407,7 @@ class OpenAIRealtimeWSProvider(RealtimeProvider):
         createResponseAfterToolResult: bool = True,
         connectTimeout: float = 10.0,
         maxSize: int = 8 * 1024 * 1024,
+        network: Optional[Mapping[str, Any]] = None,
     ) -> None:
         if name:
             self.name = str(name)
@@ -217,6 +415,7 @@ class OpenAIRealtimeWSProvider(RealtimeProvider):
         self.url = str(url or "")
         self.model = str(model or "")
         self.apiKey = str(apiKey or "")
+        self.network = dict(network) if isinstance(network, Mapping) else {}
         self.headers = {str(k): str(v) for k, v in (headers or {}).items()}
         self.instructions = str(instructions or "")
         self.tools = list(tools) if tools is not None else defaultRealtimeTools()
@@ -288,6 +487,15 @@ class OpenAIRealtimeWSProvider(RealtimeProvider):
             if apiKey:
                 headers["Authorization"] = f"Bearer {apiKey}"
             self.wsUrl = targetUrl
+            endpointCheck = checkRealtimeEndpointAllowed(targetUrl)
+            if not endpointCheck.get("allowed"):
+                reason = str(endpointCheck.get("reason") or "realtime_endpoint_blocked")
+                self.lastError = {
+                    "code": reason,
+                    "message": f"{reason}: {endpointCheck.get('host') or ''}"[:200],
+                }
+                self.connected = False
+                raise ConnectionError(reason)
         try:
             import websockets.sync.client as ws_sync
 
@@ -707,8 +915,43 @@ def resolveRealtimeProviderConfig(
     model: str = "",
     env: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
-    """解析真实时 provider 接入配置（env 显式覆盖优先，其次既有 provider 配置）。"""
+    """解析真实时 provider 接入配置（env 显式覆盖优先，其次既有 provider 配置）。
+
+    `NEUROVA_REALTIME_PROVIDER=local-duplex` 选择进程内本地假/本地双工 provider
+    （零网络出站）；WS 端点路径附带 `network` 出站策略读数（`NEUROVA_REALTIME_LOCAL_ONLY`
+    默认关，开启后仅允许 localhost/内网/链路本地/ULA/`.local`/显式白名单）。
+    """
     envMap = os.environ if env is None else env
+    providerChoice = str(envMap.get(PROVIDER_ENV, "") or "").strip().lower()
+    if providerChoice:
+        if providerChoice in ("local-duplex", "local_duplex"):
+            modelId = str(envMap.get(WS_MODEL_ENV, "") or model or "local-duplex")
+            return {
+                "found": True,
+                "source": "env",
+                "provider": "local-duplex",
+                "model": modelId,
+                "protocol": "local-duplex",
+                "transport": "in-process",
+                "ws_url": "",
+                "base_url": "",
+                "api_key": "",
+                "has_api_key": False,
+                "supported_transport": True,
+                "network": {
+                    "allowed": True,
+                    "local_only": True,
+                    "source": "in_process",
+                    "egress": "in_process",
+                    "host": "",
+                    "allowed_hosts": [],
+                    "reason": "",
+                },
+            }
+        return {
+            "found": False,
+            "reason": f"unsupported_realtime_provider: {providerChoice[:40]}",
+        }
     wsUrl = str(envMap.get(WS_URL_ENV, "") or "").strip()
     if wsUrl:
         modelId = str(envMap.get(WS_MODEL_ENV, "") or model or "realtime")
@@ -725,11 +968,13 @@ def resolveRealtimeProviderConfig(
             "api_key": apiKey,
             "has_api_key": bool(apiKey),
             "supported_transport": True,
+            "network": checkRealtimeEndpointAllowed(wsUrl, env=envMap),
         }
     explicitBase = str(envMap.get(WS_BASE_URL_ENV, "") or "").strip()
     if explicitBase:
         modelId = str(envMap.get(WS_MODEL_ENV, "") or model or "realtime")
         apiKey = str(envMap.get(WS_API_KEY_ENV, "") or "")
+        builtUrl = buildRealtimeWsUrl(explicitBase, modelId)
         return {
             "found": True,
             "source": "env",
@@ -738,10 +983,11 @@ def resolveRealtimeProviderConfig(
             "protocol": "openai-realtime",
             "transport": "websocket",
             "base_url": explicitBase,
-            "ws_url": buildRealtimeWsUrl(explicitBase, modelId),
+            "ws_url": builtUrl,
             "api_key": apiKey,
             "has_api_key": bool(apiKey),
             "supported_transport": True,
+            "network": checkRealtimeEndpointAllowed(builtUrl, env=envMap),
         }
     try:
         manager = _getProviderManager()
@@ -786,6 +1032,9 @@ def resolveRealtimeProviderConfig(
                 protocol = "openai-realtime"
                 transport = "websocket"
                 supported = True
+            wsUrlBuilt = buildRealtimeWsUrl(base, modelId) if transport == "websocket" else ""
+            liveBase = str((liveApi or {}).get("base_url") or "") if liveApi else ""
+            targetUrl = wsUrlBuilt or liveBase or base
             return {
                 "found": True,
                 "source": "provider_config",
@@ -794,11 +1043,12 @@ def resolveRealtimeProviderConfig(
                 "protocol": protocol,
                 "transport": transport,
                 "base_url": base,
-                "ws_url": buildRealtimeWsUrl(base, modelId) if transport == "websocket" else "",
-                "live_base_url": str((liveApi or {}).get("base_url") or "") if liveApi else "",
+                "ws_url": wsUrlBuilt,
+                "live_base_url": liveBase,
                 "api_key": apiKey,
                 "has_api_key": bool(apiKey),
                 "supported_transport": supported,
+                "network": checkRealtimeEndpointAllowed(targetUrl, env=envMap),
             }
     return {"found": False, "reason": "no_realtime_provider_configured"}
 
@@ -815,12 +1065,50 @@ def createRealtimeProvider(config: Optional[Mapping[str, Any]] = None) -> tuple:
             "reason": str(cfg.get("reason") or "realtime_provider_not_found"),
         }
     transport = str(cfg.get("transport") or "").strip().lower()
+    if transport == "in-process":
+        provider = LocalDuplexProvider(
+            name=str(cfg.get("provider") or "local-duplex"),
+        )
+        network = {
+            "allowed": True,
+            "local_only": True,
+            "source": "in_process",
+            "egress": "in_process",
+            "host": "",
+            "allowed_hosts": [],
+            "reason": "",
+        }
+        provider.network = dict(network)
+        return provider, {
+            "ok": True,
+            "provider": "local-duplex",
+            "transport": "in-process",
+            "protocol": str(cfg.get("protocol") or "local-duplex"),
+            "model": str(cfg.get("model") or ""),
+            "source": str(cfg.get("source") or ""),
+            "has_api_key": False,
+            "network": dict(network),
+        }
     if transport == "websocket":
+        network = cfg.get("network") if isinstance(cfg.get("network"), dict) else None
+        if network is None:
+            targetUrl = str(cfg.get("ws_url") or cfg.get("base_url") or "")
+            network = checkRealtimeEndpointAllowed(targetUrl)
+        if not network.get("allowed"):
+            return None, {
+                "ok": False,
+                "reason": str(network.get("reason") or "realtime_endpoint_blocked"),
+                "transport": "websocket",
+                "host": str(network.get("host") or ""),
+                "network": dict(network),
+                "has_api_key": bool(cfg.get("api_key")),
+            }
         provider = OpenAIRealtimeWSProvider(
             baseUrl=str(cfg.get("base_url") or ""),
             url=str(cfg.get("ws_url") or ""),
             model=str(cfg.get("model") or ""),
             apiKey=str(cfg.get("api_key") or ""),
+            network=network,
         )
         return provider, {
             "ok": True,
@@ -829,6 +1117,7 @@ def createRealtimeProvider(config: Optional[Mapping[str, Any]] = None) -> tuple:
             "model": str(cfg.get("model") or ""),
             "source": str(cfg.get("source") or ""),
             "has_api_key": bool(cfg.get("api_key")),
+            "network": dict(network),
         }
     if transport == "webrtc":
         return None, {
@@ -839,6 +1128,7 @@ def createRealtimeProvider(config: Optional[Mapping[str, Any]] = None) -> tuple:
             "provider": str(cfg.get("provider") or ""),
             "model": str(cfg.get("model") or ""),
             "has_api_key": bool(cfg.get("api_key")),
+            "network": dict(cfg.get("network") or {}),
         }
     return None, {
         "ok": False,

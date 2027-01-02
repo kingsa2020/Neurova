@@ -253,20 +253,24 @@ class TestRealtimeContract:
             monkeypatch.setattr(builtins, "open", real_open)
             monkeypatch.setattr(os, "open", real_os_open)
 
-    def testMediaPolicyRefusesExplicitRecordingByDefault(self, monkeypatch):
+    def testMediaPolicyDefaultOffAndExplicitRecordingSupported(self, monkeypatch):
         from neurova.computer_use import realtime_session as rs
 
         policy = rs.mediaPolicy()
         assert policy["persist_frames"] is False
         assert policy["persist_audio"] is False
         assert policy["mode"] == "memory_only"
-        # 显式本地录制未实现前仍保持不落盘（不伪造可落盘）
+        assert policy["recording_supported"] is True
+        assert policy["recording"]["enabled"] is False
+        # R4：显式本地录制已实现，仅显式开启才落盘；默认仍保持 memory_only
         monkeypatch.setenv("NEUROVA_CU_REALTIME_RECORD", "on")
         policy2 = rs.mediaPolicy()
-        assert policy2["persist_frames"] is False
-        assert policy2["persist_audio"] is False
+        assert policy2["persist_frames"] is True
+        assert policy2["persist_audio"] is True
+        assert policy2["mode"] == "local_recording"
         assert policy2["recording_requested"] is True
-        assert policy2["recording_supported"] is False
+        assert policy2["recording_supported"] is True
+        assert policy2["recording"]["enabled"] is True
 
 
 # ── 语音“停/继续”打断 ─────────────────────────────────────────────

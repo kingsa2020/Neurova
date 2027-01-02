@@ -11,7 +11,8 @@
 - 能力门：复用 `stream_lane.resolveStreamLane`（`model_facts.realtime` + 权限 +
   `NEUROVA_CU_STREAM`）；不可用回退 fast/slow，不伪流式；
 - 媒体默认不落盘：帧/音频只在内存环形缓冲与 provider 回调中存在，停止即清空，
-  `mediaPolicy()` 恒报 memory_only（显式录制未实现，不伪造可落盘）；
+  `mediaPolicy()` 默认报 memory_only；仅显式开启 `NEUROVA_CU_REALTIME_RECORD=on`
+  时走本地录制目录（`realtime_recording.RealtimeMediaRecorder`，保留期/上限/审计见该模块）；
 - 假 duplex `LocalDuplexProvider` 用于无付费模型验证流控/背压/中断/安全门；
 - SLO 内存埋点：`frame_to_model_ms` / `first_action_ms` / `action_to_feedback_ms` /
   `barge_in_stop_ms` / `safety_block_ms` / fps / bytes / dropped；
@@ -22,8 +23,8 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import inspect
-import os
 import threading
 import time
 from collections import deque
@@ -34,6 +35,20 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from neurova.computer_use import stream_lane as _stream_lane
 from neurova.computer_use import voice_lane as _voice_lane
 from neurova.computer_use.overlay import OverlayBoard, buildOverlayStatePayload, overlayEventSummary
+from neurova.computer_use.realtime_privacy import (
+    RETENTION_POLICY,
+    ocrScreenTextSummary,
+    screenTextOcrEnabled,
+    summarizeActionParams,
+    summarizeScreenText,
+    summarizeText,
+    summarizeTranscript,
+)
+from neurova.computer_use.realtime_recording import (
+    RECORD_ENV,
+    RealtimeMediaRecorder,
+    recordingConfig,
+)
 from neurova.computer_use.realtime_safety import RealtimeSafetyStack
 from neurova.computer_use.scoped_state import SessionScope
 from neurova.core.logger import get_logger
@@ -55,7 +70,6 @@ __all__ = [
 ]
 
 REALTIME_CONTRACT = "neurova.cu.realtime.v1"
-RECORD_ENV = "NEUROVA_CU_REALTIME_RECORD"
 
 # 测试可替换（能力协商单源入口）
 _resolveStreamLane = _stream_lane.resolveStreamLane
@@ -72,10 +86,6 @@ class SessionState(str, Enum):
 
 def _now() -> float:
     return time.monotonic()
-
-
-def _flag(value: Any) -> bool:
-    return str(value or "").strip().lower() in ("1", "true", "yes", "on")
 
 
 @dataclass(frozen=True)
@@ -153,16 +163,17 @@ def mediaPolicy(
     ringAudio: int = 16,
     env: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
-    """媒体保留策略（默认不落盘；显式录制未实现前仍保持 memory_only）。"""
-    envMap = os.environ if env is None else env
-    requested = _flag(envMap.get(RECORD_ENV, ""))
+    """媒体保留策略（默认不落盘；仅显式开启本地录制才落盘）。"""
+    cfg = recordingConfig(env)
+    enabled = bool(cfg.get("enabled"))
     return {
-        "mode": "memory_only",
-        "persist_frames": False,
-        "persist_audio": False,
-        "retain_on_stop": False,
-        "recording_requested": requested,
-        "recording_supported": False,
+        "mode": "local_recording" if enabled else "memory_only",
+        "persist_frames": enabled,
+        "persist_audio": enabled,
+        "retain_on_stop": enabled,
+        "recording_requested": bool(cfg.get("requested")),
+        "recording_supported": True,
+        "recording": cfg,
         "ring_frames": max(1, int(ringFrames or 8)),
         "ring_audio": max(1, int(ringAudio or 16)),
     }
@@ -190,14 +201,14 @@ def negotiateRealtimeCapability(
         "mime": "image/jpeg",
         "max_fps": float(lane.get("max_fps") or _stream_lane.STREAM_MAX_FPS),
         "max_edge": int(lane.get("max_frame_edge") or 960),
-        "memory_only": True,
+        "memory_only": not policy["persist_frames"],
     }
     out["audio"] = {
         "format": "pcm16",
         "sampleRate": 16000,
         "channels": 1,
         "available": bool(lane.get("voice_available")),
-        "memory_only": True,
+        "memory_only": not policy["persist_audio"],
     }
     if not out.get("available"):
         out.setdefault("fallback", "fast_slow")
@@ -377,6 +388,15 @@ class LocalDuplexProvider(RealtimeProvider):
         self.ringCapacity = max(1, int(ringCapacity or 8))
         self.latencyMs = max(0.0, float(latencyMs or 0.0))
         self.transcriber = transcriber
+        self.network = {
+            "allowed": True,
+            "local_only": True,
+            "source": "in_process",
+            "egress": "in_process",
+            "host": "",
+            "allowed_hosts": [],
+            "reason": "",
+        }
         self.session: Optional["RealtimeSession"] = None
         self.connected = False
         self._lock = threading.RLock()
@@ -522,8 +542,19 @@ class RealtimeSession:
         self._clock = clock or _now
         self._startClock = startClock or self._clock
         self._media = dict(media or mediaPolicy())
+        recCfg = self._media.get("recording")
+        if not isinstance(recCfg, dict):
+            recCfg = recordingConfig()
+        self._recorder = RealtimeMediaRecorder(
+            scope, config=recCfg, onEvent=self._onRecordingEvent,
+        )
         self._ringFrames = deque(maxlen=max(1, int(self._media.get("ring_frames", 8))))
         self._ringAudio = deque(maxlen=max(1, int(self._media.get("ring_audio", 16))))
+        self._transcriptRing: deque = deque(maxlen=16)
+        self._screenTextSummary: Dict[str, Any] = {}
+        self._lastOcrSummary: Dict[str, Any] = {}
+        self._ocrCache: Dict[str, Any] = {}
+        self._flaggedVerdicts = 0
         self._lock = threading.RLock()
         self._state = SessionState.IDLE
         self._stopReason = ""
@@ -563,6 +594,147 @@ class RealtimeSession:
 
     def setVoiceCommandDetector(self, detector: Optional[Callable[[AudioChunk], Any]]) -> None:
         self._voiceDetector = detector if callable(detector) else None
+
+    # ── 媒体录制 / 最小保留摘要 ──────────────────────────────────
+    def mediaStatus(self) -> Dict[str, Any]:
+        """媒体策略 + 录制运行态（状态读面唯一出处；无密钥/无媒体内容）。"""
+        policy = dict(self._media)
+        rec = self._recorder.snapshot()
+        policy["recording"] = {
+            **(policy.get("recording") if isinstance(policy.get("recording"), dict) else {}),
+            **rec,
+        }
+        enabled = bool(policy["recording"].get("enabled"))
+        policy["mode"] = "local_recording" if enabled else "memory_only"
+        policy["persist_frames"] = enabled
+        policy["persist_audio"] = enabled
+        policy["retain_on_stop"] = enabled
+        return policy
+
+    def _onRecordingEvent(
+        self, action: str, snapshot: Dict[str, Any], extra: Dict[str, Any],
+    ) -> None:
+        """录制开始/停止/失败落既有 desktop_audit（只记摘要，不记媒体内容/原文）。"""
+        try:
+            from neurova.security.desktop_audit import get_desktop_audit_store
+
+            evidence = {
+                "action": str(action),
+                "session_dir_name": str(snapshot.get("session_dir_name") or ""),
+                "mode": str(snapshot.get("mode") or ""),
+                "format": dict(snapshot.get("format") or {}),
+                "retention_hours": snapshot.get("retention_hours"),
+                "max_bytes": snapshot.get("max_bytes"),
+                "frames_written": int(snapshot.get("frames_written") or 0),
+                "audio_chunks_written": int(snapshot.get("audio_chunks_written") or 0),
+                "bytes_written": int(snapshot.get("bytes_written") or 0),
+                "stop_reason": str(snapshot.get("stop_reason") or ""),
+                "error": str(snapshot.get("error") or ""),
+                "limit_reached": bool(snapshot.get("limit_reached", False)),
+            }
+            cleanup = snapshot.get("last_cleanup") or {}
+            evidence["cleanup"] = {
+                "removed": int(cleanup.get("removed") or 0),
+                "errors": len(cleanup.get("errors") or []),
+            }
+            success = action != "start_failed" and not (
+                action == "stop" and evidence["stop_reason"] == "write_failed"
+            )
+            get_desktop_audit_store().record_computer_action(
+                "realtime_recording",
+                {},
+                {
+                    "success": bool(success),
+                    "action_result": {
+                        "effect": "unverifiable",
+                        "route": "realtime",
+                        "delivery": "not_applicable",
+                        "evidence": evidence,
+                    },
+                },
+                0.0,
+                user_id=self._owner or None,
+                session_id=self.scope.sessionKey,
+            )
+            logger.debug(
+                "实时录制事件: action=%s frames=%s audio=%s bytes=%s",
+                evidence["action"], evidence["frames_written"],
+                evidence["audio_chunks_written"], evidence["bytes_written"],
+            )
+        except Exception:  # noqa: BLE001 - 审计失败不阻断实时会话
+            logger.debug("实时录制审计记录失败（不阻断）", exc_info=True)
+
+    def noteScreenText(self, text: Any, *, source: str = "screen") -> Dict[str, Any]:
+        """登记屏幕文本摘要（只存 chars/sha256，不保留原文）。"""
+        summary = summarizeScreenText(text, source=source)
+        with self._lock:
+            self._screenTextSummary = dict(summary)
+        return dict(summary)
+
+    def _retentionStatusLocked(self) -> Dict[str, Any]:
+        screenText = self._screenTextSummary or self._lastOcrSummary
+        return {
+            "transcript_turns": len(self._transcriptRing),
+            "transcript_chars": sum(
+                len(str(entry.get("text") or "")) for entry in self._transcriptRing
+            ),
+            "screen_text": (
+                dict(screenText)
+                if screenText
+                else {"available": False, "reason": "no_screen_text"}
+            ),
+            "ocr_enabled": screenTextOcrEnabled(),
+            "flagged_verdicts": int(self._flaggedVerdicts),
+        }
+
+    def _resolveScreenTextSummary(self) -> Dict[str, Any]:
+        with self._lock:
+            if self._screenTextSummary:
+                return dict(self._screenTextSummary)
+            latest = self._ringFrames[-1] if self._ringFrames else None
+        if latest is None:
+            return {"available": False, "reason": "no_frame"}
+        try:
+            summary = ocrScreenTextSummary(
+                bytes(latest.payload or b""), cache=self._ocrCache,
+            )
+        except Exception as exc:  # noqa: BLE001 - 摘要失败如实点名
+            return {"available": False, "reason": f"ocr_error: {type(exc).__name__}"}
+        if isinstance(summary, dict) and summary.get("available"):
+            with self._lock:
+                self._lastOcrSummary = dict(summary)
+        return summary
+
+    def _buildRetentionSummary(
+        self, *, tool: str = "", params: Any = None, text: str = "", speech: bool = False,
+    ) -> Dict[str, Any]:
+        screenText = self._resolveScreenTextSummary()
+        with self._lock:
+            transcript = summarizeTranscript(list(self._transcriptRing))
+            latest = self._ringFrames[-1] if self._ringFrames else None
+            self._flaggedVerdicts += 1
+        screen: Optional[Dict[str, Any]] = None
+        if latest is not None:
+            payload = bytes(latest.payload or b"")
+            screen = {
+                "frame_seq": int(latest.seq),
+                "width": int(latest.width),
+                "height": int(latest.height),
+                "mime": str(latest.mime),
+                "bytes": len(payload),
+                "sha256": hashlib.sha256(payload).hexdigest() if payload else "",
+            }
+        if speech:
+            action = {"kind": "speech", **summarizeText(text)}
+        else:
+            action = summarizeActionParams(tool, params)
+        return {
+            "policy": dict(RETENTION_POLICY),
+            "transcript": transcript,
+            "screen_text": screenText,
+            "screen": screen,
+            "action": action,
+        }
 
     def _emit(self, kind: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         event = {
@@ -620,7 +792,10 @@ class RealtimeSession:
                     "frames_dropped": self._framesDropped,
                     "audio_dropped": self._audioDropped,
                 },
-                "media_policy": dict(self._media),
+                "media_policy": self.mediaStatus(),
+                "recording": self._recorder.snapshot(),
+                "provider_network": dict(getattr(self.provider, "network", {}) or {}),
+                "retention": self._retentionStatusLocked(),
                 "slo": self._slo.summary(),
                 "overlay": self._overlay.snapshot(),
                 "safety": {
@@ -657,6 +832,7 @@ class RealtimeSession:
             self._startedPerf = time.perf_counter()
             self._stopReason = ""
             self._slo.start()
+        self._recorder.start()
         self._transition(SessionState.ACTIVE, reason="")
         return self.status()
 
@@ -737,6 +913,7 @@ class RealtimeSession:
             self.provider.close()
         except Exception:  # noqa: BLE001 - provider 关闭失败不阻断停止
             pass
+        self._recorder.stop(self._stopReason)
         self._emit("status", {"state": SessionState.STOPPED.value, "reason": self._stopReason})
         return {
             "stopped": True,
@@ -784,6 +961,10 @@ class RealtimeSession:
             ok = bool(self.provider.sendVideo(forwarded))
         except Exception:  # noqa: BLE001 - provider 发送失败不伪造已送达
             ok = False
+        try:
+            recorded = bool(self._recorder.writeFrame(forwarded))
+        except Exception:  # noqa: BLE001 - 录制失败不阻断推流（状态由录制器如实暴露）
+            recorded = False
         self._emit("frame_meta", forwarded.metadata())
         return {
             "accepted": True,
@@ -793,6 +974,7 @@ class RealtimeSession:
             "height": forwarded.height,
             "mime": forwarded.mime,
             "provider_ok": ok,
+            "recorded": recorded,
         }
 
     def pushAudioChunk(self, chunk: AudioChunk) -> Dict[str, Any]:
@@ -815,6 +997,10 @@ class RealtimeSession:
             ok = bool(self.provider.sendAudio(forwarded))
         except Exception:  # noqa: BLE001
             ok = False
+        try:
+            recorded = bool(self._recorder.writeAudio(forwarded))
+        except Exception:  # noqa: BLE001 - 录制失败不阻断音频流
+            recorded = False
         if callable(self._voiceDetector):
             try:
                 detected = self._voiceDetector(forwarded)
@@ -829,6 +1015,7 @@ class RealtimeSession:
             "bytes": len(forwarded.payload or b""),
             "duration_ms": round(forwarded.duration_ms, 3),
             "provider_ok": ok,
+            "recorded": recorded,
         }
 
     def submitText(self, text: Any, *, source: str = "text") -> Dict[str, Any]:
@@ -838,6 +1025,11 @@ class RealtimeSession:
         raw = str(text or "")
         with self._lock:
             self._textsReceived += 1
+            if raw.strip():
+                self._transcriptRing.append({
+                    "role": "user", "text": raw,
+                    "source": str(source or "text"), "ts": float(self._clock()),
+                })
         try:
             ok = bool(self.provider.sendText(raw))
         except Exception:  # noqa: BLE001
@@ -865,6 +1057,11 @@ class RealtimeSession:
         raw = str(text or "").strip()
         if not raw or not final or not _voice_lane.isCompleteUtterance(raw, final=final):
             return {"handled": False, "action": "none", "reason": "incomplete_utterance", "text": raw}
+        with self._lock:
+            self._transcriptRing.append({
+                "role": "user", "text": raw,
+                "source": str(source or "voice"), "ts": float(self._clock()),
+            })
         control = _voice_lane.parseVoiceControl(raw)
         if control is None:
             return {"handled": False, "action": "none", "reason": "not_control", "text": raw}
@@ -1013,8 +1210,10 @@ class RealtimeSession:
         *,
         toolName: str = "",
         foregroundTitle: Optional[str] = None,
+        params: Any = None,
+        text: str = "",
     ) -> None:
-        """实时安全裁决落既有 desktop_audit 通道（只记摘要，不记敏感原文）。"""
+        """实时安全裁决落既有 desktop_audit 通道（只记摘要/哈希，不记敏感原文）。"""
         try:
             gates = dict(getattr(verdict, "gates", {}) or {})
             reviewGate = dict(gates.get("review") or {})
@@ -1031,6 +1230,10 @@ class RealtimeSession:
 
             secondGate = dict(gates.get("second_layer") or {})
             secondStatus = str(secondGate.get("status") or "")
+            retention = self._buildRetentionSummary(
+                tool=toolName, params=params, text=text,
+                speech=(str(stage) == "pre_response"),
+            )
             summary = {
                 "stage": str(stage),
                 "tool": str(toolName or ""),
@@ -1056,6 +1259,7 @@ class RealtimeSession:
                         str(secondGate.get("reason") or "")
                     )[:160],
                 },
+                "retention": retention,
             }
             allowed = bool(getattr(verdict, "allowed", False))
             refusalCode = (
@@ -1129,6 +1333,10 @@ class RealtimeSession:
                 "code": verdict.code, "error": blocked,
                 "safety_verdict": verdict.asDict(),
             }
+            self._auditSafetyVerdict(
+                "pre_action", verdict, toolName=toolName,
+                foregroundTitle=foregroundTitle, params=safeParams,
+            )
             self._slo.recordActionBlocked()
             self._emit("action", {
                 "tool": toolName, "dispatched": False, "code": verdict.code,
@@ -1154,7 +1362,8 @@ class RealtimeSession:
         else:
             verdict = _evaluate()
         self._auditSafetyVerdict(
-            "pre_action", verdict, toolName=toolName, foregroundTitle=foregroundTitle
+            "pre_action", verdict, toolName=toolName, foregroundTitle=foregroundTitle,
+            params=safeParams,
         )
         self._slo.record("safety_block_ms", verdict.latency_ms)
         self._emit("safety_verdict", {
@@ -1294,7 +1503,7 @@ class RealtimeSession:
         verdict = self.safety.evaluatePreResponse(
             raw, tenantId=self.scope.tenantId, sessionKey=self.scope.sessionKey
         )
-        self._auditSafetyVerdict("pre_response", verdict)
+        self._auditSafetyVerdict("pre_response", verdict, text=raw)
         self._slo.record("safety_block_ms", verdict.latency_ms)
         self._emit("safety_verdict", {**verdict.asDict(), "source": "speech"})
         if not verdict.allowed:
@@ -1303,6 +1512,12 @@ class RealtimeSession:
                 "final": bool(final),
             })
             return {"allowed": False, "code": verdict.code, "text": "", "audio_delivered": False}
+        if raw.strip():
+            with self._lock:
+                self._transcriptRing.append({
+                    "role": "assistant", "text": raw, "source": "speech",
+                    "ts": float(self._clock()),
+                })
         delivered = False
         if audio and callable(self._audioOut):
             try:
@@ -1349,6 +1564,7 @@ class RealtimeSession:
         for task in tasks:
             if not task.done():
                 task.cancel()
+        self._recorder.stop(reason)
         self._transition(SessionState.FAILED, reason=reason)
 
     async def step(self) -> Dict[str, Any]:

@@ -47,6 +47,19 @@ def _json_log_enabled() -> bool:
     return os.environ.get("NEUROVA_LOG_JSON", "").strip() == "1"
 
 
+def summarizeTextForLog(text: object) -> str:
+    """日志出口文本摘要（R4 日志隐私）：只输出字符数与 sha256 前缀，不输出原文。"""
+    if text is None:
+        return "<empty>"
+    raw = str(text)
+    if not raw:
+        return "<empty>"
+    import hashlib
+
+    digest = hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:12]
+    return f"<text chars={len(raw)} sha256={digest}>"
+
+
 class _JsonLogFormatter(logging.Formatter):
     """单行 JSON 日志格式器：msg/context 全经 json.dumps（引号安全）。"""
 

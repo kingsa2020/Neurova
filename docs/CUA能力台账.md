@@ -354,8 +354,8 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
   `VideoFrame`/`AudioChunk` 输入（单调时间戳/序号/尺寸/显示器/采样率，构造校验）、
   `LocalDuplexProvider` 假全双工（动作/覆盖层/语音脚本 + 帧送达回调）、
   `negotiateRealtimeCapability` 复用 `stream_lane.resolveStreamLane` 能力门、
-  `mediaPolicy` 默认 `memory_only`（帧/音频仅内存环形缓冲，停止清空，显式录制未实现
-  且 `recording_supported=false`）、SLO 内存埋点（`frame_to_model_ms`/`first_action_ms`/
+  `mediaPolicy` 默认 `memory_only`（帧/音频仅内存环形缓冲，停止清空；显式本地录制默认关，
+  见下文本批 R4）、SLO 内存埋点（`frame_to_model_ms`/`first_action_ms`/
   `action_to_feedback_ms`/`barge_in_stop_ms`/`safety_block_ms`/fps/bytes/dropped，
   p50/p95 汇总）、事件载荷净化（无 base64/像素）。
 - **语音停/继续打断**：`voice_lane.parseVoiceControl` 封闭白名单（停/暂停/继续/恢复中英
@@ -396,7 +396,8 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
   （无系统回环/AEC/降噪）；语音停/继续真机证据用 TTS 合成音频 → 真实 whisper ASR（未用物理
   麦克风说“停”）；Web 前端覆盖层渲染仍只消费既有 `computer_action.payload.overlay` 四形状
   （实时 `overlay` 的 note/clear 前端渲染与 WS 推送留 R3——已由下文本批 NEUR-6 收口）；
-  显式本地录制未实现（默认且当前仅 memory_only）；macOS/Linux 仍留接口未落。
+  显式本地录制默认关（`NEUROVA_CU_REALTIME_RECORD=on` 显式开启，见下文本批 R4）；
+  macOS/Linux 仍留接口未落。
 - **真实时 provider 适配层与对照基准（2027-01-02 第二批）**：
   - `llm/model_facts.py` 的 `realtime` 事实扩展识别嵌套 `metadata.type == "realtime"` /
     `recommended_api == "live"` / `api.live`（仍不把 audio/video 理解位当实时）；据此本机既有
@@ -807,6 +808,161 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
     多会话可各建一个 HUD 窗口（类级 WNDPROC 按 hwnd 路由），但 live-verify 只跑单会话；
     `WDA_EXCLUDEFROMCAPTURE` 在旧系统降级 `WDA_MONITOR`/`none` 并如实暴露；note 原文只在
     内存事件/WS 展示帧与绘制中，HUD 状态块脱敏（既有 `realtime.session.overlay` 状态读面原样）。
+
+- **R4 隐私与数据治理：显式本地录制 + 安全标记最小保留 + 本地/企业 provider 不出本机 + 隐私审计（2027-01-02 第九批）**：
+  - **显式本地录制（默认关零落盘）**：新增 `neurova/computer_use/realtime_recording.py` 作为
+    连续帧/音频落盘的唯一实现；配置单源 `recordingConfig(env)`：`NEUROVA_CU_REALTIME_RECORD`
+    默认关（`1/true/yes/on` 开、`0/false/no/off` 关；非法值按关处理并
+    `source=env_invalid` + `invalid` 点名）、`NEUROVA_CU_REALTIME_RECORD_DIR`（默认数据根
+    `realtime_recordings/`）、`NEUROVA_CU_REALTIME_RECORD_RETENTION_HOURS`（默认 24h）、
+    `NEUROVA_CU_REALTIME_RECORD_MAX_MB`（默认 64MB）。目录
+    `<record_dir>/<tenant>_<session>_<YYYYMMDD-HHMMSS>_<rand>/`：`manifest.json`
+    （会话元数据/保留期/上限/计数/停止原因，无密钥无原文）、`frames.jsonl`（seq/ts/宽高/
+    mime/bytes/sha256/file）、`frames/frame-NNNNNN.jpg`、`audio.jsonl`、
+    `audio/audio.pcm`；`safeRecordName` 归一目录名防路径穿越。默认关不建目录、零文件；
+    启动失败 `record_start_failed` 诚实暴露且不拖垮会话；超单次上限 `size_limit_exceeded`
+    停止；启动与停止触发 `cleanupExpiredRecordings` 按保留期清理过期录制目录（只动含
+    `manifest.json` 的本模块目录、排除当前目录、失败进 `last_cleanup.errors`）。状态读面：
+    `/v1/computer/desktop/realtime/status` 的 `realtime.media_policy`（`mode` 为
+    `memory_only`/`local_recording`、`persist_frames`/`persist_audio`/`retain_on_stop`、
+    `recording` 配置+运行态含 `enabled/active/session_dir/frames_written/
+    audio_chunks_written/bytes_written/limit_reached/last_cleanup/error`）与
+    `realtime.session.recording`；`realtime_windows` 状态读面改走
+    `session.mediaStatus()`（同一事实源）。审计沿用 `desktop_audit` 的
+    `realtime_recording`（start/stop/start_failed 摘要：mode/format/retention_hours/
+    max_bytes/frames_written/audio_chunks_written/bytes_written/stop_reason/error/cleanup，
+    无媒体内容/无密钥/无原文）。
+  - **安全标记最小保留**：新增 `neurova/computer_use/realtime_privacy.py`；安全栈 verdict
+    （blocked/review_required/second_layer/pre_response，含早退 blocked 路径）写既有
+    `desktop_audit` 的 `realtime_safety` 时追加 `retention` 块：
+    `policy={raw_text: False, raw_pixels: False, digest: "sha256"}`、`transcript`（近期
+    用户/助手轮次 turns/chars/sha256，内存环上限 16 条）、`screen_text`（优先
+    `noteScreenText` 摘要，否则对最新帧本地 OCR 取 chars/blocks/confidence/engine/sha256；
+    降采样上限 512px、3s 超时、结果缓存，失败/超时/关闭/不可解码如实
+    `available=False+reason`；`NEUROVA_CU_REALTIME_SCREEN_TEXT_OCR=off` 可关；不存原文/
+    像素）、`screen`（最新帧 seq/宽高/mime/bytes/sha256）、`action`（`params_keys` +
+    `params_sha256`；pre_response 为响应文本 chars/sha256）。状态读面
+    `realtime.session.retention`（transcript_turns/transcript_chars/screen_text/
+    ocr_enabled/flagged_verdicts）。`submitText`/`handleVoiceTranscript`/放行 speech 记入
+    transcript 环（仅内存、审计只取摘要哈希）。
+  - **本地/企业 provider 数据不出本机**：`realtime_providers.py` 新增
+    `NEUROVA_REALTIME_LOCAL_ONLY`（默认关＝保持既有路由语义；`1/true/yes/on` 开、
+    `0/false/no/off` 关；非法值 fail-closed 开启并 `source=env_invalid`）与
+    `NEUROVA_REALTIME_LOCAL_HOSTS` 白名单（hostname/IP/CIDR）；
+    `checkRealtimeEndpointAllowed` 按显式网段分类（loopback、RFC1918、link-local、
+    ULA、`.local`、显式白名单；`0.0.0.0`/`::` 与 TEST-NET/198.18/15/文档段一律 external
+    被拒；不使用 `ip.is_private` 宽泛判定）。`NEUROVA_REALTIME_PROVIDER=local-duplex`
+    选择进程内 provider（`transport=in-process`、`egress=in_process`、零网络）；未知值
+    诚实 `unsupported_realtime_provider`。`resolveRealtimeProviderConfig` 附 `network`；
+    `createRealtimeProvider` 连接前拒绝 `realtime_local_only_blocked`（meta 不含密钥）；
+    `OpenAIRealtimeWSProvider.connect` 连接前守卫，被拒抛 `ConnectionError` 且
+    `lastError` 无密钥；`LocalDuplexProvider.network` 如实。状态读面：
+    `/v1/computer/desktop/realtime/status` 的 `realtime.provider_network`、
+    `/v1/computer/status` 的 `realtime_network`（`networkPolicySnapshot`）、
+    `computer_status.realtime_lane.network_policy`、start 结果（含 already_active）
+    `provider_network`。
+  - **日志隐私根修**：`core/logger.py` 新增 `summarizeTextForLog`（`<text chars=N
+    sha256=12hex>`，空为 `<empty>`）；`agent_core.py` 4 处（ASR 两处/收到消息/收到用户输入）、
+    `channels/xiaoyi.py` 3 处、`channels/mqtt.py` 1 处原文日志改摘要（行数不变，尺寸棘轮
+    通过）。
+  - **隐私审计结论（配置/脱敏/保留期）**：
+    - `turn_context`（`neurova/core/turn_context.py`）：纯 `ContextVar` 内存态，无磁盘写；
+      感知图单槽仅内存、取用即清、按轮重置；无密钥/无落盘。相邻持久化 `context_pool`
+      写穿 `data/<agent>/context_ledger.db`（`EvictionLedgerDB`/FTS5，按
+      user_id/agent_id/session_id 隔离；GC `keep_count=5000`/`keep_days=30`，每 20 次归档
+      触发 `_maybeGcLedger`，失败进 `retention_stats`）。
+    - 对话历史（`neurova/session_manager.py`/`mem_core.py`）：
+      `data/<agent_id>/sessions/session_<sid>_<date>.json`（`NEUROVA_SESSION_JSONL=1` 走
+      两段式 JSONL + `_timeline/<sid>.jsonl`；`NEUROVA_SESSIONS_DIR` 可覆写；
+      `_summary_index.json` sidecar）；明文存 user/assistant 全文 + metadata；无自动
+      TTL/清理（仅手动 `delete_session`/`archive_session`）；会话归属 `session_owner_id`
+      隔离。**边界/建议**：按需补保留期策略或显式清理入口。
+    - 日志（`core/logger.py` + `start.py`）：logger 仅 `StreamHandler`/可选 JSON
+      （`NEUROVA_LOG_JSON=1`）；`start.py` 重定向到 `logs/server.log`（append），启动时
+      >20MB 轮转 3 份备份；`logs/launcher.log` 同型；无按时间保留。`LoggingMiddleware`
+      记 method/path + `redactQuery` 脱敏 query，`log_body=False` 默认不记 body；已修
+      `agent_core`/`xiaoyi`/`mqtt` 8 处原文日志。**剩余边界/建议**：仓内仍有散落
+      raw 文本前缀日志（如 `memory_retrieval_chain.py` query[:50]、
+      `crystallized_experience_manager.py`、`post_chat_reflection.py`、
+      `security/approval_manager.py` command[:50] 等），建议后续收口中央日志脱敏/级别策略。
+    - 截图工具（`computer_use`）：`computer_screenshot` 返回元数据（无 base64），图像走
+      `_emit_computer_event(screenshot_base64=...)` WS 帧（内存同步历史
+      `UnifiedSession.history` 默认 max 1000，无磁盘持久化）与 `turn_context` 感知槽；
+      `frame_cache`（`MAX_FRAMES_PER_SESSION=3`/`MAX_SESSIONS=32` 内存 LRU）、
+      `action_refresh`（内存 LRU 8 会话）、`frame_registry` 均内存；CLI
+      `python -m neurova.computer_use screenshot --out` 仅显式路径写文件；`desktop_audit`
+      白名单列永不存截图；工具账本 `data/tool_call_journal.db`（只读工具不记账；
+      `_TEXT_RESULT_FIELDS` 对 type/paste/set_value/click_text/shell/ssh/clipboard 脱敏）。
+      **边界/建议**：工具账本无 TTL 清理，后续可加保留期。
+    - 多 provider（`data/llm/providers.json`）：`_save_config` 用
+      `to_dict(encrypt=True)`（`encrypted_api_key`、`api_key=None`，主密钥
+      `NEUROVA_MASTER_KEY`；未配置时告警并按空口令派生密钥、旧密文自动迁移重加密）；
+      API 返回 `masked_api_key`（前 4 + `***` + 后 4）；realtime 配置解析/创建 meta 不含
+      `api_key`，WS 统计 URL 去查询串。出站路径：实时 provider 送帧/音频/文本/工具结果到
+      配置端点，第二层 reviewer 送动作参数/文本（≤2000 字符）到既有 LLM；默认路由不变；
+      新增 local-only 白名单与 `local-duplex` 进程内 provider。**边界/建议**：生产部署应
+      显式配置 `NEUROVA_MASTER_KEY`。
+    - WS 广播帧：`SessionSyncManager` 仅内存（history `max_history_size=1000`，无文件写）；
+      `computer_action` params/summary 走 `emit_masking.maskSensitiveParams/
+      maskSensitiveText`，screenshot base64 原样进帧（仅内存/传输，边界：连接客户端/代理
+      可见）；realtime `overlay` notes 原文仅内存/展示帧（顶层 summary 计数；审计无原文；
+      既有 `realtime.session.overlay` 状态读面仍含 note 文本为 R3 已登记边界）；
+      `speech` 放行文本 raw[:500]（阻断为空）、`safety_verdict` reasons/details 经
+      `_stripEventData` 与 `redactSensitiveText`、`voice_control` 文本在帧内；新
+      `retention` 摘要仅在审计 evidence。
+    - 桌面审计（`security/desktop_audit.py`）：列白名单、target 仅窗口标题/URL host、
+      默认 90 天保留（`NEUROVA_DESKTOP_AUDIT_RETENTION_DAYS`，<=0 关）、按 1h 节流清理、
+      evidence JSON 摘要。
+    - 录制目录：仅显式开启才创建；manifest/index 无密钥/原文/像素（媒体文件本身为帧/
+      音频）；保留期 + 单次上限 + 审计摘要。
+  - **真机 live-verify（2027-01-02，真 `create_app()` + uvicorn、隔离数据根 + 临时端口 +
+    bootstrap admin 登录；本地假 OpenAI Realtime WS 服务；真桌面连续帧 + 独立 Tk 窗口
+    承载 OCR 文本；清宿主代理 `NO_PROXY=127.0.0.1,localhost`）**：
+    ```text
+    PASS default_off_network_policy local_only=True source=env
+    PASS default_off_zero_disk mode=memory_only recording_active=False frames_recorded=0 record_dir_exists=False files=0 audit_rows=0 frame_updates=3
+    PASS start_on_200 state=active mode=local_recording recording_active=True retention_hours=0.0003 max_bytes=8388608 provider_network_egress=loopback provider_network_allowed=True
+    PASS recording_files frames=3 frame_files=3 bytes_written=177452 session_dir_name=default_6aff9944_20270102-204337_7d2295
+    PASS safety_retention verdict=review_required transcript_turns=1 transcript_chars=33 screen_text_available=True ocr_blocks=1 screen_chars=30 screen_sha=a8de6f6d286f action_sha=2149b3ea4c08 status_retention_match=True no_raw=True
+    PASS recording_audit rows=2 actions=['start', 'stop'] frames_written=23 bytes_written=1359877 no_media_no_secret=True
+    PASS retention_cleanup old_dir_removed=True old_dir=default_6aff9944_20270102-204337_7d2295 new_dir=default_b89c3179_20270102-204342_ab80c3 cleanup_removed=1 audit_cleanup_removed=1
+    PASS no_secret_on_disk audit_db_data_dir_log_clean=True
+    PASS local_only_external_refused status=409 code=realtime_provider_unavailable reason=realtime_local_only_blocked host=198.51.100.10 elapsed_ms=17.9 no_api_key=True
+    LIVE_VERIFY_OK
+    ```
+    （命令：清宿主代理后 `.venv/Scripts/python.exe C:/Users/xccoo/.capy/work/scratch/r4_privacy_live_verify.py`；
+    首跑在场景 C 暴露根因：`ip.is_private` 把 `198.51.100.0/24`（TEST-NET-2）误判为私网，
+    致 local-only 放行外部地址并落到 `connect_failed`；改为显式 RFC1918/ULA 网段表后重跑
+    通过。后端日志 `Registered router: /v1/computer` 在，`[ERROR]` 与密钥/原文命中均为 0。）
+  - **测试**：新增 `tests/unit/computer_use/test_realtime_recording_r4.py`（10 项）、
+    `tests/unit/computer_use/test_realtime_privacy_r4.py`（10 项）、
+    `tests/unit/core/test_log_privacy_r4.py`（4 项）；更新
+    `tests/unit/computer_use/test_realtime_session.py`（原「默认拒绝显式录制」断言改为
+    「默认关且显式开启支持」）、`tests/unit/api/test_desktop_realtime_api.py`（增
+    `TestRealtimeRecordingApi::testRecordingStateStatusAndAuditOverHttp`；并根修既有
+    `test_start_status_text_review_stop_over_http` 的 WS 事件计数等待竞态——原等待谓词
+    命中首条事件即返回，随后立刻数 ≥2 偶发假红，现等待条件与断言同口径，连续 5 次 65
+    passed）。读数：红灯（实现前）新增/改动 26 failed（`r4_red.txt`）；绿灯新增/改动
+    65 passed；实时/评测/新 3 文件 19 文件 254 passed；API/路由 5 文件 42 passed；审计/
+    清单/台账守卫 54 passed, 1 skipped；教义/路径/台账 69 passed；AS 治理 8 文件 90
+    passed；ratchet/logger parity/渠道相关 8 文件 58 passed；
+    `tests/unit/computer_use` 全量 `3 failed, 2003 passed, 2 skipped`（基线 3 failed /
+    1993 passed / 2 skipped，失败集合逐行一致、零新增：`test_browser_context_isolation.py::TestArtifactOwnership::test_downloadStemCarriesOwnerAndUniqueSuffix`、
+    `test_desktop_key_paste_drag.py::TestRegistration::test_param_whitelists`、
+    `test_route_vocabulary_is_single_source.py::TestNoSecondChannelVocabulary::test_banned_synonyms_absent[control_mode.py]`）；
+    ruff 改动文件 `All checks passed!`；`scripts/check_openapi_snapshot.py` 一致（无 API
+    形状变更，未重生成快照）。
+  - **如实边界**：连续帧/音频录制默认关，仅显式 `NEUROVA_CU_REALTIME_RECORD=on` 才落盘；
+    录制为本地文件格式（逐帧图片 + PCM），未做加密/签名/远端上传；保留期清理只在启动
+    新录制与停止时触发（非后台定时任务）；OCR 摘要仅取最新帧本地识别（依赖
+    `rapidocr-onnxruntime`，超时/关闭/不可解码如实 `available=False`，live-verify 实测
+    降采样 512 后 1 块命中）；local-only 默认关以保持既有 provider 路由语义，显式开启后
+    按 host 字面/网段判定（未做 DNS 解析后的 IP 校验——域名若解析到外网地址需靠
+    `NEUROVA_REALTIME_LOCAL_HOSTS` 白名单显式放行；如需抗 DNS rebinding 应后续补解析
+    后校验）；`local-duplex` 为进程内双工 provider（无真实模型推理）；第二层 reviewer
+    出站仍走既有 LLM 路由（未纳入 local-only 守卫）；日志根修只覆盖点名 8 处，其余
+    散落 raw 前缀日志与对话历史无自动 TTL 已如实登记为剩余边界；`realtime.session.overlay`
+    状态读面仍含 note 文本（R3 已登记）；生产部署应配置 `NEUROVA_MASTER_KEY`。
 
 ## 收口记录（2026-12-20）
 

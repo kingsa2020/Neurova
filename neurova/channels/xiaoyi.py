@@ -10,7 +10,7 @@ import asyncio
 import hashlib
 import hmac
 import json
-from neurova.core.logger import get_logger
+from neurova.core.logger import get_logger, summarizeTextForLog
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
@@ -207,7 +207,7 @@ class XiaoYiAdapter(ChannelAdapter):
                 content = data.get("content", "")
                 session_id = data.get("session_id", "")
 
-                logger.info("小艺收到消息: %s", content)
+                logger.info("小艺收到消息: %s", summarizeTextForLog(content))
 
                 # 发送消息事件
                 if hasattr(self, "on_message"):
@@ -269,7 +269,7 @@ class XiaoYiAdapter(ChannelAdapter):
             if not self._connected or self.ws is None:
                 # 审计 §3.4-3：未连接时原桩打"模拟"日志却 return True——
                 # 上游把没发出去的消息当成功。如实失败。
-                logger.warning("小艺未连接，发送失败: %s", str(content)[:50])
+                logger.warning("小艺未连接，发送失败: %s", summarizeTextForLog(content))
                 return None
 
             # 构建消息
@@ -285,7 +285,7 @@ class XiaoYiAdapter(ChannelAdapter):
 
             # 发送消息
             await self.ws.send(json.dumps(msg_data))
-            logger.info("小艺消息发送成功: %s...", str(content)[:50])
+            logger.info("小艺消息发送成功: %s", summarizeTextForLog(content))
             return ""
 
         except Exception as e:

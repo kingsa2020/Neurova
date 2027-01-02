@@ -202,6 +202,9 @@ def startRealtimeForSession(
             "frames_enabled": existing.runtime.producer is not None,
             "lane": dict(existing.lane), "status": existing.runtime.status(),
             "hud": hudStatus,
+            "provider_network": dict(
+                getattr(existing.runtime.session.provider, "network", {}) or {}
+            ),
         }
     providerObj = provider
     resolvedModel = str(model or "")
@@ -275,6 +278,7 @@ def startRealtimeForSession(
         "ok": True, "already_active": False, "code": "", "reason": "",
         "audio_enabled": audioOn, "frames_enabled": bool(enableFrames),
         "lane": dict(lane), "status": status, "hud": hudStatus,
+        "provider_network": dict(getattr(providerObj, "network", {}) or {}),
     }
 
 
