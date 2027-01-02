@@ -1058,6 +1058,12 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
     MCP 协议层为 stateless 每请求新建会话管理器，工具调用不依赖 MCP 会话状态；会话作用域
     按 `session_id` 查本进程会话表（与 REST 同一边界，跨进程/多副本未做共享）。
 
+### 收口记录（2027-01-02）
+
+- **主链 R0–R4 收口**：按 `docs/08-research/reference_sk_vs_neurova_skydive_2027-01-02.md`（本地资料，gitignored）§8.3 路线，R0 契约与 local-duplex、R1 Windows 连续帧/音频与真实时 provider WS 适配、R2 同步两层安全栈、R3 覆盖层/速度三档/双击 Esc/原生 HUD、R4 隐私治理与 MCP host 共 10 笔提交落地并推送双远端：`be5956569`（R0+Windows R1 切片）、`b0cdb4814`（provider WS 适配 + SLO 基准）、`b8c4f3bf3`（帧节拍根修）、`b2ed87a86`（生产入口接线）、`22a4bb209`（R2 两层安全栈）、`99486f255`（R3 覆盖层）、`4569485ca`（R3 交互控制/速度三档/双击 Esc）、`1f8922385`（R3 原生 HUD）、`a76aaee0e`（R4 隐私）、`4f00097ca`（R4 MCP host）。
+- **验收证据**：各批红灯/绿灯/live-verify 原文与边界见本节上文逐批条目；`tests/unit/computer_use` 全量 `3 failed, 2003 passed, 2 skipped`（3 例存量无关失败，失败集合与基线逐行一致、零新增）。
+- **未做项/阻塞/边界**：逐条见研究文档 §9.4 与本节各批「如实边界」（真实付费实时 provider 同任务对照因 WebRTC/402 无 key 阻塞、OSWorld 2.1 对照未做、macOS/Linux 原生层与 WGC/DXGI、WASAPI/AEC、Gemini Live、Tauri 全局快捷键、dry-run 等未做或留接口）；不宣称全条 100% 完成。
+
 ## 收口记录（2026-12-20）
 
 - 前端覆盖层：`NeurUI/src/composables/useComputerPanel.ts` 新增 `parseOverlayPayload`
