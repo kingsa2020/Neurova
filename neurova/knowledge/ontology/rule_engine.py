@@ -275,26 +275,40 @@ class ForwardChainingEngine:
                                         tenantId=tenant)
         beforeRule = self.rule(ruleId, tenantId=tenant)
         stamp = _now()
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(tenant.strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
         with self._store._lock, self._store._conn:
-            existClause, existParams = tenant_sql_where(tenant)
-            existing = self._store._conn.execute(
-                "SELECT created_at, version FROM ontology_rules"
-                " WHERE %s AND rule_id = ?" % existClause,
-                (*existParams, ruleId)).fetchone()
-            self._store._conn.execute(
-                "INSERT OR REPLACE INTO ontology_rules (tenant_id, rule_id, head_predicate,"
-                " head_subject_var, body_json, negated_predicates, stratification_level,"
-                " enabled, version, created_at, updated_at, shape, head_object_const,"
-                " materialization, evaluation_strategy)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (tenant, ruleId, headPredicate, headSubjectVar, json.dumps(body, ensure_ascii=False),
-                 json.dumps(sorted({a["predicate"] for a in negated}), ensure_ascii=False),
-                 stratum, 1 if enabled else 0, version,
-                 existing["created_at"] if existing else stamp, stamp, shape, headConst,
-                 mode, tier),
-            )
-            if cycles:
-                self._dropRule(ruleId, tenantId=tenant)
+            try:
+                existing = connection.fetchOne(
+                    "SELECT created_at, version FROM ontology_rules WHERE "
+                    + tenantSqlPredicate() + " AND rule_id = :ruleId",
+                    {"ruleId": ruleId})
+                connection.execute(
+                    "INSERT OR REPLACE INTO ontology_rules (tenant_id, rule_id,"
+                    " head_predicate, head_subject_var, body_json, negated_predicates,"
+                    " stratification_level, enabled, version, created_at, updated_at,"
+                    " shape, head_object_const, materialization, evaluation_strategy)"
+                    " VALUES (:__tenantScope, :ruleId, :headPredicate, :headSubjectVar,"
+                    " :bodyJson, :negatedPredicates, :stratum, :enabled, :version,"
+                    " :createdAt, :updatedAt, :shape, :headObjectConst, :materialization,"
+                    " :evaluationStrategy)",
+                    {"ruleId": ruleId, "headPredicate": headPredicate,
+                     "headSubjectVar": headSubjectVar,
+                     "bodyJson": json.dumps(body, ensure_ascii=False),
+                     "negatedPredicates": json.dumps(
+                         sorted({a["predicate"] for a in negated}), ensure_ascii=False),
+                     "stratum": stratum, "enabled": 1 if enabled else 0, "version": version,
+                     "createdAt": existing["created_at"] if existing else stamp,
+                     "updatedAt": stamp, "shape": shape,
+                     "headObjectConst": headConst, "materialization": mode,
+                     "evaluationStrategy": tier})
+                if cycles:
+                    self._dropRule(ruleId, tenantId=tenant)
+            finally:
+                connection.close()
         if cycles:
             raise RuleError("规则 %s 经由否定形成循环，分层无解：%s" % (ruleId, " → ".join(cycles)))
         if existing and existing["version"] != version:
@@ -374,23 +388,44 @@ class ForwardChainingEngine:
         if not rule or not rule.get("enabled"):
             return
         preds = sorted({a["predicate"] for a in rule["body"] if a["predicate"]})
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed()
+        params: Dict[str, Any] = dict(currentParams)
+        placeholders: List[str] = []
+        for index, predicate in enumerate(preds):
+            key = "pred%d" % index
+            placeholders.append(":" + key)
+            params[key] = predicate
+        sql = (
+            "SELECT DISTINCT agent_id FROM knowledge_facts WHERE "
+            + tenantSqlPredicate() + " AND predicate_term_id IN ("
+            + ",".join(placeholders) + ") AND " + currentClause
+        )
         with self._store._lock:
-            agentsClause, agentsParams = tenant_sql_where(tenantId)
-            currentClause, currentParams = KnowledgeFactStore.currentFactWhere()
-            agents = [r["agent_id"] for r in self._store._conn.execute(
-                "SELECT DISTINCT agent_id FROM knowledge_facts"
-                " WHERE %s AND predicate_term_id IN (%s) AND %s"
-                % (agentsClause, ",".join("?" * len(preds)), currentClause),
-                [*agentsParams, *preds, *currentParams]).fetchall()]
+            try:
+                rows = connection.fetchAll(sql, params)
+            finally:
+                connection.close()
+        agents = [r["agent_id"] for r in rows]
         for agentId in agents:
             self._fireRule(rule, agentId, tenantId=tenantId)
 
     def _dropRule(self, ruleId: str, tenantId: str = "default") -> None:
+        from neurova.core.tenant_db import TenantConnection, TenantQueryBuilder
+        from neurova.core.tenant_scope import TenantScope
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        builder = TenantQueryBuilder(connection, table="ontology_rules")
         with self._store._lock, self._store._conn:
-            dropClause, dropParams = tenant_sql_where(str(tenantId or "default"))
-            self._store._conn.execute(
-                "DELETE FROM ontology_rules WHERE %s AND rule_id = ?" % dropClause,
-                (*dropParams, ruleId))
+            try:
+                builder.delete(where="rule_id = :ruleId", whereParams={"ruleId": ruleId})
+            finally:
+                connection.close()
 
     @staticmethod
     def toAuthoringBody(hydratedBody: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -485,32 +520,54 @@ class ForwardChainingEngine:
         return levels
 
     def rule(self, ruleId: str, tenantId: str = "default") -> Optional[Dict[str, Any]]:
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT * FROM ontology_rules WHERE " + tenantSqlPredicate()
+            + " AND rule_id = :ruleId"
+        )
         with self._store._lock:
-            getClause, getParams = tenant_sql_where(str(tenantId or "default"))
-            row = self._store._conn.execute(
-                "SELECT * FROM ontology_rules WHERE %s AND rule_id = ?" % getClause,
-                (*getParams, ruleId)).fetchone()
+            try:
+                row = connection.fetchOne(sql, {"ruleId": ruleId})
+            finally:
+                connection.close()
         return self._hydrate(row) if row else None
 
     def rules(self, includeDisabled: bool = True,
               tenantId: str = "default") -> List[Dict[str, Any]]:
-        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
-        sql = "SELECT * FROM ontology_rules WHERE " + tenantClause
-        params: List[Any] = list(tenantParams)
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = "SELECT * FROM ontology_rules WHERE " + tenantSqlPredicate()
         if not includeDisabled:
             sql += " AND enabled = 1"
         sql += " ORDER BY stratification_level, rule_id"
         with self._store._lock:
-            rows = self._store._conn.execute(sql, params).fetchall()
+            try:
+                rows = connection.fetchAll(sql)
+            finally:
+                connection.close()
         return [self._hydrate(r) for r in rows]
 
     def ensureRuleSeeds(self, tenantId: str = "default") -> int:
         """非 default 租户的种子在写入首跳幂等补齐：一次计数查询挡住逐条重复判。"""
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
         with self._store._lock:
-            seedClause, seedParams = tenant_sql_where(str(tenantId or "default"))
-            n = self._store._conn.execute(
-                "SELECT COUNT(*) AS n FROM ontology_rules WHERE %s" % seedClause,
-                seedParams).fetchone()["n"]
+            try:
+                n = connection.fetchOne(
+                    "SELECT COUNT(*) AS n FROM ontology_rules WHERE "
+                    + tenantSqlPredicate())["n"]
+            finally:
+                connection.close()
         if int(n) > 0:
             return 0
         return seedBuiltinRules(self, tenantId=tenantId)
@@ -535,11 +592,20 @@ class ForwardChainingEngine:
         """删除规则并撤回它推过的全部结论——规则没了，它的推导不能还在对外检索。"""
         ruleId = str(ruleId or "").strip()
         tenant = str(tenantId or "default")
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(tenant.strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT rule_id FROM ontology_rules WHERE " + tenantSqlPredicate()
+            + " AND rule_id = :ruleId"
+        )
         with self._store._lock:
-            findClause, findParams = tenant_sql_where(tenant)
-            row = self._store._conn.execute(
-                "SELECT rule_id FROM ontology_rules WHERE %s AND rule_id = ?" % findClause,
-                (*findParams, ruleId)).fetchone()
+            try:
+                row = connection.fetchOne(sql, {"ruleId": ruleId})
+            finally:
+                connection.close()
         if row is None:
             raise LookupError("规则未登记: %s" % ruleId)
         beforeRule = self.rule(ruleId, tenantId=tenant)
@@ -634,10 +700,19 @@ class ForwardChainingEngine:
 
     def _fireAllAgents(self, tenantId: str, maxIterations: int) -> Dict[str, Any]:
         """无 agent 圈域时按事实表里的 agent 逐个重推，轮次按位置求和。"""
-        tenantClause, tenantParams = tenant_sql_where(tenantId)
-        rows = self._store.queryReadOnly(
-            "SELECT DISTINCT agent_id FROM knowledge_facts WHERE %s AND agent_id <> ''"
-            % tenantClause, tuple(tenantParams))
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT DISTINCT agent_id FROM knowledge_facts WHERE "
+            + tenantSqlPredicate() + " AND agent_id <> ''"
+        )
+        try:
+            rows = connection.fetchAll(sql)
+        finally:
+            connection.close()
         agentIds = sorted({str(row["agent_id"]) for row in rows})
         rounds: List[int] = []
         derived: List[str] = []
