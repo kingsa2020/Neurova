@@ -89,3 +89,27 @@ def test_termRegistryReadsAreTenantScoped():
         assert registry.subjectKeysOfType("default", ["alphaParent"], tenantId="beta") == []
     finally:
         store.close()
+
+def test_termRegistryRegisterUsesTenantConnection():
+    source = inspect.getsource(OntologyTermRegistry.register)
+    assert "TenantConnection" in source
+    assert "tenant_sql_where" not in source
+    assert "self._store._conn.execute" not in source
+    assert ":__tenantScope" in source
+    assert "TenantQueryBuilder" in source
+
+
+def test_termRegistryRegisterInverseStaysWithinTenant():
+    store = KnowledgeFactStore(":memory:")
+    try:
+        registry = OntologyTermRegistry(store)
+        registry.register("parent", "relation", tenantId="t1")
+        registry.register("child", "relation", inverseOf="parent", tenantId="t1")
+        registry.register("parent", "relation", tenantId="t2")
+        registry.register("child", "relation", tenantId="t2")
+        assert registry.term("parent", tenantId="t1")["inverse_of"] == "child"
+        assert registry.term("parent", tenantId="t2")["inverse_of"] == ""
+        assert registry.term("child", tenantId="t1")["inverse_of"] == "parent"
+        assert registry.term("child", tenantId="t2")["inverse_of"] == ""
+    finally:
+        store.close()

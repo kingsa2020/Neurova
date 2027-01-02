@@ -21,7 +21,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional
 from neurova.core.time_utils import nowIso as _now
-from neurova.core.tenant_scope import requireTenant, tenant_sql_where
+from neurova.core.tenant_scope import requireTenant
 
 _TERM_KINDS = ("concept", "relation", "property")
 
@@ -387,51 +387,78 @@ class OntologyTermRegistry:
                     "别名 %r 已归属术语 %s（租户 %s），冲突不覆盖" % (alias, owner, tenant))
 
         stamp = _now()
+        from neurova.core.tenant_db import TenantConnection, TenantQueryBuilder
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(tenant.strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
         with self._store._lock, self._store._conn:
-            existingClause, existingParams = tenant_sql_where(tenant)
-            existing = self._store._conn.execute(
-                "SELECT created_at FROM ontology_terms WHERE %s AND term_id = ?" % existingClause,
-                (*existingParams, termId)).fetchone()
-            self._store._conn.execute(
-                "INSERT OR REPLACE INTO ontology_terms (tenant_id, term_id, kind, label,"
-                " parent_term_id, domain_terms, range_terms, range_kinds, cardinality,"
-                " disjoint_with, required_props, version, created_at, updated_at,"
-                " inverse_of, symmetric, transitive, aliases_json, external_iris_json,"
-                " deprecated, replaced_by, identity_keys_json,"
-                " labels_json, alt_labels_json, module, namespace, iri_base,"
-                " qualifier_schema_json, definition, datatype, conflict_policy)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (tenant, termId, kind, label or termId, parentTermId,
-                 json.dumps(list(domain or []), ensure_ascii=False),
-                 json.dumps(list(rangeTerms or []), ensure_ascii=False),
-                 json.dumps(sorted({str(k) for k in (rangeKinds or [])}), ensure_ascii=False),
-                 cardinality,
-                 json.dumps(sorted({str(d) for d in (disjointWith or [])}), ensure_ascii=False),
-                 json.dumps(list(requiredProps or []), ensure_ascii=False),
-                 version, existing["created_at"] if existing else stamp, stamp,
-                 inverseOf, 1 if symmetric else 0, 1 if transitive else 0,
-                 json.dumps(aliasList, ensure_ascii=False),
-                 json.dumps(externalIriList, ensure_ascii=False),
-                 1 if deprecated else 0, str(replacedBy or ""),
-                 json.dumps([str(k) for k in (identityKeys or [])], ensure_ascii=False),
-                 json.dumps(labelMap, ensure_ascii=False),
-                 json.dumps({str(k): [str(x) for x in v] for k, v in altMap.items()},
-                            ensure_ascii=False),
-                 moduleValue, namespaceValue, str(iriBase or ""),
-                 json.dumps(qualifierSchema or {}, ensure_ascii=False),
-                 str(definition or ""), datatypeValue, conflictPolicyValue),
-            )
+            try:
+                existing = connection.fetchOne(
+                    "SELECT created_at FROM ontology_terms WHERE " + tenantSqlPredicate()
+                    + " AND term_id = :termId", {"termId": termId})
+                connection.execute(
+                    "INSERT OR REPLACE INTO ontology_terms (tenant_id, term_id, kind, label,"
+                    " parent_term_id, domain_terms, range_terms, range_kinds, cardinality,"
+                    " disjoint_with, required_props, version, created_at, updated_at,"
+                    " inverse_of, symmetric, transitive, aliases_json, external_iris_json,"
+                    " deprecated, replaced_by, identity_keys_json,"
+                    " labels_json, alt_labels_json, module, namespace, iri_base,"
+                    " qualifier_schema_json, definition, datatype, conflict_policy)"
+                    " VALUES (:__tenantScope, :termId, :kind, :label, :parentTermId,"
+                    " :domainTerms, :rangeTerms, :rangeKinds, :cardinality,"
+                    " :disjointWith, :requiredProps, :version, :createdAt, :updatedAt,"
+                    " :inverseOf, :symmetric, :transitive, :aliasesJson, :externalIrisJson,"
+                    " :deprecated, :replacedBy, :identityKeysJson, :labelsJson,"
+                    " :altLabelsJson, :module, :namespace, :iriBase, :qualifierSchemaJson,"
+                    " :definition, :datatype, :conflictPolicy)",
+                    {"termId": termId, "kind": kind, "label": label or termId,
+                     "parentTermId": parentTermId,
+                     "domainTerms": json.dumps(list(domain or []), ensure_ascii=False),
+                     "rangeTerms": json.dumps(list(rangeTerms or []), ensure_ascii=False),
+                     "rangeKinds": json.dumps(
+                         sorted({str(k) for k in (rangeKinds or [])}), ensure_ascii=False),
+                     "cardinality": cardinality,
+                     "disjointWith": json.dumps(
+                         sorted({str(d) for d in (disjointWith or [])}), ensure_ascii=False),
+                     "requiredProps": json.dumps(list(requiredProps or []), ensure_ascii=False),
+                     "version": version,
+                     "createdAt": existing["created_at"] if existing else stamp,
+                     "updatedAt": stamp,
+                     "inverseOf": inverseOf, "symmetric": 1 if symmetric else 0,
+                     "transitive": 1 if transitive else 0,
+                     "aliasesJson": json.dumps(aliasList, ensure_ascii=False),
+                     "externalIrisJson": json.dumps(externalIriList, ensure_ascii=False),
+                     "deprecated": 1 if deprecated else 0,
+                     "replacedBy": str(replacedBy or ""),
+                     "identityKeysJson": json.dumps(
+                         [str(k) for k in (identityKeys or [])], ensure_ascii=False),
+                     "labelsJson": json.dumps(labelMap, ensure_ascii=False),
+                     "altLabelsJson": json.dumps(
+                         {str(k): [str(x) for x in v] for k, v in altMap.items()},
+                         ensure_ascii=False),
+                     "module": moduleValue, "namespace": namespaceValue,
+                     "iriBase": str(iriBase or ""),
+                     "qualifierSchemaJson": json.dumps(
+                         qualifierSchema or {}, ensure_ascii=False),
+                     "definition": str(definition or ""), "datatype": datatypeValue,
+                     "conflictPolicy": conflictPolicyValue})
+            finally:
+                connection.close()
         # inverse_of 双向补齐：A inverse_of B ⇒ B inverse_of A（登记处收口，
         # 单边态在存储层不存在；目标行其他字段不动，只补这一列）。
         beforeInverse = (self.term(inverseOf, tenantId=tenant)
                          if inverseOf and inverseOf != termId else None)
         if inverseOf and inverseOf != termId:
+            invConnection = TenantConnection(self._store.connection, scope=scope)
+            invBuilder = TenantQueryBuilder(invConnection, table="ontology_terms")
             with self._store._lock, self._store._conn:
-                invClause, invParams = tenant_sql_where(tenant)
-                self._store._conn.execute(
-                    "UPDATE ontology_terms SET inverse_of = ?, updated_at = ?"
-                    " WHERE %s AND term_id = ?" % invClause,
-                    (termId, _now(), *invParams, inverseOf))
+                try:
+                    invBuilder.update(
+                        {"inverse_of": termId, "updated_at": _now()},
+                        where="term_id = :termId", whereParams={"termId": inverseOf})
+                finally:
+                    invConnection.close()
         afterTerm = self.term(termId, tenantId=tenant) or {}
         if recordChange:
             from .change_log import recordOntologyChange
