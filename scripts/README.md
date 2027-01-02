@@ -12,7 +12,7 @@
 `ci_static_gate.py`、`check_*.py`、`deploy_config_consistency_check.py`、
 `architecture_check.py`、`except_*_ratchet.py`、`perf_gate.py`、`osv_audit.py`、
 `pip_audit_gate.py`、`generate_api_inventory.py`、`generate_api_auth_surface.py`、
-`export_openapi.py`、`repository_artifact_guard.py`、`githooks/` 等。
+`ci/docs_facts_check.py`、`export_openapi.py`、`repository_artifact_guard.py`、`githooks/` 等。
 清单以流水线配置与 `scripts/ci/` 目录为准，不在本文件重复抄写第二份。
 
 ### 2. 运行时 / 部署辅助（手动）
@@ -25,6 +25,8 @@
 
 - `generate_tts_previews.py` —— 预生成 TTS 试听静态文件（`/tts-preview/`，
   改音色清单后手动重跑）。
+- `generate_release_manifest.py` —— 生成发布候选清单（commit/tree/版本/门禁/产物 sha256；
+  发版前手动运行，不调用 GitHub 写 API）。
 - `knowledge_concurrency_benchmark.py` —— 知识库并发基准压测（调参排查时手工运行）。
 - `desktop/gen_installer_art.py` —— 生成桌面安装器美术资产（改视觉素材时手动重跑）。
 - `backup_knowledge_db.py`、`benchmark_multihop.py`、`knowledge_*benchmark*.py`、

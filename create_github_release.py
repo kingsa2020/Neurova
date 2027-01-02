@@ -17,6 +17,7 @@ if hasattr(sys.stderr, "reconfigure"):
 import json
 import requests
 from datetime import datetime
+from pathlib import Path
 
 # 配置
 REPO_OWNER = "kingsa2020"
@@ -27,6 +28,17 @@ from neurova import __version__ as _code_version  # noqa: E402
 
 NEXT_VERSION = f"v{_code_version}"  # 发布版本（=当前代码版本）
 REQUEST_TIMEOUT = (10, 30)  # 连接/读取均有界；发布写请求也不得无限等待。
+PROJECT_ROOT = Path(__file__).resolve().parent
+RELEASE_NOTES_TEMPLATE = PROJECT_ROOT / "docs" / "operations" / "release-notes-template.md"
+INSTALL_COMMAND = "pip install -r requirements-full.lock"
+VERIFY_COMMANDS = (
+    "python scripts/ci/architecture_check.py --strict-ratchet",
+    "python scripts/ci/docs_facts_check.py --check",
+    "python scripts/ci_static_gate.py --skip-import",
+    "python -m pytest tests/e2e/test_backend_boot.py -q --timeout 240",
+    "curl -fsS http://127.0.0.1:9527/health",
+)
+UPGRADE_ADVICE = "建议所有用户升级；生产部署前先按 `docs/operations/release-rollback.md` 备份数据并保留上一版本 tag。"
 
 def get_github_token():
     """获取 GitHub Token"""
@@ -191,6 +203,52 @@ def rollback_release(token, tag_name, *, ref_sha=None, tag_sha=None):
     return clean
 
 
+def _breakingChanges(commit_message):
+    """从提交信息提取破坏性变更声明；没有则明确写无已知破坏性变更。"""
+    lines = [
+        line.strip()
+        for line in (commit_message or "").splitlines()
+        if "BREAKING CHANGE" in line or "!:" in line
+    ]
+    if not lines:
+        return "无已知破坏性变更（以提交信息与 CHANGELOG.md 为准）。"
+    return "\n".join(f"- {line}" for line in lines)
+
+
+def render_release_notes(tag_name, commit_sha, commit_message, release_date=None, previous_tag=None):
+    """按发布说明模板渲染正文；不调用任何 GitHub API，可本地演练。"""
+    template = RELEASE_NOTES_TEMPLATE.read_text(encoding="utf-8")
+    summaryLines = [line.strip() for line in (commit_message or "").splitlines() if line.strip()]
+    summary = "\n".join(f"- {line}" for line in summaryLines) or "- 见提交记录"
+    if previous_tag:
+        compareUrl = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/compare/{previous_tag}...{tag_name}"
+    else:
+        compareUrl = (
+            f"https://github.com/{REPO_OWNER}/{REPO_NAME}/compare/<上一版本 tag>...{tag_name}"
+            "（发布前将 <上一版本 tag> 替换为实际 tag）"
+        )
+    replacements = {
+        "{{VERSION}}": tag_name,
+        "{{CODE_VERSION}}": _code_version,
+        "{{DATE}}": release_date or datetime.utcnow().strftime("%Y-%m-%d"),
+        "{{COMMIT}}": commit_sha,
+        "{{COMMIT_SHORT}}": commit_sha[:7],
+        "{{SUMMARY}}": summary,
+        "{{UPGRADE_ADVICE}}": UPGRADE_ADVICE,
+        "{{BREAKING_CHANGES}}": _breakingChanges(commit_message),
+        "{{VERIFY_COMMANDS}}": "\n".join(VERIFY_COMMANDS),
+        "{{INSTALL_COMMAND}}": INSTALL_COMMAND,
+        "{{CONTRIBUTORS}}": f"发布前按 `git shortlog -sn <上一 tag>..{tag_name}` 补充贡献者。",
+        "{{COMPARE_URL}}": compareUrl,
+    }
+    rendered = template
+    for placeholder, value in replacements.items():
+        rendered = rendered.replace(placeholder, value)
+    if "{{" in rendered:
+        raise ValueError("发布说明模板仍含未替换的占位符")
+    return rendered
+
+
 def create_release(token, tag_name, commit_sha, commit_message=None):
     """创建发布；详情读取与状态校验先于唯一一次发布写入。"""
     url = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases"
@@ -204,26 +262,11 @@ def create_release(token, tag_name, commit_sha, commit_message=None):
         if commit_message is None:
             return None
 
-    release_notes = f"""## Neurova {tag_name}
-
-### 更新内容
-- {commit_message}
-
-### 技术细节
-- 提交: {commit_sha[:7]}
-- 时间: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC
-
-### 安装
-```bash
-git clone https://github.com/{REPO_OWNER}/{REPO_NAME}.git
-cd {REPO_NAME}
-git checkout {tag_name}
-pip install -r requirements-full.lock
-```
-
-### 文档
-- [README.md](https://github.com/{REPO_OWNER}/{REPO_NAME}/blob/{tag_name}/README.md)
-"""
+    try:
+        release_notes = render_release_notes(tag_name, commit_sha, commit_message)
+    except (OSError, ValueError) as exc:
+        print(f"❌ 渲染发布说明失败: {exc}")
+        return None
     
     data = {
         "tag_name": tag_name,
@@ -246,7 +289,27 @@ pip install -r requirements-full.lock
         print(f"❌ 创建发布失败: {e}")
         return None
 
-def main():
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if "--render-notes" in args:
+        previous_tag = None
+        if "--previous-tag" in args:
+            index = args.index("--previous-tag")
+            if index + 1 >= len(args):
+                print("❌ --previous-tag 缺少参数")
+                return 1
+            previous_tag = args[index + 1]
+        try:
+            print(render_release_notes(
+                NEXT_VERSION,
+                "HEAD",
+                "本地渲染演练（未调用 GitHub API）",
+                previous_tag=previous_tag,
+            ))
+        except (OSError, ValueError) as exc:
+            print(f"❌ 渲染发布说明失败: {exc}")
+            return 1
+        return 0
     print("=" * 60)
     print("GitHub Release 创建工具")
     print("=" * 60)
@@ -309,4 +372,4 @@ def main():
     return 0
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

@@ -21,7 +21,7 @@
 1. **多 Agent 协作系统** - 矩阵式 Agent 协作，支持复杂任务分解
 2. **多维度记忆系统** - 类型(semantic/episodic/procedural/pattern/emotional/working/workflow_experience) × 分类(general/conversation/knowledge/experience/tool_usage/reflection/user_preference) × 视角(first/second/third_person/system)
 3. **多模态 LLM 路由** - 6+ 提供商，10 种请求类型自动路由
-4. **14 种通信渠道** - 飞书/钉钉/企业微信/Telegram/Discord 等
+4. **多渠道接入** - 飞书/钉钉/企业微信/Telegram/Discord 等（渠道类型与适配器数量见 [docs/CONTEXT.md](../CONTEXT.md) 生成读数）
 5. **情感架构** - 情感分析、情感记忆、情感驱动决策
 6. **进化系统** - 模式挖掘、经验结晶、工具遗传编程
 7. **深度模块化** - Agent 类从 2180 行重构为 1621 行 + 5 个深度模块
@@ -34,7 +34,7 @@
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                    Application Layer                         │
-│  (CLI, REST API, WebSocket, 14种通信渠道, 外部集成)         │
+│  (CLI, REST API, WebSocket, 通信渠道, 外部集成)         │
 └─────────────────────────────────────────────────────────────┘
                               │
 ┌─────────────────────────────────────────────────────────────┐
@@ -44,7 +44,7 @@
                               │
 ┌─────────────────────────────────────────────────────────────┐
 │                  Communication Layer                         │
-│    (Message Router, Event Bus, 14种渠道适配器)               │
+│    (Message Router, Event Bus, 渠道适配器)               │
 └─────────────────────────────────────────────────────────────┘
                               │
 ┌─────────────────────────────────────────────────────────────┐
@@ -69,7 +69,7 @@
 #### Communication Layer (通信层)
 - **Message Router**: 智能消息路由，支持规则/内容路由
 - **Event Bus**: 异步事件总线，支持优先级和过滤
-- **Channels**: 14 种平台适配器，统一消息格式
+- **Channels**: 渠道适配器（数量见 docs/CONTEXT.md 生成读数），统一消息格式
 
 #### Agent Layer (Agent 层)
 - **Agent Core**: 主控 Agent，1621 行，37 个方法
@@ -194,7 +194,7 @@ class MemoryManager:
 ```python
 class ChannelManager:
     """
-    14 种通信渠道统一管理器
+    通信渠道统一管理器
     
     支持渠道:
         - 飞书 (Feishu)
@@ -594,7 +594,7 @@ services:
 - 深度模块化重构 (Agent 2180→1621 行)
 - 多维度记忆系统（ADR 0018 口径）
 - 多模态 LLM 路由 (6+ 提供商)
-- 14 种通信渠道
+- 多渠道接入（数量见 docs/CONTEXT.md 生成读数）
 - 情感架构 (17 种情感分类)
 - 进化系统 (模式挖掘、经验结晶)
 - 三层隔离安全机制

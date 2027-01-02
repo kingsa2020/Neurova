@@ -19,7 +19,7 @@
 |---|------|----------|-------------|
 | 1 | [01-core-architecture.md](01-core-architecture.md) | 整体架构、分层设计、核心组件 | 30 分钟 |
 | 2 | [02-memory-system.md](02-memory-system.md) | 记忆系统、多维度分类、LSM-Tree存储 | 40 分钟 |
-| 3 | [03-message-routing.md](03-message-routing.md) | 消息路由、14种渠道适配、事件总线 | 40 分钟 |
+| 3 | [03-message-routing.md](03-message-routing.md) | 消息路由、渠道接入、事件总线 | 40 分钟 |
 | 4 | [04-multi-agent-collaboration.md](04-multi-agent-collaboration.md) | 多 Agent 协作、任务分配、工作流 | 45 分钟 |
 | 5 | [05-skill-system.md](05-skill-system.md) | Skill 系统、协议兼容、沙箱执行 | 35 分钟 |
 | 6 | [06-plugin-cli-system.md](06-plugin-cli-system.md) | 插件系统、CLI 工具、插件开发 | 30 分钟 |
@@ -58,7 +58,7 @@
 ### 架构师/技术负责人
 1. [01-core-architecture.md](01-core-architecture.md) - 整体架构
 2. [02-memory-system.md](02-memory-system.md) - 记忆架构（多维度分类）
-3. [03-message-routing.md](03-message-routing.md) - 通信架构（14种渠道）
+3. [03-message-routing.md](03-message-routing.md) - 通信架构（多渠道接入，读数见 CONTEXT.md）
 4. [08-project-structure.md](08-project-structure.md) - 项目结构
 
 ### 后端开发工程师
@@ -91,7 +91,7 @@
 
 ### 核心系统
 - [02-memory-system.md](02-memory-system.md) - 记忆系统 (含温度机制、进阶增强)
-- [03-message-routing.md](03-message-routing.md) - 消息路由（14种渠道）
+- [03-message-routing.md](03-message-routing.md) - 消息路由（渠道接入）
 - [04-multi-agent-collaboration.md](04-multi-agent-collaboration.md) - 多 Agent 协作
 - [09-context-processing.md](09-context-processing.md) - 上下文处理
 - [10-cache-mechanism.md](10-cache-mechanism.md) - 缓存机制
@@ -129,7 +129,7 @@
 ### 想了解记忆系统（多维度分类）？
 👉 [02-memory-system.md](02-memory-system.md) 或 👉 [12-memory-temperature-mechanism.md](12-memory-temperature-mechanism.md)
 
-### 想了解消息路由（14种渠道）？
+### 想了解消息路由与渠道接入？
 👉 [03-message-routing.md](03-message-routing.md)
 
 ### 想了解多 Agent 协作？

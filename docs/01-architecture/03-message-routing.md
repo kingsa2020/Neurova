@@ -8,7 +8,7 @@
 ## 1. 概述
 
 ### 1.1 设计目标
-- 支持 14 种通信渠道统一接入
+- 支持多渠道统一接入（渠道类型与适配器数量以 docs/CONTEXT.md 生成读数为准）
 - 灵活的消息路由规则
 - Agent 间高效通信
 - 避免信息风暴
@@ -58,7 +58,7 @@
 │   ├── 事件队列
 │   └── 事件处理器
 │
-└── 14 种渠道适配器
+└── 渠道适配器
     ├── feishu.py (飞书)
     ├── dingtalk.py (钉钉)
     ├── wecom.py (企业微信)
@@ -84,7 +84,7 @@ from typing import Dict, List, Optional, Any
 from enum import Enum
 
 class MessageChannel(str, Enum):
-    """消息渠道枚举 - 14 种渠道"""
+    """消息渠道枚举（取值以 neurova/channels/models.py 为单一事实源）"""
     WECHAT = "wechat"
     FEISHU = "feishu"
     DINGTALK = "dingtalk"

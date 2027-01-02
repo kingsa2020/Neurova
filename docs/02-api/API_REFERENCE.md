@@ -1,6 +1,6 @@
 # Neurova API 接口文档
 
-> **版本**: v1.0.0-beta1 | **基础路径**: `/api/v1` | **协议**: HTTP/HTTPS | **数据格式**: JSON  
+> **版本**: v<!-- FACT:version -->1.0.1-beta3<!-- /FACT --> | **基础路径**: `/api/v1` | **协议**: HTTP/HTTPS | **数据格式**: JSON  
 > **最后更新**: 2026-11-19 | **端点读数**: 见「项目统计」生成区（真实 `create_app().openapi()`）
 
 ## 通用说明
@@ -613,4 +613,4 @@
 
 ---
 
-> **文档结束** — Neurova API Reference v1.0.0-beta1
+> **文档结束** — Neurova API Reference v<!-- FACT:version -->1.0.1-beta3<!-- /FACT -->

@@ -1,6 +1,6 @@
 # Neurova 文档总索引
 
-> 版本: v1.0.1-beta3 · 中文名: 智星 · 更新时间: 2026-12-24（版本读自 `neurova/__init__.py` 的 `__version__`）
+> 版本: v<!-- FACT:version -->1.0.1-beta3<!-- /FACT --> · 中文名: 智星 · 更新时间: 2026-12-24（版本读自 `neurova/__init__.py` 的 `__version__`；生成命令：`python scripts/ci/docs_facts_check.py --write`）
 > 本索引是 `docs/` 目录的功能模块矩阵与文档导航（文档体系权威入口见 [`docs/INDEX.md`](../INDEX.md)）。功能状态标注基于对 `neurova/` 代码库的逐项核对。
 
 ## 快速导航
@@ -75,7 +75,7 @@
 
 | 功能模块 | 状态 | 关键代码 | 关联文档 |
 |----------|------|----------|----------|
-| 多渠道接入（14+ 渠道） | ✅ | `channels/`（62 py 文件，实测） | [03-message-routing](../01-architecture/03-message-routing.md) |
+| 多渠道接入 | ✅ | `channels/`（渠道类型与适配器数量见 [CONTEXT.md](../CONTEXT.md) 生成读数） | [03-message-routing](../01-architecture/03-message-routing.md) |
 | REST API（端点模块读数见生成区） | ✅ | `api/endpoints/` | [API_REFERENCE](../02-api/API_REFERENCE.md) |
 | NeurUI 前端（90 页面） | ✅ | `NeurUI/src/pages/` | [UI_FRAMEWORK_GUIDE（已归档）](../11-legacy/UI_FRAMEWORK_GUIDE.md) |
 | 上下文管线（活水上下文池） | ✅ | `context/`（fold_trigger 软抑制 SC-1/2/8 + 时机判读 SC-3、budget_report 折叠后召回率读数 SC-6、compression_doctrine 严格变小）——S6 压缩纪律 + S15 失败冷却 + SC 批 + S6' 折叠基线跨重启已闭环 | [26-context-pipeline-p1](../01-architecture/26-context-pipeline-p1.md) |
@@ -396,6 +396,12 @@
 - `docs/10-configuration/DEPLOYMENT_CONFIG.md`（本地资料，未随仓库跟踪） — 部署配置契约（Dockerfile / docker-compose / Helm 跨文件不变量 + 门禁）
 - `docs/10-configuration/KNOWLEDGE_BASE.md`（本地资料，未随仓库跟踪） — 知识库索引接线（索引面 / 参数口径 / Open API 检索 / 重建方式）
 - `docs/10-configuration/MOBILE_APP_SIGNING.md`（本地资料，未随仓库跟踪） — 移动端签名获取指南（鸿蒙 + 安卓：本地已生成 keystore/CSR 的位置与指纹、AGC 换发证书/Profile 流程、Gradle 与 build-profile.json5 接线样例、密码/私钥不入库纪律；机密件已 .gitignore，清单见 Mobile/signing/INFO.md）
+
+### 发布与运维
+
+- [release-rollback.md](../operations/release-rollback.md) — 发布回滚手册（回滚步骤、数据兼容校验、验证命令）
+- [release-notes-template.md](../operations/release-notes-template.md) — 发布说明模板（`create_github_release.py` 读取并填充）
+- [releases/README.md](../releases/README.md) — 发布说明目录（每次发版新增 `<version>.md`）
 
 ### 11-legacy 归档
 

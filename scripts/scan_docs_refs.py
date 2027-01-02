@@ -524,7 +524,8 @@ def renderAdjudication(rows: list) -> str:
 ACTIVE_LAYERS = frozenset({
     "docs/0-index/", "docs/01-architecture/", "docs/02-api/", "docs/03-user-guide/",
     "docs/04-plans/", "docs/08-research/", "docs/10-configuration/", "docs/architecture/",
-    "docs/architecture-model/", "docs/security/", "docs/specs/", "docs/superpowers/",
+    "docs/architecture-model/", "docs/operations/", "docs/releases/", "docs/security/",
+    "docs/specs/", "docs/superpowers/",
 })
 
 #: 仓库入口文档（不在 docs/ 子目录，但同属活跃层）

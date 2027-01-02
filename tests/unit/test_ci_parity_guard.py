@@ -76,6 +76,7 @@ EXPECTED_CORE_COMMANDS = {
         # M-02：吞异常双棘轮（pass / return None）双侧同跑，门禁红即可拦合并。
         "python scripts/ci/except_pass_ratchet.py",
         "python scripts/ci/except_return_none_ratchet.py",
+        "python scripts/ci/docs_facts_check.py --check",
     ],
     "deploy-config": ["python scripts/ci/deploy_config_consistency_check.py"],
     # P1-7：架构门双侧同命令（strict-ratchet = 基线只降不升的棘轮口径）。

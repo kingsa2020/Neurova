@@ -88,6 +88,9 @@ jobs:
       - name: Outbound fetch lint (strict)
         run: python scripts/check_outbound_fetch.py
 
+      - name: Docs facts check (version / counts / channels / API readings)
+        run: python scripts/ci/docs_facts_check.py --check
+
   deploy-config:
     name: Deploy config consistency (Dockerfile / compose / Helm)
     runs-on: ubuntu-latest

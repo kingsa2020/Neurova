@@ -126,6 +126,9 @@ main:
         - name: outbound fetch lint (strict)
           script: python scripts/check_outbound_fetch.py
           timeout: 10m
+        - name: docs facts check (version / counts / channels / API readings)
+          script: python scripts/ci/docs_facts_check.py --check
+          timeout: 5m
 
     # ── 3. 导入巡检 + 审计回归 ───────────────────────────────────────────
     - name: import-and-regression
