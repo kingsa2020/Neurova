@@ -2039,17 +2039,34 @@ class KnowledgeFactStore(UsageLedgerMixin):
         return self._hydrate(row) if row else None
 
     @staticmethod
-    def currentFactWhere(alias: str = "", now: Optional[Any] = None) -> tuple:
-        """当前事实的唯一 SQL 判据：active 且 valid_from<=now<valid_until。"""
+    def _currentFactShape(alias: str = "", now: Optional[Any] = None) -> tuple:
+        """当前事实判据的共有形状：前缀、有效时间列、时间戳单源。"""
         prefix = f"{alias}." if alias else ""
         stamp = _instant(now) if now is not None else _now()
         effective = f"COALESCE(NULLIF({prefix}valid_from, ''), {prefix}recorded_at)"
+        return prefix, effective, stamp
+
+    @staticmethod
+    def currentFactWhere(alias: str = "", now: Optional[Any] = None) -> tuple:
+        """当前事实的唯一 SQL 判据：active 且 valid_from<=now<valid_until。"""
+        prefix, effective, stamp = KnowledgeFactStore._currentFactShape(alias, now)
         clause = (
             f"{prefix}status = 'active' AND {effective} <= ?"
             f" AND ({prefix}valid_until IS NULL OR {prefix}valid_until = ''"
             f" OR {prefix}valid_until > ?)"
         )
         return clause, [stamp, stamp]
+
+    @staticmethod
+    def currentFactWhereNamed(alias: str = "", now: Optional[Any] = None) -> tuple:
+        """`currentFactWhere` 的命名占位符形态（供 TenantConnection 绑定）。"""
+        prefix, effective, stamp = KnowledgeFactStore._currentFactShape(alias, now)
+        clause = (
+            f"{prefix}status = 'active' AND {effective} <= :__factNowFrom"
+            f" AND ({prefix}valid_until IS NULL OR {prefix}valid_until = ''"
+            f" OR {prefix}valid_until > :__factNowUntil)"
+        )
+        return clause, {"__factNowFrom": stamp, "__factNowUntil": stamp}
 
     @staticmethod
     def historicalFactWhere(alias: str = "", now: Optional[Any] = None) -> tuple:

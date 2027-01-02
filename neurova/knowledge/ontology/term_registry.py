@@ -749,11 +749,21 @@ class OntologyTermRegistry:
         """给主体挂类型。类型没登记就拒——挂一个不存在的类型比不挂更糟。"""
         if not self.term(termId, tenantId=tenantId):
             raise ValueError("类型未登记: %s" % termId)
+        from neurova.core.tenant_db import TenantConnection, TenantQueryBuilder
+        from neurova.core.tenant_scope import TenantScope
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        builder = TenantQueryBuilder(connection, table="knowledge_subjects")
         with self._store._lock, self._store._conn:
-            cur = self._store._conn.execute(
-                "UPDATE knowledge_subjects SET type_term_id = ?, updated_at = ?"
-                " WHERE subject_key = ?", (termId, _now(), subjectKey))
-            if cur.rowcount == 0:
+            try:
+                rowcount = builder.update(
+                    {"type_term_id": termId, "updated_at": _now()},
+                    where="subject_key = :subjectKey",
+                    whereParams={"subjectKey": subjectKey})
+            finally:
+                connection.close()
+            if rowcount == 0:
                 raise LookupError("主体不存在: %s" % subjectKey)
 
     # ── 读 ────────────────────────────────────────────────────
@@ -761,11 +771,20 @@ class OntologyTermRegistry:
     def term(self, termId: Optional[str], tenantId: str = "default") -> Optional[Dict[str, Any]]:
         if not termId:
             return None
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT * FROM ontology_terms WHERE " + tenantSqlPredicate()
+            + " AND term_id = :termId"
+        )
         with self._store._lock:
-            tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
-            row = self._store._conn.execute(
-                "SELECT * FROM ontology_terms WHERE %s AND term_id = ?" % tenantClause,
-                (*tenantParams, str(termId))).fetchone()
+            try:
+                row = connection.fetchOne(sql, {"termId": str(termId)})
+            finally:
+                connection.close()
         if row is None:
             return None
         d = dict(row)
@@ -794,17 +813,31 @@ class OntologyTermRegistry:
         return d
 
     def terms(self, kind: Optional[str] = None, tenantId: str = "default") -> List[Dict[str, Any]]:
-        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
-        sql = "SELECT term_id FROM ontology_terms WHERE " + tenantClause
-        params: List[Any] = list(tenantParams)
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        clauses = [tenantSqlPredicate()]
+        params: Dict[str, Any] = {}
         if kind:
-            sql += " AND kind = ?"
-            params.append(kind)
+            clauses.append("kind = :kind")
+            params["kind"] = kind
+        sql = (
+            "SELECT term_id FROM ontology_terms WHERE " + " AND ".join(clauses)
+            + " ORDER BY term_id"
+        )
         with self._store._lock:
-            ids = [r["term_id"] for r in
-                   self._store._conn.execute(sql + " ORDER BY term_id", params).fetchall()]
-        return [self.term(i, tenantId=tenantId) for i in ids
-                if self.term(i, tenantId=tenantId)]
+            try:
+                rows = connection.fetchAll(sql, params)
+            finally:
+                connection.close()
+        out: List[Dict[str, Any]] = []
+        for row in rows:
+            term = self.term(row["term_id"], tenantId=tenantId)
+            if term:
+                out.append(term)
+        return out
 
     def dropTerm(self, termId: str, tenantId: str = "default", *,
                  actorId: str = "", reason: str = "",
@@ -812,21 +845,28 @@ class OntologyTermRegistry:
                  recordChange: bool = True) -> None:
         """删除术语。子术语判据在这里守最后一道：悬空 parent 边比缺一个类型更糟；
         事实/主体类型/规则引用由写入口按 impactOf 面先行裁定。"""
+        from neurova.core.tenant_db import TenantConnection, TenantQueryBuilder
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
         termId = str(termId or "").strip()
         tenant = str(tenantId or "default")
-        tenantClause, tenantParams = tenant_sql_where(tenant)
         beforeTerm = self.term(termId, tenantId=tenant)
+        scope = TenantScope(tenant.strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        builder = TenantQueryBuilder(connection, table="ontology_terms")
         with self._store._lock, self._store._conn:
-            child = self._store._conn.execute(
-                "SELECT term_id FROM ontology_terms WHERE %s AND parent_term_id = ?" % tenantClause,
-                (*tenantParams, termId)).fetchone()
-            if child:
-                raise ValueError(
-                    "术语 %s 仍有子术语 %s——先处理子术语" % (termId, child["term_id"]))
-            cur = self._store._conn.execute(
-                "DELETE FROM ontology_terms WHERE %s AND term_id = ?" % tenantClause,
-                (*tenantParams, termId))
-            if cur.rowcount == 0:
+            try:
+                child = connection.fetchOne(
+                    "SELECT term_id FROM ontology_terms WHERE " + tenantSqlPredicate()
+                    + " AND parent_term_id = :termId", {"termId": termId})
+                if child:
+                    raise ValueError(
+                        "术语 %s 仍有子术语 %s——先处理子术语" % (termId, child["term_id"]))
+                rowcount = builder.delete(
+                    where="term_id = :termId", whereParams={"termId": termId})
+            finally:
+                connection.close()
+            if rowcount == 0:
                 raise LookupError("术语未登记: %s" % termId)
         if recordChange:
             from .change_log import recordOntologyChange
@@ -843,28 +883,34 @@ class OntologyTermRegistry:
         规则引用归 `ForwardChainingEngine.ruleReferences`——各自的表各自报数，
         不在这里替规则表抄一遍清单。
         """
-        tenant = str(tenantId or "default")
-        tenantClause, tenantParams = tenant_sql_where(tenant)
-        currentClause, currentParams = self._store.currentFactWhere()
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        currentClause, currentParams = self._store.currentFactWhereNamed()
         with self._store._lock:
-            factCount = self._store._conn.execute(
-                "SELECT COUNT(*) AS n FROM knowledge_facts"
-                " WHERE %s AND predicate_term_id = ? AND %s"
-                " AND record_kind != 'event'" % (tenantClause, currentClause),
-                (*tenantParams, termId, *currentParams)).fetchone()["n"]
-            typedSubjects = self._store._conn.execute(
-                "SELECT COUNT(*) AS n FROM knowledge_subjects"
-                " WHERE %s AND type_term_id = ?" % tenantClause,
-                (*tenantParams, termId)).fetchone()["n"]
-            children = [r["term_id"] for r in self._store._conn.execute(
-                "SELECT term_id FROM ontology_terms"
-                " WHERE %s AND parent_term_id = ? ORDER BY term_id" % tenantClause,
-                (*tenantParams, termId)).fetchall()]
+            try:
+                factCount = connection.fetchOne(
+                    "SELECT COUNT(*) AS n FROM knowledge_facts WHERE " + tenantSqlPredicate()
+                    + " AND predicate_term_id = :termId AND " + currentClause
+                    + " AND record_kind != 'event'",
+                    {"termId": termId, **currentParams})["n"]
+                typedSubjects = connection.fetchOne(
+                    "SELECT COUNT(*) AS n FROM knowledge_subjects WHERE "
+                    + tenantSqlPredicate() + " AND type_term_id = :termId",
+                    {"termId": termId})["n"]
+                childRows = connection.fetchAll(
+                    "SELECT term_id FROM ontology_terms WHERE " + tenantSqlPredicate()
+                    + " AND parent_term_id = :termId ORDER BY term_id",
+                    {"termId": termId})
+            finally:
+                connection.close()
         return {
             "term_id": termId,
             "fact_count": int(factCount),
             "typed_subject_count": int(typedSubjects),
-            "child_terms": children,
+            "child_terms": [r["term_id"] for r in childRows],
         }
 
     def ancestorTermIds(self, termId: str, tenantId: str = "default",
@@ -893,14 +939,21 @@ class OntologyTermRegistry:
                         *, maxDepth: Optional[int] = None,
                         maxCount: Optional[int] = None) -> tuple:
         """子孙闭包扫描（BFS 确定排序）：返回 (ids, truncated)。"""
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
         start = str(termId or "").strip()
         if not start or self.term(start, tenantId=tenantId) is None:
             return [], False
-        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
         with self._store._lock:
-            rows = self._store._conn.execute(
-                "SELECT term_id, parent_term_id FROM ontology_terms WHERE %s"
-                % tenantClause, tenantParams).fetchall()
+            try:
+                rows = connection.fetchAll(
+                    "SELECT term_id, parent_term_id FROM ontology_terms WHERE "
+                    + tenantSqlPredicate())
+            finally:
+                connection.close()
         adjacency: Dict[str, List[str]] = {}
         for row in rows:
             parent = str(row["parent_term_id"] or "")
@@ -1038,46 +1091,77 @@ class OntologyTermRegistry:
 
         一个 `type_term_id` 列装不下"既是 A 又是 B"，而不相交判定要的正是这个同时性。
         """
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
         types: List[str] = []
         single = self.subjectType(subjectKey, tenantId=tenantId)
         if single:
             types.append(single)
-        currentClause, currentParams = self._store.currentFactWhere()
-        # 空租户口径与同文件 `term()`/`children()` 一致：空 = default。
-        # 直接把空串喂给 `tenant_sql_where` 会得到空片段，拼进 "AND %s" 后
-        # SQL 尾巴悬空（`sqlite3.OperationalError: incomplete input`）。
-        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
+        currentClause, currentParams = self._store.currentFactWhereNamed()
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT object_term FROM knowledge_facts WHERE " + tenantSqlPredicate()
+            + " AND agent_id = :agentId AND subject_key = :subjectKey"
+            + " AND predicate_term_id = :predicate AND " + currentClause
+        )
         with self._store._lock:
-            rows = self._store._conn.execute(
-                "SELECT object_term FROM knowledge_facts WHERE agent_id = ?"
-                " AND subject_key = ? AND predicate_term_id = ? AND %s AND %s"
-                % (currentClause, tenantClause),
-                (agentId, subjectKey, IS_A_PREDICATE, *currentParams, *tenantParams)).fetchall()
+            try:
+                rows = connection.fetchAll(sql, {
+                    "agentId": agentId,
+                    "subjectKey": subjectKey,
+                    "predicate": IS_A_PREDICATE,
+                    **currentParams,
+                })
+            finally:
+                connection.close()
         types.extend(r["object_term"] for r in rows)
         return sorted(set(types))
 
     def subjectType(self, subjectKey: str, tenantId: str = "") -> Optional[str]:
-        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        sql = (
+            "SELECT type_term_id FROM knowledge_subjects WHERE " + tenantSqlPredicate()
+            + " AND subject_key = :subjectKey"
+        )
         with self._store._lock:
-            row = self._store._conn.execute(
-                "SELECT type_term_id FROM knowledge_subjects WHERE subject_key = ? AND %s"
-                % tenantClause, (subjectKey, *tenantParams)).fetchone()
+            try:
+                row = connection.fetchOne(sql, {"subjectKey": subjectKey})
+            finally:
+                connection.close()
         return row["type_term_id"] if row and row["type_term_id"] else None
 
     def activeFactsForPredicate(self, agentId: str, subjectKey: str,
                                 predicateTermId: str, *,
                                 tenantId: str) -> List[Dict[str, Any]]:
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
         tenant = requireTenant(tenantId)
-        tenantClause, tenantParams = tenant_sql_where(tenant)
-        currentClause, currentParams = self._store.currentFactWhere()
+        scope = TenantScope(tenant)
+        connection = TenantConnection(self._store.connection, scope=scope)
+        currentClause, currentParams = self._store.currentFactWhereNamed()
+        sql = (
+            "SELECT * FROM knowledge_facts WHERE " + tenantSqlPredicate()
+            + " AND agent_id = :agentId AND subject_key = :subjectKey"
+            + " AND predicate_term_id = :predicateTermId AND " + currentClause
+            + " ORDER BY recorded_at DESC, rowid DESC"
+        )
         with self._store._lock:
-            rows = self._store._conn.execute(
-                "SELECT * FROM knowledge_facts WHERE agent_id = ? AND subject_key = ?"
-                " AND predicate_term_id = ? AND %s AND %s"
-                " ORDER BY recorded_at DESC, rowid DESC"
-                % (tenantClause, currentClause),
-                (agentId, subjectKey, predicateTermId,
-                 *tenantParams, *currentParams)).fetchall()
+            try:
+                rows = connection.fetchAll(sql, {
+                    "agentId": agentId,
+                    "subjectKey": subjectKey,
+                    "predicateTermId": predicateTermId,
+                    **currentParams,
+                })
+            finally:
+                connection.close()
         return [self._store._hydrate(r) for r in rows]
 
     def ensureSeedPredicates(self, tenantId: str = "default") -> int:
@@ -1097,15 +1181,30 @@ class OntologyTermRegistry:
             added += 1
         return added
 
-    def subjectKeysOfType(self, agentId: str, termIds: List[str]) -> List[str]:
+    def subjectKeysOfType(self, agentId: str, termIds: List[str],
+                          tenantId: str = "default") -> List[str]:
         if not termIds:
             return []
-        placeholders = ",".join("?" * len(termIds))
+        from neurova.core.tenant_db import TenantConnection
+        from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+        scope = TenantScope(str(tenantId or "default").strip() or "default")
+        connection = TenantConnection(self._store.connection, scope=scope)
+        params: Dict[str, Any] = {"agentId": agentId}
+        placeholders: List[str] = []
+        for index, termId in enumerate(termIds):
+            key = "term%d" % index
+            placeholders.append(":" + key)
+            params[key] = termId
+        sql = (
+            "SELECT subject_key FROM knowledge_subjects WHERE " + tenantSqlPredicate()
+            + " AND agent_id = :agentId AND type_term_id IN (" + ",".join(placeholders) + ")"
+        )
         with self._store._lock:
-            rows = self._store._conn.execute(
-                "SELECT subject_key FROM knowledge_subjects"
-                " WHERE agent_id = ? AND type_term_id IN (%s)" % placeholders,
-                [agentId] + list(termIds)).fetchall()
+            try:
+                rows = connection.fetchAll(sql, params)
+            finally:
+                connection.close()
         return [r["subject_key"] for r in rows]
 
 
