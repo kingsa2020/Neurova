@@ -1,3 +1,10 @@
 {
-  "fail_under": 60
+  "fail_under": 60,
+  "modules": {
+    "neurova": 43.38,
+    "neurova/api": 50.09,
+    "neurova/context": 22.76,
+    "neurova/security": 44.85,
+    "neurova/tool_layers": 47.48
+  }
 }

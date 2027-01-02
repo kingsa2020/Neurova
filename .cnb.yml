@@ -841,6 +841,34 @@ main:
           script: python scripts/ci/protected_subset_nightly.py --quiet --workers 2 --state-file /root/.cache/neurova/protected-subset-nightly.json --resume
           timeout: 90m
 
+  # ── 夜间全量：受保护子集之外的测试文件按目录族分片跑（crontab）─────────────
+  # 白天 PR 快层只跑受保护子集；其余测试文件此前没有任何自动执行面。
+  # 分片矩阵与执行器与 GitHub 侧 nightly-full-tests.yml 同源（同一份脚本）：
+  #   scripts/ci/nightly_full_test_matrix.py 按 tests/unit/<模块> 等目录族切分，
+  #   scripts/ci/nightly_full_test_runner.py 逐片执行并输出耗时、峰值 RSS 与失败清单。
+  # 口径照旧：非门禁 → `allowFailure: true` 且不上报提交状态（提交状态通道是门禁专用）。
+  "crontab: 30 4 * * *":
+    - name: nightly-full-tests
+      allowFailure: true
+      runner:
+        tags: cnb:arch:amd64
+        cpus: 4
+      docker:
+        image: python:3.12
+        volumes:
+          - /root/.cache/pip
+      stages:
+        - name: install uv + locked dependencies
+          script: |
+            python -m pip install uv
+            uv pip install --system -r requirements-ci.lock
+          timeout: 30m
+        - name: nightly full tests (shards outside protected subset)
+          script: |
+            python scripts/ci/nightly_full_test_matrix.py --summary
+            python scripts/ci/nightly_full_test_runner.py --all-shards --report-dir nightly-reports --summary
+          timeout: 180m
+
 # ============================================================================
 # 自定义 NPC —— 运行参数（角色定义见 .cnb/settings.yml）
 # ============================================================================
