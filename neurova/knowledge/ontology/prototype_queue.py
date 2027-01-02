@@ -199,42 +199,51 @@ def approvedPrototypeUsage(
     当时以 label 作 term_id）。零引用也如实列出，供人工决定绑定或退役。
     """
     tenant = str(tenantId or "default")
+    from neurova.core.tenant_db import TenantConnection
+    from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+    scope = TenantScope(tenant.strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
     rows: List[Dict[str, Any]] = []
-    for row in loadQueue(path):
-        if str(row.get("status") or "") != "approved":
-            continue
-        termId = str(row.get("termId") or row.get("suggestedLabel") or "")
-        if not termId:
-            continue
-        subjectTypes = store.queryReadOnly(
-            "SELECT COUNT(*) AS n FROM knowledge_subjects"
-            " WHERE tenant_id = ? AND type_term_id = ?",
-            (tenant, termId),
-        )[0]["n"]
-        predicateFacts = store.queryReadOnly(
-            "SELECT COUNT(*) AS n FROM knowledge_facts"
-            " WHERE tenant_id = ? AND predicate_term_id = ?",
-            (tenant, termId),
-        )[0]["n"]
-        objectFacts = store.queryReadOnly(
-            "SELECT COUNT(*) AS n FROM knowledge_facts"
-            " WHERE tenant_id = ? AND object_term = ?",
-            (tenant, termId),
-        )[0]["n"]
-        rules = store.queryReadOnly(
-            "SELECT COUNT(*) AS n FROM ontology_rules"
-            " WHERE tenant_id = ? AND (head_predicate = ? OR body_json LIKE ?)",
-            (tenant, termId, f'%"{termId}"%'),
-        )[0]["n"]
-        rows.append({
-            "candidateId": str(row.get("candidateId") or ""),
-            "termId": termId,
-            "label": str(row.get("suggestedLabel") or ""),
-            "subjectTypes": int(subjectTypes),
-            "predicateFacts": int(predicateFacts),
-            "objectFacts": int(objectFacts),
-            "ruleRefs": int(rules),
-        })
+    try:
+        for row in loadQueue(path):
+            if str(row.get("status") or "") != "approved":
+                continue
+            termId = str(row.get("termId") or row.get("suggestedLabel") or "")
+            if not termId:
+                continue
+            subjectTypes = connection.fetchOne(
+                "SELECT COUNT(*) AS n FROM knowledge_subjects WHERE "
+                + tenantSqlPredicate() + " AND type_term_id = :termId",
+                {"termId": termId},
+            )["n"]
+            predicateFacts = connection.fetchOne(
+                "SELECT COUNT(*) AS n FROM knowledge_facts WHERE "
+                + tenantSqlPredicate() + " AND predicate_term_id = :termId",
+                {"termId": termId},
+            )["n"]
+            objectFacts = connection.fetchOne(
+                "SELECT COUNT(*) AS n FROM knowledge_facts WHERE "
+                + tenantSqlPredicate() + " AND object_term = :termId",
+                {"termId": termId},
+            )["n"]
+            rules = connection.fetchOne(
+                "SELECT COUNT(*) AS n FROM ontology_rules WHERE "
+                + tenantSqlPredicate()
+                + " AND (head_predicate = :termId OR body_json LIKE :pattern)",
+                {"termId": termId, "pattern": f'%"{termId}"%'},
+            )["n"]
+            rows.append({
+                "candidateId": str(row.get("candidateId") or ""),
+                "termId": termId,
+                "label": str(row.get("suggestedLabel") or ""),
+                "subjectTypes": int(subjectTypes),
+                "predicateFacts": int(predicateFacts),
+                "objectFacts": int(objectFacts),
+                "ruleRefs": int(rules),
+            })
+    finally:
+        connection.close()
     return rows
 
 

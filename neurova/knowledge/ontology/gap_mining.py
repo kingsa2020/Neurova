@@ -19,25 +19,39 @@ import json
 from collections import defaultdict, deque
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from neurova.core.tenant_scope import tenant_sql_where
+from neurova.core.tenant_db import TenantConnection
+from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
 from ..foundation.knowledge_facts import KnowledgeFactStore, normalizeLabel
 
 
 def _relationTerms(store: Any, tenant: str) -> List[Dict[str, Any]]:
-    clause, params = tenant_sql_where(tenant)
-    rows = store.queryReadOnly(
+    scope = TenantScope(str(tenant or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    sql = (
         "SELECT term_id, label, transitive, inverse_of, symmetric"
-        " FROM ontology_terms WHERE %s AND kind = 'relation'"
-        " ORDER BY term_id" % clause, tuple(params))
+        " FROM ontology_terms WHERE " + tenantSqlPredicate()
+        + " AND kind = 'relation' ORDER BY term_id"
+    )
+    try:
+        rows = connection.fetchAll(sql)
+    finally:
+        connection.close()
     return [dict(row) for row in rows]
 
 
 def _ruleTransitivePredicates(store: Any, tenant: str) -> Set[str]:
     """从 ontology_rules 的已启用传递形状规则识别传递谓词（只读）。"""
-    clause, params = tenant_sql_where(tenant)
-    rows = store.queryReadOnly(
-        "SELECT head_predicate, body_json FROM ontology_rules"
-        " WHERE %s AND enabled = 1 ORDER BY rule_id" % clause, tuple(params))
+    scope = TenantScope(str(tenant or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    sql = (
+        "SELECT head_predicate, body_json FROM ontology_rules WHERE "
+        + tenantSqlPredicate() + " AND enabled = 1 ORDER BY rule_id"
+    )
+    try:
+        rows = connection.fetchAll(sql)
+    finally:
+        connection.close()
+    rows = [dict(row) for row in rows]
     found: Set[str] = set()
     for row in rows:
         head = str(row.get("head_predicate") or "").strip()
@@ -54,27 +68,37 @@ def _ruleTransitivePredicates(store: Any, tenant: str) -> Set[str]:
 
 
 def _activeFacts(store: Any, agent: str, tenant: str) -> List[Dict[str, Any]]:
-    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
-    tenantClause, tenantParams = tenant_sql_where(tenant, alias="f")
-    rows = store.queryReadOnly(
+    scope = TenantScope(str(tenant or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed("f")
+    sql = (
         "SELECT f.fact_id, f.subject_key, f.predicate_term_id, f.object_term"
         " FROM knowledge_facts f"
-        " WHERE f.agent_id = ? AND f.record_kind = 'triple' AND "
-        + currentClause + " AND " + tenantClause
-        + " ORDER BY f.fact_id",
-        (agent, *currentParams, *tenantParams))
+        " WHERE f.agent_id = :agentId AND f.record_kind = 'triple' AND "
+        + currentClause + " AND " + tenantSqlPredicate("f")
+        + " ORDER BY f.fact_id"
+    )
+    try:
+        rows = connection.fetchAll(sql, {"agentId": agent, **currentParams})
+    finally:
+        connection.close()
     return [dict(row) for row in rows]
 
 
 def _subjects(store: Any, agent: str, tenant: str) -> List[Dict[str, Any]]:
-    clause, params = tenant_sql_where(tenant, alias="s")
-    rows = store.queryReadOnly(
+    scope = TenantScope(str(tenant or "default").strip() or "default")
+    connection = TenantConnection(store.connection, scope=scope)
+    sql = (
         "SELECT s.subject_key, s.canonical_label, s.normalized_label"
         " FROM knowledge_subjects s"
-        " WHERE s.agent_id = ? AND s.status = 'active'"
+        " WHERE s.agent_id = :agentId AND s.status = 'active'"
         " AND (s.merged_into IS NULL OR s.merged_into = '') AND "
-        + clause + " ORDER BY s.subject_key",
-        (agent, *params))
+        + tenantSqlPredicate("s") + " ORDER BY s.subject_key"
+    )
+    try:
+        rows = connection.fetchAll(sql, {"agentId": agent})
+    finally:
+        connection.close()
     return [dict(row) for row in rows]
 
 

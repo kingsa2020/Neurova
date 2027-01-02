@@ -1,6 +1,6 @@
 {
  "schema": "neurova.tenantSqlAllowlist/v1",
- "ratchetCeiling": 1150,
+ "ratchetCeiling": 1145,
  "entries": [
   {
    "file": "neurova/agent/approval_chain.py",
@@ -7483,38 +7483,6 @@
    "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
   },
   {
-   "file": "neurova/knowledge/ontology/gap_mining.py",
-   "symbol": "_activeFacts",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/gap_mining.py",
-   "symbol": "_relationTerms",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/gap_mining.py",
-   "symbol": "_ruleTransitivePredicates",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/gap_mining.py",
-   "symbol": "_subjects",
-   "kind": "dynamic",
-   "count": 1,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
    "file": "neurova/knowledge/ontology/graph_analytics.py",
    "symbol": "_readEdges",
    "kind": "dynamic",
@@ -7655,14 +7623,6 @@
    "symbol": "checkGate",
    "kind": "raw_connect",
    "count": 2,
-   "ownerBatch": 0,
-   "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
-  },
-  {
-   "file": "neurova/knowledge/ontology/prototype_queue.py",
-   "symbol": "approvedPrototypeUsage",
-   "kind": "const_sql",
-   "count": 4,
    "ownerBatch": 0,
    "reason": "存量 SQL 调用点（Batch 0 基线；迁移 TenantConnection 后销账）"
   },
