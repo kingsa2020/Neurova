@@ -341,6 +341,11 @@ class StreamFrameLane:
         return info
 
 
+def producerFrameWait(interval: float, captureSeconds: float) -> float:
+    """连续帧节拍：按目标周期扣掉本帧抓取耗时，避免「抓取 + 整周期 sleep」掉帧。"""
+    return max(0.0, float(interval) - max(0.0, float(captureSeconds)))
+
+
 class StreamFrameProducer:
     """Windows 连续帧生产者（内存环形缓冲；动作执行期间持续采帧）。
 
@@ -503,8 +508,11 @@ class StreamFrameProducer:
                 with self._lock:
                     self._stopReason = "paused" if stop == "paused" else stop
                 break
+            captureStarted = time.monotonic()
             self._captureOne()
-            if self._stopEvent.wait(interval):
+            captureSeconds = time.monotonic() - captureStarted
+            waitSeconds = producerFrameWait(interval, captureSeconds)
+            if waitSeconds > 0 and self._stopEvent.wait(waitSeconds):
                 break
         with self._lock:
             self._running = False

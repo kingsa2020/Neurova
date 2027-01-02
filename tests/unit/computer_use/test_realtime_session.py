@@ -561,10 +561,16 @@ class TestContinuousCapture:
             ringCapacity=4, onFrame=lambda frame: received.append(frame),
         )
         assert producer.start()["started"] is True
-        started = time.monotonic()
-        while time.monotonic() - started < 0.25:
-            # 模拟动作执行占用主线程；采集线程必须继续出帧
-            _ = sum(range(2000))
+        # 模拟动作线程持续占用 CPU（释放 GIL 的短休整；纯 Python 死循环会饿死采集线程）
+        def _busyAction():
+            end = time.monotonic() + 0.25
+            while time.monotonic() < end:
+                sum(range(2000))
+                time.sleep(0.001)
+
+        busy = __import__("threading").Thread(target=_busyAction)
+        busy.start()
+        busy.join()
         mid = producer.statsSnapshot()
         assert mid["frames_captured"] >= 2
         assert mid["frames_delivered"] >= 2
@@ -581,6 +587,13 @@ class TestContinuousCapture:
         dumped = json.dumps(snapshot, ensure_ascii=False, default=str)
         assert "base64" not in dumped and "jpeg" not in dumped.replace("image/jpeg", "").lower()
         assert snapshot["ring_capacity"] == 4
+
+    def testStreamFrameProducerPacingUsesDeadlineNotSleepAfterCapture(self):
+        from neurova.computer_use import stream_lane as sl
+
+        assert sl.producerFrameWait(0.1, 0.05) == pytest.approx(0.05)
+        assert sl.producerFrameWait(0.1, 0.12) == 0.0
+        assert sl.producerFrameWait(0.05, 0.0) == pytest.approx(0.05)
 
     def testStreamFrameProducerStopsOnPauseAndCancel(self, monkeypatch):
         from neurova.computer_use import desktop_pause, stream_lane as sl

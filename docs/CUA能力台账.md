@@ -430,6 +430,18 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
     first_action 21ms；task_completion_parity=true（两侧均真 Notepad 键入成功）；实时窗口
     帧 delta 7、max_gap 188ms，音频 delta 57、max_gap 63ms，safety_block p50 2.7ms。
     该数字不得表述为真实模型加速比，真实模型延迟对照留待上述 provider 接通后重跑。
+  - **连续帧节拍根修（2027-01-02 第三批）**：对照基准暴露 `observed_fps` 仅 6.25（目标 10）。
+    根因在 `StreamFrameProducer._run`：每帧「抓取（本机均值 ~50ms）+ 整周期 sleep」串行，实际
+    周期 ≈150ms 而非 100ms。修复为按目标周期扣掉本帧抓取耗时的截止期等待
+    （`producerFrameWait(interval, captureSeconds)`），抓取慢于周期时不追加等待。
+    同脚本、同机 A/B（仅 `stream_lane.py` 取 HEAD 版 vs 修复版，3 次中位）：
+    observed_fps 6.25→9.10，实时窗口推流帧 24→35，帧 max_gap 188→141ms，动作窗口帧 delta
+    7→10；回合式 total 1071/1086ms、实时回路 total 1161/1163ms、first_action 23.3/21.3ms、
+    parity=true（延迟结论不变：本地夹具下实时回路多 ~80–100ms 协议/帧音频开销）。
+    `frames_dropped 27` 是最新帧环形缓冲（容量 8）的拉侧覆盖计数，推流侧 35/35 帧全部送达，
+    非采集丢失。音频路径未动（max_gap 63ms）。该读数仍只是传输/夹具基线，非真实模型加速比。
+    `test_realtime_session.py` 增节拍截止期用例（共 26 项）；连续帧用例的「动作占主线程」改在
+    独立线程带 1ms 让出，纯 Python 死循环会饿死采集线程致偶发 0 帧。
 - 测试新增：`tests/unit/computer_use/test_realtime_provider_ws.py`（8 项：嵌套实时元数据识别、
   WS 握手/会话更新、帧/音频/文本协议、函数调用派发与 tool output 回执、语音/音频/overlay/
   出口安全、用户转写停继续、错误/断线如实态、配置解析与 WebRTC 诚实拒绝）、
