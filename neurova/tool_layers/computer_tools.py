@@ -19,7 +19,7 @@ from neurova.tool_layers.computer_preview import (
 )
 from neurova.tool_layers.computer_surface_tables import (
     BUTTON_ALIASES as _BUTTON_ALIASES,
-    COMPUTER_TOOL_PARAM_KEYS as _COMPUTER_TOOL_PARAM_KEYS,
+    COMPUTER_TOOL_PARAM_KEYS as _BASE_COMPUTER_TOOL_PARAM_KEYS,
     COMPUTER_USE_TOOLS as _COMPUTER_USE_TOOLS_BASE,
     FLOAT_KEYS as _FLOAT_KEYS,
     INT_KEYS as _INT_KEYS,
@@ -87,7 +87,7 @@ WAIT_ELEMENT_FOCUSED_MAX_DEPTH = 12
 # A2 manifest 投影（单一声明源）：快模工具名/参数白名单从 fast_tool_manifest 派生
 from neurova.computer_use.fast_tool_manifest import fastToolNames, fastToolParamKeys
 COMPUTER_USE_TOOLS = frozenset(_COMPUTER_USE_TOOLS_BASE | set(fastToolNames()))
-_COMPUTER_TOOL_PARAM_KEYS = {**_COMPUTER_TOOL_PARAM_KEYS, **fastToolParamKeys()}
+_COMPUTER_TOOL_PARAM_KEYS = {**_BASE_COMPUTER_TOOL_PARAM_KEYS, **fastToolParamKeys()}
 
 
 # ── R1-3 执行前归一化层──────────────────
