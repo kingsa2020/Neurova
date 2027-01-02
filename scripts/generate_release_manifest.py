@@ -35,9 +35,7 @@ def _pinStdout() -> None:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 
-def codeVersion(root: Path = PROJECT_ROOT) -> str:
-    """从 `neurova/__init__.py` 读取 `__version__`（单一事实源，不导入整包）。"""
-    source = (Path(root) / "neurova" / "__init__.py").read_text(encoding="utf-8")
+def _versionFromSource(source: str, origin: str) -> str:
     tree = ast.parse(source)
     for node in tree.body:
         if isinstance(node, ast.Assign):
@@ -51,7 +49,19 @@ def codeVersion(root: Path = PROJECT_ROOT) -> str:
             value = ast.literal_eval(node.value)
             if isinstance(value, str):
                 return value
-    raise RuntimeError("neurova/__init__.py 缺少 __version__ 字符串常量")
+    raise RuntimeError(f"{origin} 缺少 __version__ 字符串常量")
+
+
+def codeVersion(root: Path = PROJECT_ROOT) -> str:
+    """从工作树 `neurova/__init__.py` 读取 `__version__`（单一事实源，不导入整包）。"""
+    source = (Path(root) / "neurova" / "__init__.py").read_text(encoding="utf-8")
+    return _versionFromSource(source, "neurova/__init__.py")
+
+
+def codeVersionAtCommit(root: Path, commit: str) -> str:
+    """从指定提交的 `neurova/__init__.py` 读取版本，确保版本与 commit/tree 同源。"""
+    source = _git(root, "show", f"{commit}:neurova/__init__.py")
+    return _versionFromSource(source, f"{commit}:neurova/__init__.py")
 
 
 def canonicalGates(root: Path = PROJECT_ROOT) -> list[str]:
@@ -90,6 +100,12 @@ def _git(root: Path, *args: str) -> str:
         detail = (proc.stderr or proc.stdout).strip()
         raise RuntimeError(f"git {' '.join(args)} 失败：{detail}")
     return proc.stdout.strip()
+
+
+def _dirtySourcePaths(root: Path) -> list[str]:
+    """返回 `neurova/` 下未提交的跟踪改动；发布清单必须对应可复原的提交。"""
+    output = _git(root, "status", "--porcelain", "--untracked-files=no", "--", "neurova")
+    return [line for line in output.splitlines() if line.strip()]
 
 
 def sha256File(path: Path) -> str:
@@ -163,14 +179,19 @@ def buildManifest(
     commit: str | None = None,
 ) -> dict[str, Any]:
     root = Path(root)
-    version = codeVersion(root)
+    commitSha = commit or _git(root, "rev-parse", "HEAD^{commit}")
+    dirtyPaths = _dirtySourcePaths(root)
+    if dirtyPaths:
+        raise ValueError(
+            "工作树存在未提交的源码改动，拒绝生成发布清单：\n" + "\n".join(dirtyPaths)
+        )
+    version = codeVersionAtCommit(root, commitSha)
     expectedTag = f"v{version}"
     resolvedTag = tag or expectedTag
     if resolvedTag != expectedTag:
         raise ValueError(
             f"tag {resolvedTag!r} 与代码版本 {version!r} 不一致（应为 {expectedTag!r}）"
         )
-    commitSha = commit or _git(root, "rev-parse", "HEAD^{commit}")
     treeSha = _git(root, "rev-parse", f"{commitSha}^{{tree}}")
     commitDate = _git(root, "show", "-s", "--format=%cI", commitSha)
     gates: dict[str, dict[str, Any]] = {

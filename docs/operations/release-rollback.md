@@ -33,6 +33,10 @@
    git rev-parse HEAD
    ```
    核对 `git rev-parse HEAD` 等于上一版 `release-manifest.json` 的 `commit`。
+   - Docker Compose 部署必须从切回后的旧 checkout 重建后端镜像（`Dockerfile` 把 `neurova/` COPY 进镜像，compose 未挂载宿主源码；只切 checkout 后直接 `up -d` 会复用旧容器/新版镜像）：
+     ```bash
+     docker compose build --no-cache backend
+     ```
 3. **重装锁定依赖**：
    ```bash
    pip install -r requirements-full.lock
@@ -55,7 +59,11 @@
    curl -fsS http://127.0.0.1:9527/health
    python start.py --check
    ```
-   前端按部署方式启动（`python start.py --frontend` 或 `docker compose up -d`）。
+   - Docker Compose 部署：`docker compose up -d --force-recreate backend`（需要前端开发容器时追加 `frontend`），并核对容器内代码版本：
+     ```bash
+     docker compose exec backend python -c "import neurova; print(neurova.__version__)"
+     ```
+   前端按部署方式启动（`python start.py --frontend` 或 Compose development profile）。
 6. **产物与清单核对**：
    ```bash
    python scripts/generate_release_manifest.py --tag v<previous-version>

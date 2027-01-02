@@ -117,6 +117,36 @@ class TestReleaseManifest:
         with pytest.raises(ValueError, match="不一致"):
             module.buildManifest(PROJECT_ROOT, tag="v9.9.9")
 
+    def testDirtySourceWorktreeRejected(self, tmp_path):
+        module = _load(MANIFEST_SCRIPT, "generate_release_manifest")
+        repo = tmp_path / "repo"
+        (repo / "neurova").mkdir(parents=True)
+        (repo / ".github" / "workflows").mkdir(parents=True)
+        (repo / "neurova" / "__init__.py").write_text(
+            '__version__ = "0.1.0"\n', encoding="utf-8"
+        )
+        (repo / ".github" / "workflows" / "ci.yml").write_text(
+            "jobs:\n  static-gate:\n    runs-on: ubuntu-latest\n", encoding="utf-8"
+        )
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True, timeout=30)
+        subprocess.run(["git", "add", "."], cwd=repo, check=True, timeout=30)
+        subprocess.run(
+            [
+                "git",
+                "-c", "user.name=Test",
+                "-c", "user.email=test@example.invalid",
+                "commit", "-q", "-m", "init",
+            ],
+            cwd=repo,
+            check=True,
+            timeout=30,
+        )
+        (repo / "neurova" / "__init__.py").write_text(
+            '__version__ = "0.2.0"\n', encoding="utf-8"
+        )
+        with pytest.raises(ValueError, match="未提交"):
+            module.buildManifest(repo)
+
     def testCliWritesDeterministicManifestAndGateResults(self, tmp_path):
         module = _load(MANIFEST_SCRIPT, "generate_release_manifest")
         output = tmp_path / "release-manifest.json"
@@ -234,6 +264,12 @@ class TestReleaseDocs:
             "start.py",
         ):
             assert keyword in text, f"回滚手册缺少关键命令或判据：{keyword}"
+
+    def testRollbackComposeRebuildsBackendImage(self):
+        text = ROLLBACK_DOC.read_text(encoding="utf-8")
+        assert "docker compose build" in text, "Compose 回滚必须从旧 checkout 重建后端镜像"
+        assert "docker compose up -d --force-recreate" in text, "Compose 回滚必须强制重建后端容器"
+        assert "docker compose exec backend python -c" in text, "Compose 回滚后必须核对容器内代码版本"
 
     def testReleasesDirectoryAndRollbackAreRegistered(self):
         assert RELEASES_README.is_file(), "发布说明目录缺少 README"
