@@ -1,12 +1,18 @@
 # -*- coding: utf-8 -*-
-"""B5 覆盖层标记（overlay）——带坐标的视觉事件复用既有 computer_action 通道。
+"""B5/R3 覆盖层（overlay）——带坐标的视觉事件复用既有 computer_action 通道。
 
 - 标记形状封闭四类：`point` / `box` / `circle` / `arrow`；坐标数值化、标签截断；
+- 持续层 `OverlayBoard` 支持 `mark/note/clear/clear_all` + TTL + revision；
 - `overlaySummary` 给出文本坐标退化说明（前端无 overlay 渲染时仍可读）；
-- 产出的载荷只含坐标/标签/摘要，**不含像素/base64**；通过既有
-  `SessionEvent(EventType.COMPUTER_ACTION)` 的 `payload["overlay"]` 下行
-  （`computer_tools._emit_computer_event` 已转发 `result["overlay"]`），
-  不新增事件类型、不硬依赖前端实现。
+- **R3 下行契约（单一事实源）**：`buildOverlayStatePayload` 产出的
+  `{marks, notes, summary, revision, coordinate_space}` 放进既有
+  `computer_action.payload["overlay"]`。实时覆盖层广播帧（`tool=realtime,
+  kind=overlay`）的 `payload.overlay` 恒为该五键状态；`clear/clear_all` 后
+  `marks=[]/notes=[]/summary=""` 且 `revision` 递增，前端据此清空渲染。
+  旧四形状 `payload.overlay = {marks, summary}`（`computer_point_at`）保持兼容；
+- 产出的载荷只含坐标/标签/摘要，**不含像素/base64**；不新增事件类型、不硬依赖前端实现；
+- 事件摘要 `overlayEventSummary` 只含计数/版本，不含 note 原文（审计/日志只记摘要，
+  note 文本仅在内存事件与 WS 展示帧内流转，不落盘）。
 """
 from __future__ import annotations
 
@@ -22,6 +28,7 @@ __all__ = [
     "normalizeOverlayNote",
     "normalizeOverlayCommand",
     "overlaySummary",
+    "overlayEventSummary",
     "buildOverlayPayload",
     "buildOverlayStatePayload",
     "OverlayBoard",
@@ -185,16 +192,57 @@ def _stateSummary(marks: List[Dict[str, Any]], notes: List[Dict[str, Any]]) -> s
 
 
 def buildOverlayStatePayload(state: Dict[str, Any]) -> Dict[str, Any]:
-    """持续覆盖层状态载荷（marks+notes+summary+revision，无像素）。"""
-    marks = [dict(item) for item in (state.get("marks") or []) if isinstance(item, dict)]
-    notes = [dict(item) for item in (state.get("notes") or []) if isinstance(item, dict)]
+    """持续覆盖层状态载荷（marks+notes+summary+revision+coordinate_space，无像素）。
+
+    单一事实源：实时 overlay 广播帧的 `payload.overlay` 与状态读面共用本函数；
+    非法标记/注记在此归一或丢弃，上限与 `OverlayBoard` 一致（32/32），
+    空态（clear/clear_all 后）summary 为空串、revision 如实保留。
+    """
+    src = state if isinstance(state, dict) else {}
+    marks: List[Dict[str, Any]] = []
+    for item in src.get("marks") or []:
+        if not isinstance(item, dict):
+            continue
+        mark = normalizeOverlayMark(
+            str(item.get("shape") or ""), item, label=str(item.get("label") or "")
+        )
+        if mark is not None:
+            marks.append(mark)
+    notes: List[Dict[str, Any]] = []
+    for item in src.get("notes") or []:
+        note = normalizeOverlayNote(item)
+        if note is not None:
+            notes.append(note)
+    marks = marks[-_MAX_MARKS:]
+    notes = notes[-_MAX_NOTES:]
+    try:
+        revision = max(0, int(src.get("revision") or 0))
+    except (TypeError, ValueError):
+        revision = 0
+    coordinateSpace = str(src.get("coordinate_space") or "frame_px").strip()[:32] or "frame_px"
     return {
         "marks": marks,
         "notes": notes,
         "summary": _stateSummary(marks, notes),
-        "revision": int(state.get("revision") or 0),
-        "coordinate_space": str(state.get("coordinate_space") or "frame_px"),
+        "revision": revision,
+        "coordinate_space": coordinateSpace,
     }
+
+
+def overlayEventSummary(state: Dict[str, Any]) -> str:
+    """覆盖层事件摘要（只含计数/版本，不含 note 原文——供事件 summary/审计/日志）。"""
+    payload = buildOverlayStatePayload(state if isinstance(state, dict) else {})
+    marks = len(payload["marks"])
+    notes = len(payload["notes"])
+    revision = payload["revision"]
+    if not marks and not notes:
+        return f"实时覆盖层已清除（rev {revision}）"
+    parts: List[str] = []
+    if marks:
+        parts.append(f"{marks} 个标记")
+    if notes:
+        parts.append(f"{notes} 条注记")
+    return f"实时覆盖层更新：{'，'.join(parts)}（rev {revision}）"
 
 
 class OverlayBoard:

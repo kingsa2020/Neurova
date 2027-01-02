@@ -90,4 +90,99 @@ describe('ComputerUsePanel · B5 覆盖层', () => {
     expect(wrapper.find('.cu-overlay-note').text()).toContain('指向点 (7.0, 8.0)')
     expect(wrapper.find('.cu-overlay-svg').exists()).toBe(false)
   })
+
+  it('R3 实时 notes 渲染（文本/颜色/坐标随截图自然尺寸）并保留四形状与摘要', async () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'computer_screenshot', params: {}, success: true, screenshot: 'QUJD',
+    })
+    panel.handleComputerAction({
+      tool: 'realtime',
+      kind: 'overlay',
+      overlay: {
+        marks: [{ shape: 'point', x: 10, y: 20, label: '保存' }],
+        notes: [
+          { text: '看这里', x: 100, y: 80, color: '#22d3ee', id: 'n1' },
+          { text: '无坐标注记', id: 'n2' },
+        ],
+        summary: '指向点 (10.0, 20.0)「保存」；注记「看这里」；注记「无坐标注记」',
+        revision: 1,
+        coordinate_space: 'frame_px',
+      },
+    })
+    const wrapper = mountPanel()
+    await nextTick()
+    expect(wrapper.find('.cu-overlay-note').text()).toContain('注记「看这里」')
+    const img = wrapper.find('img')
+    Object.defineProperty(img.element, 'naturalWidth', { value: 1000, configurable: true })
+    Object.defineProperty(img.element, 'naturalHeight', { value: 800, configurable: true })
+    await img.trigger('load')
+    await nextTick()
+    const items = wrapper.findAll('.cu-overlay-note-item')
+    expect(items).toHaveLength(2)
+    expect(items[0].text()).toBe('看这里')
+    expect(items[0].attributes('style')).toContain('left: 10%')
+    expect(items[0].attributes('style')).toContain('top: 10%')
+    expect(items[0].attributes('style')).toMatch(/color:\s*(#22d3ee|rgb\(34,\s*211,\s*238\))/)
+    expect(items[1].text()).toBe('无坐标注记')
+    expect(wrapper.find('.cu-overlay-svg').exists()).toBe(true)
+  })
+
+  it('R3 实时 clear_all 空快照清除 notes/marks/summary，不残留', async () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'computer_screenshot', params: {}, success: true, screenshot: 'QUJD',
+    })
+    panel.handleComputerAction({
+      tool: 'realtime',
+      kind: 'overlay',
+      overlay: {
+        marks: [{ shape: 'point', x: 10, y: 20 }],
+        notes: [{ text: '看这里', x: 100, y: 80 }],
+        summary: '指向点 (10.0, 20.0)；注记「看这里」',
+        revision: 1,
+        coordinate_space: 'frame_px',
+      },
+    })
+    const wrapper = mountPanel()
+    await nextTick()
+    const img = wrapper.find('img')
+    Object.defineProperty(img.element, 'naturalWidth', { value: 1000, configurable: true })
+    Object.defineProperty(img.element, 'naturalHeight', { value: 800, configurable: true })
+    await img.trigger('load')
+    await nextTick()
+    expect(wrapper.find('.cu-overlay-svg').exists()).toBe(true)
+    expect(wrapper.findAll('.cu-overlay-note-item')).toHaveLength(1)
+    expect(wrapper.find('.cu-overlay-note').exists()).toBe(true)
+    panel.handleComputerAction({
+      tool: 'realtime',
+      kind: 'overlay',
+      overlay: {
+        marks: [], notes: [], summary: '',
+        revision: 2, coordinate_space: 'frame_px',
+      },
+    })
+    await nextTick()
+    expect(wrapper.find('.cu-overlay-svg').exists()).toBe(false)
+    expect(wrapper.findAll('.cu-overlay-note-item')).toHaveLength(0)
+    expect(wrapper.find('.cu-overlay-note').exists()).toBe(false)
+  })
+
+  it('R3 无截图时 notes 仍以文本层渲染，不依赖画面', async () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'realtime',
+      kind: 'overlay',
+      overlay: {
+        marks: [],
+        notes: [{ text: '仅文本注记' }],
+        summary: '注记「仅文本注记」',
+        revision: 1,
+        coordinate_space: 'frame_px',
+      },
+    })
+    const wrapper = mountPanel()
+    await nextTick()
+    expect(wrapper.find('.cu-overlay-notes-detached').text()).toContain('仅文本注记')
+  })
 })

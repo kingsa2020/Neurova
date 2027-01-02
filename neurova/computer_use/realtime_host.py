@@ -109,9 +109,11 @@ def _forwardingSink(
             return
         forwarded = dict(event)
         if kind == "overlay":
-            # 覆盖层快照按既有下行载荷形状（payload.overlay）附上，前端解析器零改动
+            # R3 契约（单一事实源）：覆盖层状态只放 payload.overlay，五键形状由
+            # buildOverlayStatePayload 产出（marks/notes/summary/revision/coordinate_space）；
+            # 不再把 marks/notes/revision 等重复摊平到 payload 顶层。clear/clear_all 后
+            # 空快照与递增 revision 原样下行，前端按 revision 单调消费并清空渲染。
             forwarded["payload"] = {
-                **dict(event.get("payload") or {}),
                 "overlay": buildOverlayStatePayload(dict(event.get("payload") or {})),
             }
         try:

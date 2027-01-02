@@ -287,3 +287,74 @@ class TestRealtimeFullChain:
             assert "sk-test-secret" not in json.dumps(fakeSync.payloads, ensure_ascii=False)
         finally:
             server.stop()
+
+
+class TestRealtimeOverlayBroadcastContract:
+    def testOverlayFramesUseCanonicalPayloadOverlayWithMonotonicRevisionAndClear(
+        self, client, monkeypatch, caplog,
+    ):
+        import logging
+
+        from neurova.computer_use import realtime_host as rh
+        from neurova.security import desktop_audit
+
+        tc, _, fakeSync = client
+        monkeypatch.setattr(rh, "negotiateRealtimeCapability", lambda **kw: _lane())
+        server = _LocalRealtimeServer(responder=_responder).start()
+        secret = "机密注记 SECRET-API-OVERLAY-7"
+        try:
+            monkeypatch.setenv("NEUROVA_REALTIME_BASE_URL", f"http://127.0.0.1:{server.port}/v1")
+            monkeypatch.setenv("NEUROVA_REALTIME_MODEL", "gpt-live-1")
+            monkeypatch.setenv("NEUROVA_REALTIME_API_KEY", "sk-test-secret")
+            with caplog.at_level(logging.DEBUG):
+                resp = tc.post("/api/v1/computer/desktop/realtime/start", json={
+                    "session_id": "sess-a1", "enable_audio": False, "enable_frames": False,
+                    "text": "开始",
+                })
+                assert resp.status_code == 200, resp.text
+                server.waitFor(lambda ev: ev.get("type") == "session.update")
+                for command in (
+                    {"action": "mark", "shape": "point", "coords": {"x": 1, "y": 2}, "label": "这里"},
+                    {"action": "note", "note": {"text": secret, "x": 3, "y": 4, "color": "#ff0000", "ttlMs": 0}},
+                    {"action": "clear", "scope": "all"},
+                    {"action": "clear_all"},
+                ):
+                    server.push({"type": "computer.overlay", "command": command})
+                _waitPayload(
+                    fakeSync,
+                    lambda p: p.get("tool") == "realtime" and p.get("kind") == "overlay"
+                    and isinstance(p.get("overlay"), dict)
+                    and p["overlay"].get("revision") == 4,
+                    what="overlay rev4 帧",
+                )
+                overlayFrames = [
+                    p for p in fakeSync.payloads
+                    if p.get("tool") == "realtime" and p.get("kind") == "overlay"
+                ]
+                assert len(overlayFrames) >= 4
+                states = [frame["overlay"] for frame in overlayFrames[:4]]
+                assert [state["revision"] for state in states] == [1, 2, 3, 4]
+                for state in states:
+                    assert set(state) == {"marks", "notes", "summary", "revision", "coordinate_space"}
+                    assert state["coordinate_space"] == "frame_px"
+                assert states[0]["marks"][0]["shape"] == "point"
+                assert states[1]["notes"][0]["text"] == secret
+                assert states[1]["notes"][0]["color"] == "#ff0000"
+                assert states[2]["marks"] == [] and states[2]["notes"] == [] and states[2]["summary"] == ""
+                assert states[3]["marks"] == [] and states[3]["notes"] == []
+                for frame in overlayFrames:
+                    for key in ("marks", "notes", "revision", "coordinate_space"):
+                        assert key not in frame, (key, frame)
+                    assert secret not in str(frame.get("summary", ""))
+                dumped = json.dumps(overlayFrames, ensure_ascii=False)
+                assert "base64" not in dumped and "image/png" not in dumped
+            store = desktop_audit.get_desktop_audit_store()
+            rows = store.query_actions(tool="realtime_overlay", session="sess-a1")
+            assert len(rows) >= 4
+            auditDump = json.dumps(rows, ensure_ascii=False)
+            assert secret not in auditDump
+            assert secret not in caplog.text
+            stop = tc.post("/api/v1/computer/desktop/realtime/stop", json={"session_id": "sess-a1"})
+            assert stop.status_code == 200, stop.text
+        finally:
+            server.stop()

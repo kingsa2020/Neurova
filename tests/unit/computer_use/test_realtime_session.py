@@ -529,6 +529,64 @@ class TestOverlayLifecycle:
         assert len(evs) == 2
         assert evs[1]["payload"]["notes"] == []
 
+    def testBoardRevisionMonotonicAndStatePayloadSingleSource(self):
+        from neurova.computer_use import overlay as ov
+
+        board = ov.OverlayBoard(clock=lambda: 10.0)
+        r1 = board.apply({"action": "mark", "shape": "point", "coords": {"x": 1, "y": 2}, "label": "这里"})
+        r2 = board.apply({"action": "note", "note": {"text": "看这里", "x": 3, "y": 4, "color": "#ff0000", "ttlMs": 500}})
+        r3 = board.apply({"action": "clear", "scope": "all"})
+        r4 = board.apply({"action": "clear_all"})
+        assert [r1["revision"], r2["revision"], r3["revision"], r4["revision"]] == [1, 2, 3, 4]
+        state = ov.buildOverlayStatePayload(r2)
+        assert set(state) == {"marks", "notes", "summary", "revision", "coordinate_space"}
+        assert state["revision"] == 2 and state["coordinate_space"] == "frame_px"
+        assert state["notes"][0]["text"] == "看这里"
+        assert "_expiresAt" not in json.dumps(state, ensure_ascii=False)
+        cleared = ov.buildOverlayStatePayload(r3)
+        assert cleared["marks"] == [] and cleared["notes"] == []
+        assert cleared["summary"] == "" and cleared["revision"] == 3
+        dirty = ov.buildOverlayStatePayload({
+            "marks": [{"shape": "point", "x": 1, "y": 2}, {"shape": "bogus", "x": 1}],
+            "notes": [
+                {"text": "ok", "color": "red", "ttlMs": -5, "x": "bad", "id": "n" * 80},
+                {"text": "   "},
+            ],
+            "revision": "bad",
+        })
+        assert len(dirty["marks"]) == 1 and len(dirty["notes"]) == 1
+        assert "color" not in dirty["notes"][0] and "ttlMs" not in dirty["notes"][0]
+        assert "x" not in dirty["notes"][0] and len(dirty["notes"][0]["id"]) == 64
+        assert dirty["revision"] == 0
+        dumped = json.dumps(dirty, ensure_ascii=False)
+        assert "base64" not in dumped and "png" not in dumped.lower()
+
+    def testOverlayAuditKeepsOnlyDigestAndNoNoteText(self, caplog):
+        import logging
+        from neurova.computer_use import realtime_session as rs
+        from neurova.computer_use.scoped_state import SessionScope
+        from neurova.security import desktop_audit
+
+        secret = "机密注记 SECRET-OVERLAY-TEXT-42"
+        with caplog.at_level(logging.DEBUG):
+            session = rs.RealtimeSession(SessionScope("t1", "s-overlay-audit"), owner="alice")
+            session.start()
+            session.applyOverlay({"action": "note", "note": {"text": secret, "x": 1, "y": 2, "ttlMs": 50}})
+            session.applyOverlay({"action": "clear_all"})
+        store = desktop_audit.get_desktop_audit_store()
+        rows = store.query_actions(tool="realtime_overlay", session="s-overlay-audit")
+        assert len(rows) == 2
+        dump = json.dumps(rows, ensure_ascii=False)
+        assert secret not in dump and "机密注记" not in dump
+        by_rev = {json.loads(row["evidence"])["revision"]: row for row in rows}
+        evidence = json.loads(by_rev[1]["evidence"])
+        assert evidence["notes"] == 1 and evidence["marks"] == 0
+        assert evidence["summary"] and secret not in evidence["summary"]
+        assert by_rev[1]["user_id"] == "alice"
+        clear_evidence = json.loads(by_rev[2]["evidence"])
+        assert clear_evidence["notes"] == 0 and clear_evidence["marks"] == 0
+        assert secret not in caplog.text
+
 
 # ── R1-Windows 连续帧/音频采集 ───────────────────────────────────
 

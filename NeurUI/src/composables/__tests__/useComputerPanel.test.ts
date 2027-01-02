@@ -1,9 +1,10 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
   actionBadgeText,
   createComputerPanel,
   describeComputerAction,
   isComputerTool,
+  parseOverlayPayload,
   snapshotMetaText,
 } from '@/composables/useComputerPanel'
 
@@ -723,4 +724,176 @@ describe('AD 批增强：dom_snapshot 快照质量元信息进面板', () => {
       }),
     ).toBe('')
   })
+})
+
+describe('R3 实时覆盖层：notes / revision / clear / TTL', () => {
+  it('parseOverlayPayload 解析 notes/revision/coordinate_space 并校验字段上限', () => {
+    const parsed = parseOverlayPayload({
+      marks: [],
+      notes: [
+        { text: '  看这里  ', x: 10, y: 20, color: '#ff0000', ttlMs: 500, id: 'n1' },
+        { text: '非法颜色', color: 'red', ttlMs: -1, x: 'bad', id: 'x'.repeat(80) },
+        { text: '   ' },
+        { text: 'x'.repeat(400), ttlMs: 1.5 },
+        { text: 123 },
+      ],
+      summary: '注记「看这里」',
+      revision: 2,
+      coordinate_space: 'frame_px',
+    })
+    expect(parsed).toBeDefined()
+    expect(parsed!.revision).toBe(2)
+    expect(parsed!.coordinate_space).toBe('frame_px')
+    expect(parsed!.notes).toHaveLength(3)
+    expect(parsed!.notes![0]).toEqual({
+      text: '看这里', x: 10, y: 20, color: '#ff0000', ttlMs: 500, id: 'n1',
+    })
+    expect(parsed!.notes![1]).toEqual({ text: '非法颜色', id: 'x'.repeat(64) })
+    expect(parsed!.notes![2].text).toHaveLength(280)
+    expect(parsed!.notes![2].ttlMs).toBe(1)
+
+    const many = Array.from({ length: 40 }, (_, i) => ({ text: `n${i}` }))
+    const capped = parseOverlayPayload({ marks: [], notes: many, summary: '', revision: 1 })
+    expect(capped!.notes).toHaveLength(32)
+  })
+
+  it('R3 实时覆盖层：parseOverlayPayload 空快照可识别、非法 revision 不伪造、旧四形状兼容', () => {
+    expect(
+      parseOverlayPayload({
+        marks: [], notes: [], summary: '', revision: 3, coordinate_space: 'frame_px',
+      }),
+    ).toEqual({ marks: [], notes: [], summary: '', revision: 3, coordinate_space: 'frame_px' })
+    expect(parseOverlayPayload({ marks: [], notes: [], summary: '', revision: -1 })).toEqual({
+      marks: [], notes: [], summary: '',
+    })
+    expect(
+      parseOverlayPayload({
+        marks: [{ shape: 'point', x: 1, y: 2 }],
+        summary: '指向点 (1.0, 2.0)',
+      }),
+    ).toEqual({ marks: [{ shape: 'point', x: 1, y: 2 }], summary: '指向点 (1.0, 2.0)' })
+  })
+
+  it('R3 实时覆盖层：消费实时 overlay 帧并按 revision 单调更新，不记普通动作日志行', () => {
+    const panel = createComputerPanel()
+    const frame = (rev: number, notes: any[], marks: any[] = []) => ({
+      tool: 'realtime',
+      kind: 'overlay',
+      overlay: {
+        marks,
+        notes,
+        summary: notes.length ? `注记「${notes[0].text}」` : marks.length ? '指向点 (5.0, 6.0)' : '',
+        revision: rev,
+        coordinate_space: 'frame_px',
+      },
+      summary: `实时覆盖层更新（rev ${rev}）`,
+      params: {},
+      success: true,
+    })
+    panel.handleComputerAction(frame(2, [{ text: '看这里', x: 1, y: 2, color: '#22d3ee', id: 'n1' }]))
+    expect(panel.state.actions).toHaveLength(0)
+    expect(panel.state.latestOverlay?.revision).toBe(2)
+    expect(panel.state.latestOverlay?.notes?.[0].text).toBe('看这里')
+    expect(panel.state.latestOverlay?.coordinate_space).toBe('frame_px')
+
+    panel.handleComputerAction(frame(1, [{ text: '旧帧' }]))
+    expect(panel.state.latestOverlay?.revision).toBe(2)
+    expect(panel.state.latestOverlay?.notes?.[0].text).toBe('看这里')
+
+    panel.handleComputerAction(frame(2, [{ text: '重复帧' }]))
+    expect(panel.state.latestOverlay?.notes?.[0].text).toBe('看这里')
+
+    panel.handleComputerAction(frame(3, [], [{ shape: 'point', x: 5, y: 6 }]))
+    expect(panel.state.latestOverlay?.revision).toBe(3)
+    expect(panel.state.latestOverlay?.marks).toHaveLength(1)
+    expect(panel.state.actions).toHaveLength(0)
+  })
+
+  it('R3 实时覆盖层：clear/clear_all 空快照清空覆盖层且旧 revision 不再复活', () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'realtime', kind: 'overlay',
+      overlay: {
+        marks: [], notes: [{ text: '在' }], summary: '注记「在」',
+        revision: 1, coordinate_space: 'frame_px',
+      },
+    })
+    panel.handleComputerAction({
+      tool: 'realtime', kind: 'overlay',
+      overlay: {
+        marks: [], notes: [], summary: '',
+        revision: 2, coordinate_space: 'frame_px',
+      },
+    })
+    expect(panel.state.latestOverlay).toBeUndefined()
+    panel.handleComputerAction({
+      tool: 'realtime', kind: 'overlay',
+      overlay: {
+        marks: [], notes: [{ text: '旧' }], summary: '注记「旧」',
+        revision: 1, coordinate_space: 'frame_px',
+      },
+    })
+    expect(panel.state.latestOverlay).toBeUndefined()
+    panel.handleComputerAction({
+      tool: 'realtime', kind: 'overlay',
+      overlay: {
+        marks: [], notes: [{ text: '新' }], summary: '注记「新」',
+        revision: 3, coordinate_space: 'frame_px',
+      },
+    })
+    expect(panel.state.latestOverlay?.notes?.[0].text).toBe('新')
+    panel.handleComputerAction({
+      tool: 'realtime', kind: 'overlay',
+      overlay: {
+        marks: [], notes: [], summary: '',
+        revision: 4, coordinate_space: 'frame_px',
+      },
+    })
+    expect(panel.state.latestOverlay).toBeUndefined()
+    expect(panel.state.actions).toHaveLength(0)
+  })
+
+  it('R3 实时覆盖层：note ttlMs 与后端 purge 同语义（>0 到期移除，0/缺省不自动过期）', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2027-01-02T00:00:00Z'))
+      const panel = createComputerPanel()
+      panel.handleComputerAction({
+        tool: 'realtime', kind: 'overlay',
+        overlay: {
+          marks: [],
+          notes: [
+            { text: '短暂', ttlMs: 500, id: 'a' },
+            { text: '常驻', ttlMs: 0, id: 'b' },
+            { text: '无ttl', id: 'c' },
+          ],
+          summary: '注记「短暂」；注记「常驻」；注记「无ttl」',
+          revision: 1,
+          coordinate_space: 'frame_px',
+        },
+      })
+      expect(panel.state.latestOverlay?.notes?.map((n) => n.text)).toEqual(['短暂', '常驻', '无ttl'])
+      vi.advanceTimersByTime(499)
+      expect(panel.state.latestOverlay?.notes?.map((n) => n.text)).toEqual(['短暂', '常驻', '无ttl'])
+      vi.advanceTimersByTime(1)
+      expect(panel.state.latestOverlay?.notes?.map((n) => n.text)).toEqual(['常驻', '无ttl'])
+      expect(panel.state.latestOverlay?.summary).not.toContain('短暂')
+      vi.advanceTimersByTime(60_000)
+      expect(panel.state.latestOverlay?.notes?.map((n) => n.text)).toEqual(['常驻', '无ttl'])
+
+      const panel2 = createComputerPanel()
+      panel2.handleComputerAction({
+        tool: 'realtime', kind: 'overlay',
+        overlay: {
+          marks: [], notes: [{ text: '仅此一条', ttlMs: 100 }],
+          summary: '注记「仅此一条」', revision: 1, coordinate_space: 'frame_px',
+        },
+      })
+      vi.advanceTimersByTime(100)
+      expect(panel2.state.latestOverlay).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
 })

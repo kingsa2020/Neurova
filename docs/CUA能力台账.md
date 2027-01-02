@@ -395,8 +395,8 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
   PIL `ImageGrab`（WGC/DXGI 原生抓屏未做，Windows 观察 fps ~6）；音频为 winmm 麦克风输入
   （无系统回环/AEC/降噪）；语音停/继续真机证据用 TTS 合成音频 → 真实 whisper ASR（未用物理
   麦克风说“停”）；Web 前端覆盖层渲染仍只消费既有 `computer_action.payload.overlay` 四形状
-  （实时 `overlay` 的 note/clear 前端渲染与 WS 推送留 R3）；显式本地录制未实现（默认且当前
-  仅 memory_only）；macOS/Linux 仍留接口未落。
+  （实时 `overlay` 的 note/clear 前端渲染与 WS 推送留 R3——已由下文本批 NEUR-6 收口）；
+  显式本地录制未实现（默认且当前仅 memory_only）；macOS/Linux 仍留接口未落。
 - **真实时 provider 适配层与对照基准（2027-01-02 第二批）**：
   - `llm/model_facts.py` 的 `realtime` 事实扩展识别嵌套 `metadata.type == "realtime"` /
     `recommended_api == "live"` / `api.live`（仍不把 audio/video 理解位当实时）；据此本机既有
@@ -572,6 +572,72 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
     语义断言）；实时 4 文件 + 新增测试 78 passed；`tests/unit/computer_use` 全量
     1938 passed / 3 存量无关失败 / 2 skipped（失败集合与基线逐行一致、零新增）；
     教义/路径守卫与 eval/契约 174 passed；治理/AS 套件 190 passed；API/路由 39 passed。
+- **R3 实时覆盖层前端渲染与 WS 推送契约（2027-01-02 第六批，NEUR-6）**：
+  - **后端契约单源**：`overlay.buildOverlayStatePayload` 归一产出五键
+    `{marks, notes, summary, revision, coordinate_space}`（marks/notes 字段校验与上限
+    32/32、非法丢弃、无像素/base64；`clear/clear_all` 后 `marks=[]/notes=[]/summary=""`
+    且 revision 递增）；新增 `overlayEventSummary` 只给计数/版本摘要（不含 note 原文）。
+    `realtime_host._forwardingSink` 覆盖层事件 payload 只保留 `{"overlay": state}`
+    （不再把 marks/notes/revision 重复摊平到顶层）；`api/endpoints/computer.py`
+    `_broadcastRealtimeEvent` 对 `kind=overlay` 帧以 `payload.overlay` 为唯一状态位，
+    顶层 `summary` 用 `overlayEventSummary`（无 note 原文）；旧四形状
+    `computer_point_at` 的 `payload.overlay={marks, summary}` 兼容保留。
+    `RealtimeSession.applyOverlay` 落既有 `desktop_audit` 的 `realtime_overlay` 行
+    （action/revision/marks/notes/coordinate_space/summary 摘要，无原文）；note 文本
+    只在内存事件与 WS 展示帧 `payload.overlay.notes[].text` 内流转，不写审计/日志/磁盘。
+  - **前端消费**：`NeurUI/src/composables/useComputerPanel.ts` 的
+    `ComputerOverlayState` 增 `notes?`（`text/x/y/color/ttlMs/id` 与后端同源校验：
+    text trim+280、color 十六进制、ttlMs 非负整数、id 64、x/y finite；notes 上限 32）、
+    `revision?`、`coordinate_space?`；`parseOverlayPayload` 兼容旧四形状（不新增 notes 键）
+    并可识别空快照。`handleComputerAction` 拦截 `tool=realtime, kind=overlay` 帧：按
+    revision 单调消费（`<=` 当前游标丢弃；空快照清空 `latestOverlay` 且旧 revision 不复活；
+    游标跨 screenshot 保持、`clear()` 重置），不记普通动作日志行；notes `ttlMs>0` 本地定时
+    到期（`now >= 收到时刻 + ttlMs`，与后端 `_purgeLocked` 同语义；`ttlMs=0/缺省` 不过期），
+    到期同时剔除 summary 中已过期注记片段。`ComputerUsePanel.vue` 渲染 notes（有坐标按截图
+    自然尺寸换算百分比定位、无坐标走文本层、无截图时也有 detached 文本层；颜色默认走
+    `variables.css` 令牌、合法自定义色内联；四形状 SVG 与 summary 退化保留；clear 后 DOM
+    不残留）。
+  - **真 HTTP/WS live-verify（2027-01-02，真 `create_app()` + uvicorn、隔离数据根 + 临时
+    端口 + bootstrap admin 登录；本地 OpenAI Realtime-compatible 假 WS provider；真 WS
+    同步订阅 `/api/v1/sync/ws/{session_id}?ticket=...`；`enable_audio=false/enable_frames=false`
+    纯文字会话；WS `computer.overlay` 事件触发 mark/clear/clear_all + WS 函数调用
+    `computer_overlay` 触发 note）**：
+    ```
+    PASS login 200 session_created session_id=ee2561a4
+    PASS sync_ws_connected sync_hello_received
+    PASS start 200 state=active
+    PASS overlay_frames payload.overlay五键 revision=1,2,3,4 mark=circle note_text_present=True clear_empty=True ws_frames=4
+    PASS status_overlay revision=4 empty
+    PASS audit_readable tool=realtime_overlay rows=4 revisions=[1, 2, 3, 4] no_note_text=True
+    PASS no_note_text_on_disk audit_db_and_data_dir_clean=True
+    PASS stop 200 state=stopped active=False realtime=None
+    PASS no_secret_in_responses_or_logs
+    LIVE_VERIFY_OK
+    ```
+  - **边界**：live-verify 的 provider 仍为本地 WS 协议夹具（真实付费实时模型因 OpenCode
+    402/WebRTC 阻塞仍未跑）；本次纯文字会话关闭音频/连续帧（覆盖层独立于媒体；连续帧/音频
+    真机证据在 R1/NEUR-4）；前端仅 Web 面板渲染，原生 click-through/截图外 HUD（Tauri）、
+    动作速度三档/光标速度/双击 Esc/全局快捷键、guide/dry-run 未在本批（仍按路线 R3 后续）；
+    前端 TTL 到期由本地定时器从展示状态剔除（后端无主动 TTL 过期事件，仍以下一次快照/revision
+    为准，后端 `_purgeLocked` 在下次 apply/snapshot 清过期 note）；revision 单调游标只消费
+    带 revision 的帧，旧四形状无 revision 帧保持兼容覆盖；自定义 note 颜色仅接受合法十六进制
+    色值，默认样式全走主题令牌（硬编码色守卫通过）。
+  - **测试**：后端新增 4 项（`test_realtime_session.py` 2：board revision 单调 +
+    `buildOverlayStatePayload` 单源归一/空态、overlay 审计只摘要无原文 + caplog 无原文；
+    `test_realtime_host.py` 1：转发只含 `payload.overlay` 五键 + revision 1..4 + clear 空态；
+    `test_desktop_realtime_api.py` 1：真 HTTP + 本地 WS provider 广播帧契约/revision 单调/
+    clear 空态/顶层无摊平/summary 无原文/审计无原文/caplog 无原文）；前端新增 8 项
+    （`useComputerPanel.test.ts` 5：parse notes/revision/上限/空快照/旧四形状兼容、实时帧
+    revision 单调 + 不记日志行、clear/clear_all 清空 + 旧 revision 不复活、TTL 与后端同语义；
+    `ComputerUsePanel.overlay.test.ts` 3：notes 文本/颜色/坐标随截图自然尺寸 + 四形状与摘要
+    保留、clear_all 清除不残留、无截图 detached notes）。读数：红灯（实现前）后端
+    `4 failed, 2 passed`，前端 `8 failed | 54 passed`；绿灯实时 6 文件 `82 passed`
+    （基线 78 + 新增 4）；`tests/unit/computer_use` 全量 `3 failed, 1941 passed, 2 skipped`
+    （基线 1938 passed / 3 failed / 2 skipped，失败集合逐行一致、零新增）；API/路由守卫
+    `40 passed`（基线 39 + 新增 API 用例 1）；审计/清单/台账守卫 `54 passed, 1 skipped`；
+    ruff 改动文件 `All checks passed!`；`scripts/check_openapi_snapshot.py` 一致（无 API 形状
+    变更，未重生成快照）；前端全量 vitest `418 files passed / 3143 passed / 4 skipped`、
+    `npm run lint:check` 通过、`npx vue-tsc --noEmit` 通过、`npm run build` 通过。
 
 ## 收口记录（2026-12-20）
 

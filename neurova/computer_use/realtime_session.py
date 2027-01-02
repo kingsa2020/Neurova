@@ -33,7 +33,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from neurova.computer_use import stream_lane as _stream_lane
 from neurova.computer_use import voice_lane as _voice_lane
-from neurova.computer_use.overlay import OverlayBoard
+from neurova.computer_use.overlay import OverlayBoard, buildOverlayStatePayload, overlayEventSummary
 from neurova.computer_use.realtime_safety import RealtimeSafetyStack
 from neurova.computer_use.scoped_state import SessionScope
 from neurova.core.logger import get_logger
@@ -1239,7 +1239,53 @@ class RealtimeSession:
     def applyOverlay(self, command: Dict[str, Any]) -> Dict[str, Any]:
         snapshot = self._overlay.apply(command)
         self._emit("overlay", snapshot)
+        self._auditOverlay(snapshot, command)
         return snapshot
+
+    def _auditOverlay(self, snapshot: Dict[str, Any], command: Any) -> None:
+        """覆盖层变更落既有桌面审计（只记计数/版本摘要，不记 note 原文，不落盘原文）。"""
+        try:
+            from neurova.security.desktop_audit import get_desktop_audit_store
+
+            state = buildOverlayStatePayload(snapshot)
+            action = ""
+            if isinstance(command, dict):
+                rawAction = str(command.get("action") or "").strip().lower()
+                if rawAction in ("mark", "note", "clear", "clear_all"):
+                    action = rawAction
+            evidence = {
+                "action": action or "invalid",
+                "revision": int(state.get("revision") or 0),
+                "marks": len(state.get("marks") or []),
+                "notes": len(state.get("notes") or []),
+                "coordinate_space": str(state.get("coordinate_space") or "frame_px"),
+                "summary": overlayEventSummary(state),
+            }
+            get_desktop_audit_store().record_computer_action(
+                "realtime_overlay",
+                {},
+                {
+                    "success": True,
+                    "action_result": {
+                        "effect": "unverifiable",
+                        "route": "realtime",
+                        "delivery": "not_applicable",
+                        "evidence": evidence,
+                    },
+                },
+                0.0,
+                user_id=self._owner or None,
+                session_id=self.scope.sessionKey,
+            )
+            logger.debug(
+                "实时覆盖层更新 rev=%s marks=%s notes=%s action=%s",
+                evidence["revision"],
+                evidence["marks"],
+                evidence["notes"],
+                evidence["action"],
+            )
+        except Exception:  # noqa: BLE001 - 审计失败不阻断实时会话
+            logger.debug("实时覆盖层审计记录失败（不阻断）", exc_info=True)
 
     def emitSpeech(
         self, text: Any, *, audio: Optional[bytes] = None, final: bool = True

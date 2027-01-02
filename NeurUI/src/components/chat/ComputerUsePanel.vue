@@ -12,6 +12,7 @@ import UiIcon from '@/components/UiIcon.vue'
 import { useI18n } from 'vue-i18n'
 import { message } from 'ant-design-vue'
 import { actionBadgeText, snapshotMetaText, useComputerPanel } from '@/composables/useComputerPanel'
+import type { ComputerOverlayNote } from '@/composables/useComputerPanel'
 import {
   screenshot as apiScreenshot,
   click as apiClick,
@@ -67,6 +68,7 @@ function onShotLoad(e: Event): void {
 }
 
 const overlayMarks = computed(() => state.latestOverlay?.marks ?? [])
+const overlayNotes = computed(() => state.latestOverlay?.notes ?? [])
 const overlayViewBox = computed(() =>
   shotNatural.value.w > 0 && shotNatural.value.h > 0
     ? `0 0 ${shotNatural.value.w} ${shotNatural.value.h}`
@@ -75,6 +77,33 @@ const overlayViewBox = computed(() =>
 const overlayPointRadius = computed(() =>
   Math.max(8, Math.min(shotNatural.value.w || 0, shotNatural.value.h || 0) * 0.012),
 )
+
+function overlayNotePositioned(note: ComputerOverlayNote): boolean {
+  const space = state.latestOverlay?.coordinate_space
+  if (space && space !== 'frame_px') return false
+  return (
+    typeof note.x === 'number' &&
+    typeof note.y === 'number' &&
+    shotNatural.value.w > 0 &&
+    shotNatural.value.h > 0
+  )
+}
+
+/** R3：note 坐标与截图同像素空间（frame_px），随自然尺寸换算百分比；颜色默认走主题令牌 */
+function overlayNoteStyle(note: ComputerOverlayNote): Record<string, string> {
+  const style: Record<string, string> = {}
+  if (note.color) {
+    style.color = note.color
+    style.borderColor = note.color
+  }
+  if (overlayNotePositioned(note)) {
+    const left = Math.max(0, Math.min(100, (note.x! / shotNatural.value.w) * 100))
+    const top = Math.max(0, Math.min(100, (note.y! / shotNatural.value.h) * 100))
+    style.left = `${left}%`
+    style.top = `${top}%`
+  }
+  return style
+}
 
 /** R2-5 agent 点击标记：截图像素坐标 → 图片容器百分比（跟随 object-fit 缩放） */
 const markerStyle = computed(() => {
@@ -242,6 +271,16 @@ async function doRunCommand() {
           />
           <!-- R2-5 agent 点击位置标记（脉冲两次后淡出） -->
           <span v-if="markerStyle" class="cu-marker" :style="markerStyle" />
+          <!-- R3 持续文本/笔记覆盖层（与截图同像素空间；随自然尺寸缩放） -->
+          <div v-if="overlayNotes.length" class="cu-overlay-notes">
+            <div
+              v-for="(n, idx) in overlayNotes"
+              :key="n.id || `${idx}-${n.text}`"
+              class="cu-overlay-note-item"
+              :class="{ positioned: overlayNotePositioned(n) }"
+              :style="overlayNoteStyle(n)"
+            >{{ n.text }}</div>
+          </div>
           <!-- B5 覆盖层四形状（point/box/circle/arrow；坐标与截图同像素空间） -->
           <svg
             v-if="overlayViewBox && overlayMarks.length"
@@ -300,6 +339,18 @@ async function doRunCommand() {
         <div v-else class="cu-shot-empty">
           <span><UiIcon name="monitor" :size="13" /></span>
           <p>{{ t('computerPanel.empty') }}</p>
+        </div>
+        <!-- R3：无截图时 notes 仍以文本层渲染（不依赖画面） -->
+        <div
+          v-if="!state.latestScreenshot && overlayNotes.length"
+          class="cu-overlay-notes cu-overlay-notes-detached"
+        >
+          <div
+            v-for="(n, idx) in overlayNotes"
+            :key="n.id || `${idx}-${n.text}`"
+            class="cu-overlay-note-item"
+            :style="overlayNoteStyle(n)"
+          >{{ n.text }}</div>
         </div>
         <!-- B5：无前端 overlay 渲染场景也有文本/坐标退化说明 -->
         <div v-if="state.latestOverlay?.summary" class="cu-overlay-note">
@@ -530,6 +581,40 @@ async function doRunCommand() {
 }
 .cu-overlay-arrow-head {
   fill: var(--nr-warning);
+}
+/* R3 持续文本/笔记覆盖层：默认颜色走主题令牌（note.color 由后端校验为十六进制） */
+.cu-overlay-notes {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--nr-space-xs);
+  padding: var(--nr-space-sm);
+  pointer-events: none;
+  overflow: hidden;
+}
+.cu-overlay-notes-detached {
+  inset: auto 0 0 0;
+  padding: var(--nr-space-sm);
+  overflow-y: auto;
+}
+.cu-overlay-note-item {
+  max-width: calc(100% - var(--nr-space-md));
+  padding: 2px 6px;
+  border-radius: var(--nr-radius-sm);
+  border: 1px solid var(--nr-warning-soft-border);
+  background: var(--nr-bg-overlay);
+  color: var(--nr-warning);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cu-overlay-note-item.positioned {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  max-width: 60%;
 }
 .cu-overlay-note {
   position: absolute;

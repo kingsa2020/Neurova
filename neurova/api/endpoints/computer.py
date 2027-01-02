@@ -941,7 +941,10 @@ def _realtimeEventSummary(kind: str, fields: Dict[str, Any]) -> str:
     if kind == "speech":
         return str(fields.get("text") or "实时语音输出")
     if kind == "overlay":
-        return str(fields.get("summary") or "实时覆盖层更新")
+        from neurova.computer_use.overlay import overlayEventSummary
+
+        state = fields.get("overlay") if isinstance(fields.get("overlay"), dict) else fields
+        return overlayEventSummary(state)
     if kind == "safety_verdict":
         return str(fields.get("message") or fields.get("code") or "实时安全裁决")
     if kind == "voice_control":
@@ -950,7 +953,14 @@ def _realtimeEventSummary(kind: str, fields: Dict[str, Any]) -> str:
 
 
 async def _broadcastRealtimeEvent(session_id: str, event: Dict[str, Any]) -> None:
-    """实时会话 UI 事件广播（computer_action 帧，tool=realtime；失败静默不影响会话）。"""
+    """实时会话 UI 事件广播（computer_action 帧，tool=realtime；失败静默不影响会话）。
+
+    R3 覆盖层契约：`kind=overlay` 帧的 `payload.overlay` 恒为
+    `{marks, notes, summary, revision, coordinate_space}`（`buildOverlayStatePayload`
+    单源产出，无像素/无 base64）；不再把状态键摊平到 payload 顶层，事件顶层 `summary`
+    只给计数/版本摘要（`overlayEventSummary`，不含 note 原文）。旧四形状
+    `payload.overlay = {marks, summary}`（`computer_point_at`）由同一键位兼容。
+    """
     try:
         from datetime import datetime
 
@@ -963,6 +973,11 @@ async def _broadcastRealtimeEvent(session_id: str, event: Dict[str, Any]) -> Non
         kind = str((event or {}).get("kind") or "")
         fields = dict((event or {}).get("payload") or {})
         actionTool = str(fields.pop("tool", "") or "")
+        if kind == "overlay":
+            from neurova.computer_use.overlay import buildOverlayStatePayload
+
+            rawState = fields.get("overlay") if isinstance(fields.get("overlay"), dict) else fields
+            fields = {"overlay": buildOverlayStatePayload(rawState)}
         payload = {
             "tool": "realtime",
             "kind": kind,

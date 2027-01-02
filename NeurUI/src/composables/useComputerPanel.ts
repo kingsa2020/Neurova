@@ -50,9 +50,29 @@ export interface ComputerOverlayMark {
   label?: string
 }
 
+/** R3 持续文本/笔记覆盖层条目（与后端 OverlayBoard.normalizeOverlayNote 同源字段与上限） */
+export interface ComputerOverlayNote {
+  text: string
+  x?: number
+  y?: number
+  color?: string
+  ttlMs?: number
+  id?: string
+}
+
+/**
+ * 覆盖层状态（payload.overlay）。
+ * - 旧四形状 `{marks, summary}`（computer_point_at）保持兼容：notes/revision/coordinate_space 缺省；
+ * - R3 实时覆盖层帧（tool=realtime, kind=overlay）恒为
+ *   `{marks, notes, summary, revision, coordinate_space}`，clear/clear_all 后
+ *   marks/notes 为空、summary 为空串、revision 递增。
+ */
 export interface ComputerOverlayState {
   marks: ComputerOverlayMark[]
+  notes?: ComputerOverlayNote[]
   summary: string
+  revision?: number
+  coordinate_space?: string
 }
 
 export interface ComputerActionEntry {
@@ -489,17 +509,27 @@ function finiteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
-/** B5：解析后端 payload.overlay（四形状 + 摘要）；非法标记丢弃，摘要保留作退化文本。 */
+const MAX_OVERLAY_MARKS = 32
+const MAX_OVERLAY_NOTES = 32
+const MAX_OVERLAY_LABEL_CHARS = 120
+const MAX_OVERLAY_NOTE_CHARS = 280
+const MAX_OVERLAY_NOTE_ID_CHARS = 64
+const MAX_OVERLAY_SUMMARY_CHARS = 400
+const OVERLAY_COLOR_RE = /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3}(?:[0-9a-fA-F]{2})?)?$/
+
+/** B5/R3：解析后端 payload.overlay（四形状标记 + notes + revision + 摘要）；
+ * 非法标记/注记丢弃，字段按后端同源上限截断，摘要保留作退化文本。 */
 export function parseOverlayPayload(raw: unknown): ComputerOverlayState | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const payload = raw as Record<string, unknown>
-  const rawMarks = Array.isArray(payload.marks) ? payload.marks.slice(0, 32) : []
+  const rawMarks = Array.isArray(payload.marks) ? payload.marks.slice(0, MAX_OVERLAY_MARKS) : []
   const marks: ComputerOverlayMark[] = []
   for (const item of rawMarks) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue
     const m = item as Record<string, unknown>
     const shape = String(m.shape || '')
-    const label = typeof m.label === 'string' && m.label ? m.label.slice(0, 120) : undefined
+    const label =
+      typeof m.label === 'string' && m.label ? m.label.slice(0, MAX_OVERLAY_LABEL_CHARS) : undefined
     if (shape === 'point') {
       const x = finiteNumber(m.x)
       const y = finiteNumber(m.y)
@@ -528,9 +558,48 @@ export function parseOverlayPayload(raw: unknown): ComputerOverlayState | undefi
       marks.push({ shape, from_x, from_y, to_x, to_y, ...(label ? { label } : {}) })
     }
   }
-  const summary = typeof payload.summary === 'string' ? payload.summary.slice(0, 300) : ''
-  if (!marks.length && !summary) return undefined
-  return { marks, summary }
+  const hasNotesField = Array.isArray(payload.notes)
+  const notes: ComputerOverlayNote[] = []
+  if (hasNotesField) {
+    for (const item of (payload.notes as unknown[]).slice(0, MAX_OVERLAY_NOTES)) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const n = item as Record<string, unknown>
+      const rawText = typeof n.text === 'string' ? n.text.trim() : ''
+      if (!rawText) continue
+      const note: ComputerOverlayNote = { text: rawText.slice(0, MAX_OVERLAY_NOTE_CHARS) }
+      const x = finiteNumber(n.x)
+      const y = finiteNumber(n.y)
+      if (x !== undefined) note.x = x
+      if (y !== undefined) note.y = y
+      const color = typeof n.color === 'string' ? n.color.trim() : ''
+      if (color && OVERLAY_COLOR_RE.test(color)) note.color = color
+      if (typeof n.ttlMs === 'number' && Number.isFinite(n.ttlMs) && n.ttlMs >= 0) {
+        note.ttlMs = Math.floor(n.ttlMs)
+      }
+      const id = typeof n.id === 'string' ? n.id.trim() : ''
+      if (id) note.id = id.slice(0, MAX_OVERLAY_NOTE_ID_CHARS)
+      notes.push(note)
+    }
+  }
+  const summary =
+    typeof payload.summary === 'string' ? payload.summary.slice(0, MAX_OVERLAY_SUMMARY_CHARS) : ''
+  const revision =
+    typeof payload.revision === 'number' &&
+    Number.isFinite(payload.revision) &&
+    payload.revision >= 0
+      ? Math.floor(payload.revision)
+      : undefined
+  const coordinate_space =
+    typeof payload.coordinate_space === 'string' && payload.coordinate_space.trim()
+      ? payload.coordinate_space.trim().slice(0, 32)
+      : undefined
+  const hasStructured = hasNotesField || revision !== undefined || coordinate_space !== undefined
+  if (!marks.length && !notes.length && !summary && !hasStructured) return undefined
+  const state: ComputerOverlayState = { marks, summary }
+  if (hasNotesField) state.notes = notes
+  if (revision !== undefined) state.revision = revision
+  if (coordinate_space !== undefined) state.coordinate_space = coordinate_space
+  return state
 }
 
 /** F5（加固批）：面板截图内存预算——最近 N 条保留 data URL，更早的释放引用 */
@@ -547,6 +616,151 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     view: 'desktop',
     terminalTranscript: '',
   })
+  /** R3 覆盖层 revision 单调游标（-1 = 尚未见过实时覆盖层状态） */
+  let overlayRevision = -1
+  /** note TTL 到期时间表（key → expiresAt ms；与后端 OverlayBoard purge 同语义） */
+  let overlayExpiryByKey = new Map<string, number>()
+  let overlayTtlTimer: ReturnType<typeof setTimeout> | undefined
+
+  function overlayNoteTtlKey(note: ComputerOverlayNote): string {
+    return note.id ? `id:${note.id}` : `text:${note.text}|${note.x ?? ''}|${note.y ?? ''}`
+  }
+
+  function clearOverlayTtl(): void {
+    if (overlayTtlTimer !== undefined && typeof clearTimeout === 'function') {
+      clearTimeout(overlayTtlTimer)
+    }
+    overlayTtlTimer = undefined
+    overlayExpiryByKey = new Map()
+  }
+
+  /** 本地 TTL 到期后从摘要退化文本中剔除已过期 note 片段，避免清除后文本残留 */
+  function dropExpiredNoteSummary(summary: string, expired: ComputerOverlayNote[]): string {
+    if (!summary || !expired.length) return summary
+    const kept = summary.split('；').filter((part) => {
+      const trimmed = part.trim()
+      if (!trimmed.startsWith('注记「')) return true
+      return !expired.some((note) => trimmed === `注记「${note.text}」` || trimmed.includes(note.text))
+    })
+    return kept.join('；').slice(0, MAX_OVERLAY_SUMMARY_CHARS)
+  }
+
+  function pruneExpiredOverlayNotes(): void {
+    const current = state.latestOverlay
+    if (!current) {
+      clearOverlayTtl()
+      return
+    }
+    const notes = current.notes ?? []
+    if (!notes.length) {
+      scheduleOverlayTtl()
+      return
+    }
+    const now = Date.now()
+    const living: ComputerOverlayNote[] = []
+    const expired: ComputerOverlayNote[] = []
+    for (const note of notes) {
+      const ttl = note.ttlMs
+      if (typeof ttl !== 'number' || !Number.isFinite(ttl) || ttl <= 0) {
+        living.push(note)
+        continue
+      }
+      const key = overlayNoteTtlKey(note)
+      const expiresAt = overlayExpiryByKey.get(key)
+      if (expiresAt !== undefined && now >= expiresAt) {
+        expired.push(note)
+        overlayExpiryByKey.delete(key)
+      } else {
+        living.push(note)
+      }
+    }
+    if (expired.length) {
+      const nextSummary = dropExpiredNoteSummary(current.summary, expired)
+      if (!current.marks.length && !living.length && !nextSummary) {
+        state.latestOverlay = undefined
+      } else {
+        state.latestOverlay = { ...current, notes: living, summary: nextSummary }
+      }
+    }
+    scheduleOverlayTtl()
+  }
+
+  function scheduleOverlayTtl(): void {
+    if (overlayTtlTimer !== undefined && typeof clearTimeout === 'function') {
+      clearTimeout(overlayTtlTimer)
+    }
+    overlayTtlTimer = undefined
+    if (typeof setTimeout !== 'function') return
+    const notes = state.latestOverlay?.notes ?? []
+    let earliest = Infinity
+    for (const note of notes) {
+      const ttl = note.ttlMs
+      if (typeof ttl !== 'number' || !Number.isFinite(ttl) || ttl <= 0) continue
+      const expiresAt = overlayExpiryByKey.get(overlayNoteTtlKey(note))
+      if (expiresAt !== undefined && expiresAt < earliest) earliest = expiresAt
+    }
+    if (!Number.isFinite(earliest)) return
+    const delay = Math.max(0, Math.min(earliest - Date.now(), 2147483647))
+    overlayTtlTimer = setTimeout(() => {
+      overlayTtlTimer = undefined
+      pruneExpiredOverlayNotes()
+    }, delay)
+  }
+
+  function trackOverlayExpiries(overlay: ComputerOverlayState): void {
+    const now = Date.now()
+    const next = new Map<string, number>()
+    for (const note of overlay.notes ?? []) {
+      const ttl = note.ttlMs
+      if (typeof ttl !== 'number' || !Number.isFinite(ttl) || ttl <= 0) continue
+      const key = overlayNoteTtlKey(note)
+      const prior = overlayExpiryByKey.get(key)
+      next.set(key, prior !== undefined && prior > now ? prior : now + ttl)
+    }
+    overlayExpiryByKey = next
+  }
+
+  /** 应用覆盖层状态：带 revision 时按单调递增消费（旧/重复 revision 丢弃）；
+   * 空快照（clear/clear_all）清空 latestOverlay；notes TTL 到期后本地剔除。 */
+  function applyOverlayState(overlay: ComputerOverlayState): boolean {
+    if (typeof overlay.revision === 'number') {
+      if (overlay.revision <= overlayRevision) return false
+      overlayRevision = overlay.revision
+    }
+    const noteCount = overlay.notes?.length ?? 0
+    if (!overlay.marks.length && !noteCount && !overlay.summary) {
+      state.latestOverlay = undefined
+      clearOverlayTtl()
+      return true
+    }
+    trackOverlayExpiries(overlay)
+    state.latestOverlay = overlay
+    scheduleOverlayTtl()
+    return true
+  }
+
+  /** R3：实时覆盖层帧（tool=realtime, kind=overlay）——状态事件，不进普通动作日志行 */
+  function handleRealtimeOverlayFrame(payload: Record<string, any>): void {
+    const nested = payload.overlay
+    const rawOverlay =
+      nested && typeof nested === 'object' && !Array.isArray(nested)
+        ? nested
+        : {
+            marks: payload.marks,
+            notes: payload.notes,
+            summary: payload.summary,
+            revision: payload.revision,
+            coordinate_space: payload.coordinate_space,
+          }
+    const overlay = parseOverlayPayload(rawOverlay)
+    if (!overlay) return
+    const applied = applyOverlayState(overlay)
+    if (applied && (overlay.marks.length > 0 || (overlay.notes?.length ?? 0) > 0)) {
+      state.open = true
+      openComputerDockTab()
+    }
+  }
+
   /** 处理 WS computer_action 事件 payload */
   function handleComputerAction(payload: Record<string, any> | undefined | null): void {
     if (!payload || typeof payload !== 'object') return
@@ -557,6 +771,10 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     if (typeof payload.paused === 'boolean') state.paused = payload.paused
     if (typeof payload.controller === 'string') state.controller = payload.controller
     if (tool === 'desktop_control') return
+    if (tool === 'realtime' && payload.kind === 'overlay') {
+      handleRealtimeOverlayFrame(payload)
+      return
+    }
 
     const b64 = typeof payload.screenshot === 'string' && payload.screenshot ? payload.screenshot : undefined
     const params = (payload.params && typeof payload.params === 'object' ? payload.params : {}) as Record<
@@ -583,6 +801,7 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
         if (last) last.screenshot = dataUrl
         state.latestScreenshot = dataUrl
         state.latestOverlay = undefined
+        clearOverlayTtl()
       }
       state.busy = false
       return
@@ -630,9 +849,12 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     }
     if (entry.screenshot) {
       state.latestScreenshot = entry.screenshot
-      if (!overlay) state.latestOverlay = undefined
+      if (!overlay) {
+        state.latestOverlay = undefined
+        clearOverlayTtl()
+      }
     }
-    if (overlay) state.latestOverlay = overlay
+    if (overlay) applyOverlayState(overlay)
     if (entry.url) state.browserUrl = entry.url
     // 增强③：窗口清单刷新面板状态（表格视图数据源）
     if (entry.windows && entry.windows.length) state.latestWindows = entry.windows
@@ -758,6 +980,8 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     state.view = 'desktop'
     state.latestWindows = undefined
     state.latestOverlay = undefined
+    overlayRevision = -1
+    clearOverlayTtl()
     state.paused = false
     state.controller = ''
     state.busy = false

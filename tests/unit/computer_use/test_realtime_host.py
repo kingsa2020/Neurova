@@ -234,6 +234,43 @@ class TestRealtimeHostStart:
         assert rh.getRealtimeEntry(scope).runtime.audio is None
         rh.stopRealtimeForSession(scope)
 
+    @pytest.mark.asyncio
+    async def testOverlayForwardingCarriesCanonicalStateAndEmptyClear(self, monkeypatch):
+        from neurova.computer_use import realtime_host as rh
+        from neurova.computer_use import realtime_session as rs
+
+        monkeypatch.setattr(rh, "negotiateRealtimeCapability", lambda **kw: _lane())
+        provider = rs.LocalDuplexProvider()
+        forward = _Forward()
+        scope = _scope("s-overlay-contract")
+        out = rh.startRealtimeForSession(
+            scope, actionDispatcher=None, manager=_Mgr(), provider=provider,
+            enableAudio=False, enableFrames=False, eventForward=forward,
+        )
+        assert out["ok"] is True
+        provider.queueOverlay({"action": "mark", "shape": "point", "coords": {"x": 1, "y": 2}, "label": "点"})
+        provider.queueOverlay({"action": "note", "note": {"text": "看这里", "x": 3, "y": 4}})
+        provider.queueOverlay({"action": "clear", "scope": "all"})
+        provider.queueOverlay({"action": "clear_all"})
+        await _waitUntil(
+            lambda: len([1 for _, ev in forward.events if ev.get("kind") == "overlay"]) >= 4,
+            what="4 条 overlay 事件转发",
+        )
+        overlays = [ev["payload"] for _, ev in forward.events if ev.get("kind") == "overlay"]
+        states = [payload.get("overlay") for payload in overlays]
+        assert all(isinstance(state, dict) for state in states)
+        assert all(set(state) == {"marks", "notes", "summary", "revision", "coordinate_space"} for state in states)
+        assert [state["revision"] for state in states] == [1, 2, 3, 4]
+        assert states[0]["marks"][0]["shape"] == "point"
+        assert states[1]["notes"][0]["text"] == "看这里"
+        assert states[2]["marks"] == [] and states[2]["notes"] == [] and states[2]["summary"] == ""
+        assert states[3]["marks"] == [] and states[3]["notes"] == [] and states[3]["revision"] == 4
+        for payload in overlays:
+            assert set(payload) == {"overlay"}
+        dumped = json.dumps(states, ensure_ascii=False)
+        assert "base64" not in dumped and "png" not in dumped.lower()
+        rh.stopRealtimeForSession(scope)
+
     def testStartRequiresRunningLoop(self, monkeypatch):
         from neurova.computer_use import realtime_host as rh
         from neurova.computer_use import realtime_session as rs
