@@ -56,7 +56,7 @@ def client(monkeypatch):
     否则后台泵送任务会随请求级临时循环一起销毁）。"""
     from neurova.api.endpoints import computer as computer_api
     from neurova.session_manager import get_session_manager
-    from neurova.computer_use import desktop_pause, realtime_host, realtime_windows
+    from neurova.computer_use import desktop_pause, native_hud, realtime_host, realtime_windows
     from neurova.computer_use import user_activity
     from neurova.core import cancel_token
     from neurova.sync import session_sync_manager as ssm
@@ -84,10 +84,12 @@ def client(monkeypatch):
     cancel_token.resetTurnCancelToken()
     realtime_windows.resetRuntimesForTest()
     realtime_host.resetRealtimeHostForTest()
+    native_hud.resetNativeHudForTest()
     with TestClient(app) as tc:
         yield tc, holder, fakeSync
     realtime_host.resetRealtimeHostForTest()
     realtime_windows.resetRuntimesForTest()
+    native_hud.resetNativeHudForTest()
     desktop_pause.resetForTest()
     cancel_token.resetTurnCancelToken()
 
@@ -358,3 +360,74 @@ class TestRealtimeOverlayBroadcastContract:
             assert stop.status_code == 200, stop.text
         finally:
             server.stop()
+
+
+class TestRealtimeNativeHudApi:
+    def testStatusExposesHudConfigLifecycleAndOverlayFeed(self, client, monkeypatch):
+        """原生 HUD：默认关如实暴露；开启后经既有 overlay 帧单源喂 HUD，停止回收。"""
+        from neurova.computer_use import native_hud as nh
+        from neurova.computer_use import realtime_host as rh
+        from tests.unit.computer_use.test_native_hud_r3 import _FakeHud
+
+        tc, _, _ = client
+        monkeypatch.setattr(rh, "negotiateRealtimeCapability", lambda **kw: _lane())
+        off = tc.get("/api/v1/computer/desktop/realtime/status",
+                     params={"session_id": "sess-a1"}).json()["data"]
+        assert off["hud"]["enabled"] is False
+        assert off["hud"]["running"] is False
+        assert off["hud"]["reason"] == "disabled"
+
+        monkeypatch.setenv(nh.HUD_ENV, "on")
+        monkeypatch.setattr(nh, "_platformSupported", lambda: True)
+        _FakeHud.instances = []
+        monkeypatch.setattr(nh, "NativeOverlayHud", _FakeHud)
+        server = _LocalRealtimeServer(responder=_responder).start()
+        try:
+            monkeypatch.setenv("NEUROVA_REALTIME_BASE_URL", f"http://127.0.0.1:{server.port}/v1")
+            monkeypatch.setenv("NEUROVA_REALTIME_MODEL", "gpt-live-1")
+            monkeypatch.setenv("NEUROVA_REALTIME_API_KEY", "sk-test-secret")
+            resp = tc.post("/api/v1/computer/desktop/realtime/start", json={
+                "session_id": "sess-a1", "enable_audio": False, "enable_frames": False,
+                "text": "开始",
+            })
+            assert resp.status_code == 200, resp.text
+            assert "sk-test-secret" not in resp.text
+            server.waitFor(lambda ev: ev.get("type") == "session.update")
+            status = tc.get("/api/v1/computer/desktop/realtime/status",
+                            params={"session_id": "sess-a1"}).json()["data"]
+            assert status["hud"]["enabled"] is True
+            assert status["hud"]["running"] is True
+            assert status["hud"]["styles"]["click_through"] is True
+            assert status["hud"]["display_affinity"]["excluded_from_capture"] is True
+
+            server.push({"type": "computer.overlay", "command": {
+                "action": "mark", "shape": "box", "coords": {"x": 1, "y": 2, "width": 3, "height": 4},
+            }})
+            server.push({"type": "computer.overlay", "command": {
+                "action": "note", "note": {"text": "HUD 注记", "x": 5, "y": 6, "color": "#00ff00"},
+            }})
+            server.push({"type": "computer.overlay", "command": {"action": "clear_all"}})
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and len(_FakeHud.instances[0].applied) < 3:
+                time.sleep(0.02)
+            states = _FakeHud.instances[0].applied[:3]
+            assert [s["revision"] for s in states] == [1, 2, 3]
+            assert states[0]["marks"][0]["shape"] == "box"
+            assert states[1]["notes"][0]["text"] == "HUD 注记"
+            assert states[1]["notes"][0]["color"] == "#00ff00"
+            assert states[2]["marks"] == [] and states[2]["notes"] == [] and states[2]["summary"] == ""
+            status = tc.get("/api/v1/computer/desktop/realtime/status",
+                            params={"session_id": "sess-a1"}).json()["data"]
+            assert status["hud"]["state"]["revision"] == 3
+            assert status["hud"]["state"]["notes"] == []
+
+            stop = tc.post("/api/v1/computer/desktop/realtime/stop", json={"session_id": "sess-a1"})
+            assert stop.status_code == 200, stop.text
+            after = tc.get("/api/v1/computer/desktop/realtime/status",
+                           params={"session_id": "sess-a1"}).json()["data"]
+            assert after["active"] is False
+            assert after["hud"]["running"] is False
+            assert after["hud"]["reason"] == "stopped"
+        finally:
+            server.stop()
+            nh.resetNativeHudForTest()

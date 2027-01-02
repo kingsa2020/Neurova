@@ -212,6 +212,16 @@ class ComputerInsightToolsMixin:
             inputSpeedBlock = inputSpeedSnapshot()
         except Exception as exc:  # noqa: BLE001 - 速度档读数失败如实点名
             inputSpeedBlock = {"speed": "unknown", "error": type(exc).__name__}
+        try:
+            from neurova.computer_use import native_hud as _native_hud
+            from neurova.computer_use.scoped_state import SessionScope
+
+            nativeHudBlock = _native_hud.nativeHudStatus(SessionScope(tenant, session))
+        except Exception as exc:  # noqa: BLE001 - 原生 HUD 读数失败如实点名
+            nativeHudBlock = {
+                "enabled": False, "running": False,
+                "reason": "status_error", "error_type": type(exc).__name__,
+            }
         return {
             "success": True,
             "tenant_id": tenant,
@@ -230,6 +240,7 @@ class ComputerInsightToolsMixin:
             "computer_state": stateBlock,
             "realtime_lane": laneBlock,
             "realtime_runtime": runtimeBlock,
+            "native_hud": nativeHudBlock,
         }
 
     async def _execute_computer_probe(self, params: Dict) -> Dict:

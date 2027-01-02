@@ -113,9 +113,15 @@ def _forwardingSink(
             # buildOverlayStatePayload 产出（marks/notes/summary/revision/coordinate_space）；
             # 不再把 marks/notes/revision 等重复摊平到 payload 顶层。clear/clear_all 后
             # 空快照与递增 revision 原样下行，前端按 revision 单调消费并清空渲染。
-            forwarded["payload"] = {
-                "overlay": buildOverlayStatePayload(dict(event.get("payload") or {})),
-            }
+            normalized = buildOverlayStatePayload(dict(event.get("payload") or {}))
+            forwarded["payload"] = {"overlay": normalized}
+            # 原生 HUD 消费同一份五键状态（与 WS 展示帧单源，不造第二套协议）
+            try:
+                from neurova.computer_use.native_hud import applyNativeHudOverlay
+
+                applyNativeHudOverlay(scope, normalized)
+            except Exception:
+                logger.debug("原生 HUD 更新失败（不影响事件转发）", exc_info=True)
         try:
             forward(scope, forwarded)
         except Exception:
@@ -142,6 +148,12 @@ async def _pumpUntilEnd(entry: RealtimeHostEntry) -> None:
                 _ENTRIES.pop(key, None)
         entry.endedAt = time.monotonic()
         entry.endReason = str(entry.runtime.session.status().get("reason") or "")
+        try:
+            from neurova.computer_use.native_hud import stopNativeHud
+
+            stopNativeHud(entry.scope, reason=entry.endReason or "session_ended")
+        except Exception:
+            logger.debug("原生 HUD 随会话回收失败", exc_info=True)
 
 
 def startRealtimeForSession(
@@ -178,11 +190,18 @@ def startRealtimeForSession(
             _ENTRIES.pop(key, None)
             existing = None
     if existing is not None:
+        try:
+            from neurova.computer_use.native_hud import nativeHudStatus
+
+            hudStatus = nativeHudStatus(scope)
+        except Exception:
+            hudStatus = None
         return {
             "ok": True, "already_active": True, "code": "", "reason": "",
             "audio_enabled": existing.runtime.audio is not None,
             "frames_enabled": existing.runtime.producer is not None,
             "lane": dict(existing.lane), "status": existing.runtime.status(),
+            "hud": hudStatus,
         }
     providerObj = provider
     resolvedModel = str(model or "")
@@ -242,10 +261,20 @@ def startRealtimeForSession(
     entry.pumpTask = loop.create_task(_pumpUntilEnd(entry))
     with _LOCK:
         _ENTRIES[key] = entry
+    try:
+        from neurova.computer_use.native_hud import startNativeHud
+
+        hudStatus = startNativeHud(scope, manager=manager)
+    except Exception as exc:  # noqa: BLE001 - HUD 启动失败不拖垮实时会话
+        logger.debug("原生 HUD 启动异常（不影响实时会话）: %s", type(exc).__name__)
+        hudStatus = {
+            "enabled": False, "running": False, "reason": "start_failed",
+            "error": f"hud_start_failed: {type(exc).__name__}",
+        }
     return {
         "ok": True, "already_active": False, "code": "", "reason": "",
         "audio_enabled": audioOn, "frames_enabled": bool(enableFrames),
-        "lane": dict(lane), "status": status,
+        "lane": dict(lane), "status": status, "hud": hudStatus,
     }
 
 
@@ -270,11 +299,18 @@ def stopRealtimeForSession(scope: SessionScope, *, reason: str = "stopped") -> D
     key = _key(scope)
     with _LOCK:
         entry = _ENTRIES.pop(key, None)
+    try:
+        from neurova.computer_use.native_hud import stopNativeHud
+
+        hudStop = stopNativeHud(scope, reason=reason)
+    except Exception as exc:  # noqa: BLE001 - HUD 回收失败不影响会话停止
+        logger.debug("原生 HUD 停止异常: %s", type(exc).__name__)
+        hudStop = {"stopped": False, "reason": "hud_stop_failed", "error": type(exc).__name__}
     runtime = entry.runtime if entry is not None else getActiveRuntime(
         scope.tenantId, scope.sessionKey
     )
     if runtime is None:
-        return {"stopped": False, "reason": "realtime_not_active", "status": None}
+        return {"stopped": False, "reason": "realtime_not_active", "status": None, "hud": hudStop}
     status = runtime.stop(reason)
     task = entry.pumpTask if entry is not None else None
     if task is not None and not task.done():
@@ -282,7 +318,7 @@ def stopRealtimeForSession(scope: SessionScope, *, reason: str = "stopped") -> D
             task.cancel()
         else:
             entry.loop.call_soon_threadsafe(task.cancel)
-    return {"stopped": True, "reason": str(reason), "status": status}
+    return {"stopped": True, "reason": str(reason), "status": status, "hud": hudStop}
 
 
 def submitRealtimeText(scope: SessionScope, text: Any, *, source: str = "rest") -> Dict[str, Any]:
@@ -325,3 +361,9 @@ def resetRealtimeHostForTest() -> None:
                 entry.loop.call_soon_threadsafe(task.cancel)
         if entry.runtime.session.state() in _ACTIVE_STATES:
             entry.runtime.stop("reset_for_test")
+    try:
+        from neurova.computer_use.native_hud import resetNativeHudForTest
+
+        resetNativeHudForTest()
+    except Exception:
+        logger.debug("测试重置原生 HUD 失败", exc_info=True)

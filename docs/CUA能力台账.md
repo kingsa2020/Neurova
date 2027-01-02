@@ -723,6 +723,90 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
     已随 `/v1/computer/type` 请求形状刷新）；前端全量 vitest `420 files passed | 1 skipped /
     3152 passed | 4 skipped`、`npm run lint:check` 通过、`npx vue-tsc --noEmit` 通过、
     `npm run build` 通过。
+- **R3 原生 click-through / 截图外 HUD（Windows 先行，2027-01-02 第八批）**：
+  - **设计选择（原生 helper 模块而非 Tauri 新窗口）**：新增 `neurova/computer_use/native_hud.py`
+    （纯 Python ctypes + GDI，零新增依赖/零构建），由后端实时宿主在独立消息线程创建真 Win32
+    顶层窗口。理由：① 可构建性/可测性——Tauri 壳未引入 `tauri-plugin-global-shortcut`，
+    新窗口需改前端与壳并重新构建/启动完整桌面壳（会拉起 boot 窗、主窗与后端），而 Python
+    模块可沿用仓内既有 ctypes Win32 模式（`realtime_capture`/`hit_test`/`window_ops`），
+    单测直接用真 Win32 API 读回样式/affinity；② live-verify 可行性——真后端进程内即可建真窗，
+    经既有 HTTP/WS 覆盖层指令驱动并跨进程读回；③ 失败隔离——HUD 线程级异常/建窗失败/affinity
+    降级只进状态读面，不拖垮实时会话与主窗口。Tauri 壳 `cargo check` 基线通过（6 条存量
+    warning，本批未改 Rust 侧）。全局快捷键未接：Tauri 壳无 `tauri-plugin-global-shortcut`，
+    本模块不装 OS 键盘钩子；Web 双击 Esc 经既有 `desktopRealtimeStop` 停会话时宿主同步回收
+    HUD（边界如实登记）。
+  - **窗口与截图外**：`CreateWindowExW` 使用
+    `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE`
+    + `WS_POPUP` 覆盖虚拟屏，色键透明（`LWA_COLORKEY`）+ `ShowWindow(SW_SHOWNOACTIVATE)` +
+    `SetWindowPos(HWND_TOPMOST)`；鼠标穿透不挡操作、不抢焦点、不进任务栏。截图外走
+    `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE=0x11)` 并 `GetWindowDisplayAffinity`
+    读回校验；失败依次降级 `WDA_MONITOR(0x1)`（`mode=monitor_fallback`，error 点名首因）→
+    `none`（`error=display_affinity_unavailable: ...; fallback_failed: ...`），降级/错误如实
+    进状态读面，不静默。窗口类级 WNDPROC 统一按 hwnd 路由到实例（修复多实例复用首个回调的
+    错位），每实例独立消息循环 + 100ms 定时器做 TTL 到期剔除重绘。
+  - **数据源单一与状态语义**：只消费 `realtime_host._forwardingSink` 归一后的既有 overlay 五键
+    状态（`overlay.buildOverlayStatePayload`，与 WS `computer_action(tool=realtime,kind=overlay)`
+    展示帧同源同对象，不造第二套协议）；`HudOverlayModel` 与前端 `useComputerPanel` 同语义：
+    revision 单调游标（`<=` 丢弃 `stale_revision`）、旧四形状无 revision 帧兼容、`clear/clear_all`
+    空态清空并推进 revision、notes `ttlMs>0` 按收到时刻 + ttlMs 到期（已有未来到期沿用）、
+    到期同步剔除 summary 中已过期注记片段；`buildRenderPlan` 复用既有
+    `screenshot_px_to_screen_point` 与 `screen_metadata` 把 `frame_px` 映射到窗口本地
+    （无元数据按既有恒等回退）。GDI 绘制 notes 文本/坐标/颜色（合法十六进制作文字+边框色）、
+    marks 四形状（point/box/circle/arrow + label）、summary 退化文本；无像素/base64。
+  - **开关与接线**：开关单源 `nativeHudConfig`——env `NEUROVA_CU_NATIVE_HUD` 默认**关**
+    （原生置顶覆盖层需显式开启，Web 面板渲染不受影响），`1/true/yes/on` 开启、
+    `off/0/false/no` 关闭、未设 `source=default`、非法值 `source=env_invalid` 且保持关闭；
+    开启后随实时会话启动创建、overlay 事件更新、显式停止/会话自终止（provider 断线等）回收；
+    启动失败/非 Windows 如实暴露不拖垮会话。状态读面：`/v1/computer/desktop/realtime/status`
+    的 `data.hud`（配置+运行态+hwnd+样式+affinity+坐标+渲染状态）、`/v1/computer/status` 与
+    `computer_status` 工具的 `native_hud` 块。**读面脱敏**：`hud` 块的 notes 只给
+    `text_len`/`text_sha256`（summary 同给长度/哈希），note 原文仅留在内存事件/WS 展示帧与
+    GDI 绘制中；审计/日志/磁盘无原文（既有 `/desktop/realtime/status` 的
+    `realtime.session.overlay` 为 R0 状态读面原样，含 notes 文本，本批未改）。
+  - **真机 live-verify（2027-01-02，真 `create_app()` + uvicorn、隔离数据根 + 临时端口 +
+    bootstrap admin 登录；本地 OpenAI Realtime-compatible 假 WS provider；真 WS 同步订阅；
+    `NEUROVA_CU_NATIVE_HUD=on`；独立验证进程用 Win32 API 跨进程读回）**：
+    ```text
+    PASS login 200 session_created session_id=10939147
+    PASS sync_ws_connected sync_hello_received
+    PASS computer_status_native_hud enabled=True platform=win32 available=True active_sessions=0
+    PASS start 200 state=active hud_running=True hwnd=5705140 styles.click_through=True affinity_mode=excluded_from_capture
+    PASS win32_readback hwnd=5705140 ex_style=0x080800A8 WS_EX_LAYERED=True WS_EX_TRANSPARENT=True WS_EX_TOOLWINDOW=True WS_EX_TOPMOST=True WS_EX_NOACTIVATE=True GetWindowDisplayAffinity=0x11 WDA_EXCLUDEFROMCAPTURE=True visible=True WindowFromPoint_skips_hud=True rect=[0, 0, 1920, 1080]
+    PASS hud_mark_render revision=1 marks=1 shape=circle label=这里 paint_count=2
+    PASS hud_note_render revision=2 marks=1 notes=1 note_len=30 note_sha256_match=True x=100.0 y=80.0 color=#22d3ee summary_len=62 status_redacted=True
+    PASS hud_clear_all revision=3 marks=0 notes=0 summary_len=0 state_empty=True paint_count=4 affinity=0x11
+    PASS no_note_text_on_disk audit_rows=3 audit_db_and_data_dir_clean=True
+    PASS stop 200 state=stopped active=False realtime=None hud_running=False hud_reason=stopped window_destroyed=True
+    PASS no_secret_in_responses_or_logs
+    LIVE_VERIFY_OK
+    ```
+    （命令：清宿主代理后 `.venv/Scripts/python.exe C:/Users/xccoo/.capy/work/scratch/r3_native_hud_live_verify.py`；
+    后端日志 `Registered router: /v1/providers` 与 `/v1/computer` 均在，HUD 零错误；日志中 2 条
+    MCP filesystem 连接 ERROR 为环境既有、与本次无关。）
+  - **测试**：新增 `tests/unit/computer_use/test_native_hud_r3.py`（26 项：配置默认关/开关/非法值、
+    模型单源归一/revision 单调/旧四形状兼容/TTL 同语义/clear、渲染计划 frame_px 经 metadata
+    映射与恒等回退、affinity 成功/monitor 降级/读回不一致/全不可用、监督装配默认关/非 Windows
+    如实/启动失败隔离/幂等/停止回收/metadata 透传、realtime_host overlay 单源喂 HUD/失败不拖垮
+    会话/自终止回收、computer_status `native_hud` 块、状态读面脱敏、Windows 真窗口样式/affinity/
+    WindowFromPoint 穿透/绘制/clear/停止销毁/TTL 定时重绘），`tests/unit/api/test_desktop_realtime_api.py`
+    增 1 项（`/desktop/realtime/status` `hud` 块默认关→开启→overlay 帧喂 HUD→停止回收）。读数：
+    红灯（实现前）新增 26 项全 ERROR（`ModuleNotFoundError: neurova.computer_use.native_hud`）；
+    绿灯新增 26 passed、API 新增 1 passed；实时 6 文件 83 passed（基线 82 + 新增 API 用例 1）；
+    `tests/unit/computer_use` 全量 `3 failed, 1980 passed, 2 skipped`（基线 1954 passed / 3 failed /
+    2 skipped；失败集合逐行一致、零新增：`test_browser_context_isolation.py::TestArtifactOwnership::test_downloadStemCarriesOwnerAndUniqueSuffix`、
+    `test_desktop_key_paste_drag.py::TestRegistration::test_param_whitelists`、
+    `test_route_vocabulary_is_single_source.py::TestNoSecondChannelVocabulary::test_banned_synonyms_absent[control_mode.py]`）；
+    API/路由 5 文件 41 passed（基线 40 + 新增 1）；教义/路径/台账守卫 69 passed；审计/清单/台账守卫
+    54 passed, 1 skipped；ruff 改动文件 `All checks passed!`；`scripts/check_openapi_snapshot.py`
+    一致（无 API 形状变更，未重生成快照）；`NeurUI/src-tauri` `cargo check` 通过（42.59s，6 条存量
+    warning；未改 Rust/前端，未重跑前端套件）。
+  - **如实边界**：仅 Windows 实现（macOS/Linux `startNativeHud` 如实返回
+    `platform_unsupported` 且不建窗）；HUD 与后端同进程线程（Win32 级崩溃未做子进程隔离，
+    Python 线程级异常/建窗失败/affinity 降级均被捕获进状态读面）；默认关需显式
+    `NEUROVA_CU_NATIVE_HUD=on`；全局快捷键未接（Web 双击 Esc 停会话间接回收 HUD）；
+    多会话可各建一个 HUD 窗口（类级 WNDPROC 按 hwnd 路由），但 live-verify 只跑单会话；
+    `WDA_EXCLUDEFROMCAPTURE` 在旧系统降级 `WDA_MONITOR`/`none` 并如实暴露；note 原文只在
+    内存事件/WS 展示帧与绘制中，HUD 状态块脱敏（既有 `realtime.session.overlay` 状态读面原样）。
 
 ## 收口记录（2026-12-20）
 
