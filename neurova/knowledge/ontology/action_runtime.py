@@ -16,7 +16,6 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
-from neurova.core.tenant_scope import tenant_sql_where
 from ..foundation.knowledge_facts import KnowledgeFactStore
 
 logger = get_logger(__name__)
@@ -45,13 +44,23 @@ def evaluatePrecondition(action: Dict[str, Any], params: Dict[str, Any],
             label = str((params or {}).get(subjectParam) or "").strip()
             if label:
                 row = None
+                from neurova.core.tenant_db import TenantConnection
+                from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+                scope = TenantScope(str(tenantId or "default").strip() or "default")
+                connection = TenantConnection(store.connection, scope=scope)
+                sql = (
+                    "SELECT subject_key FROM knowledge_subjects WHERE "
+                    + tenantSqlPredicate()
+                    + " AND agent_id = :agentId AND normalized_label = :normalizedLabel"
+                    + " AND status = 'active'"
+                )
                 with store._lock:
-                    subjClause, subjParams = tenant_sql_where(tenantId)
-                    row = store._conn.execute(
-                        "SELECT subject_key FROM knowledge_subjects"
-                        " WHERE agent_id = ? AND %s AND normalized_label = ?"
-                        " AND status = 'active'" % subjClause,
-                        (agentId, *subjParams, label.casefold())).fetchone()
+                    try:
+                        row = connection.fetchOne(
+                            sql, {"agentId": agentId, "normalizedLabel": label.casefold()})
+                    finally:
+                        connection.close()
                 subjectKey = str(row["subject_key"]) if row is not None else ""
         facts = termRegistry.activeFactsForPredicate(
             agentId, subjectKey, predicate, tenantId=tenantId) if subjectKey else []
@@ -150,19 +159,31 @@ async def executeAction(action: Dict[str, Any], params: Dict[str, Any],
         current = ""
         if subjectLabel:
             row = None
-            currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
-            factTenantClause, factTenantParams = tenant_sql_where(
-                str(tenantId or "default"), alias="f")
+            from neurova.core.tenant_db import TenantConnection
+            from neurova.core.tenant_scope import TenantScope, tenantSqlPredicate
+
+            scope = TenantScope(str(tenantId or "default").strip() or "default")
+            connection = TenantConnection(store.connection, scope=scope)
+            currentClause, currentParams = KnowledgeFactStore.currentFactWhereNamed("f")
+            sql = (
+                "SELECT s2.canonical_label, f.object_term FROM knowledge_facts f"
+                " JOIN knowledge_subjects s2 ON s2.subject_key = f.subject_key"
+                " WHERE " + tenantSqlPredicate("f") + " AND "
+                + tenantSqlPredicate("s2")
+                + " AND s2.agent_id = :agentId"
+                + " AND s2.canonical_label = :subjectLabel"
+                + " AND f.predicate_term_id = :predicate"
+                + " AND f.agent_id = :agentId AND " + currentClause
+                + " ORDER BY f.recorded_at DESC, f.rowid DESC LIMIT 1"
+            )
             with store._lock:
-                row = store._conn.execute(
-                    "SELECT s2.canonical_label, f.object_term FROM knowledge_facts f"
-                    " JOIN knowledge_subjects s2 ON s2.subject_key = f.subject_key"
-                    " WHERE s2.agent_id = ? AND s2.canonical_label = ?"
-                    " AND f.predicate_term_id = ? AND f.agent_id = ?"
-                    " AND %s AND %s ORDER BY f.recorded_at DESC, f.rowid DESC LIMIT 1"
-                    % (currentClause, factTenantClause),
-                    (agentId, subjectLabel, _HAS_STATE_PREDICATE, agentId,
-                     *currentParams, *factTenantParams)).fetchone()
+                try:
+                    row = connection.fetchOne(sql, {
+                        "agentId": agentId, "subjectLabel": subjectLabel,
+                        "predicate": _HAS_STATE_PREDICATE, **currentParams,
+                    })
+                finally:
+                    connection.close()
             current = str(row["object_term"]) if row is not None else ""
         receipt["state_change"] = {
             "ok": bool(factId), "fact_id": factId, "detail": detail,
