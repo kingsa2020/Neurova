@@ -19,8 +19,6 @@ import json
 import sys
 from typing import Any, Dict, List, Optional
 
-from neurova.computer_use.input_defaults import DEFAULT_TYPE_INTERVAL_SECONDS
-
 
 class _UsageError(ValueError):
     """用法/参数错误（退出码 2）"""
@@ -139,6 +137,8 @@ def _cmd_status(args: argparse.Namespace) -> Dict[str, Any]:
         modeBlock = mode_resolver.statusBlock()
     except Exception as exc:  # noqa: BLE001 - 模式读数失败如实点名，不拖垮状态面
         modeBlock = {"mode": "unknown", "reason": f"mode_resolver_error: {exc}"}
+    from neurova.computer_use.input_defaults import inputSpeedSnapshot
+
     return {
         # 兼容旧键：uia = Windows UIA 位；backend = 当前平台实际后端
         "uia": availabilityDetail(),
@@ -147,6 +147,7 @@ def _cmd_status(args: argparse.Namespace) -> Dict[str, Any]:
         "platform": sys.platform,
         "global_input_env": "NEUROVA_ALLOW_GLOBAL_INPUT",
         "computer_use_mode": modeBlock,
+        "input_speed": inputSpeedSnapshot(),
     }
 
 
@@ -277,7 +278,8 @@ def _build_parser() -> _EnvelopeParser:
     p.add_argument("--button", default="left", choices=["left", "right", "middle"])
     p = sub.add_parser("type", help="键入文本")
     p.add_argument("--text", required=True)
-    p.add_argument("--interval", type=float, default=DEFAULT_TYPE_INTERVAL_SECONDS)
+    p.add_argument("--interval", type=float, default=None,
+                   help="逐字符间隔（缺省跟随动作速度档单源）")
     p = sub.add_parser("scroll", help="滚轮")
     p.add_argument("--x", type=int, required=True)
     p.add_argument("--y", type=int, required=True)

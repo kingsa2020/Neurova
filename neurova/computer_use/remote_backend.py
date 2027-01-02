@@ -22,6 +22,7 @@ from neurova.computer_use.input_defaults import (
     DEFAULT_DRAG_DURATION_SECONDS,
     DEFAULT_KEY_INTERVAL_SECONDS,
     DEFAULT_TYPE_INTERVAL_SECONDS,
+    resolveInputPacing,
 )
 
 logger = get_logger(__name__)
@@ -83,6 +84,8 @@ class RemoteComputerUseManager:
         return bool(out.get("success"))
 
     def type_text(self, text: str, interval: float = DEFAULT_TYPE_INTERVAL_SECONDS) -> bool:
+        if interval is None:
+            interval = resolveInputPacing().type_interval_seconds
         return bool(self._call("type", {"text": text, "interval": interval}).get("success"))
 
     def scroll(self, x: Any, y: Any, vertical: int, horizontal: int = 0) -> bool:
@@ -132,6 +135,8 @@ class RemoteComputerUseManager:
         return self._call("list_windows", {"limit": limit})
 
     def press_key(self, key: str, repeat: int = 1, interval: float = DEFAULT_KEY_INTERVAL_SECONDS) -> bool:
+        if interval is None:
+            interval = resolveInputPacing().key_interval_seconds
         return bool(self._call(
             "key", {"key": key, "repeat": repeat, "interval": interval}
         ).get("success"))
@@ -141,6 +146,8 @@ class RemoteComputerUseManager:
 
     def drag(self, start_x: Any, start_y: Any, end_x: Any, end_y: Any,
              duration: float = DEFAULT_DRAG_DURATION_SECONDS, button: str = "left") -> bool:
+        if duration is None:
+            duration = resolveInputPacing().drag_duration_seconds
         return bool(self._call("drag", {
             "start_x": start_x, "start_y": start_y, "end_x": end_x, "end_y": end_y,
             "duration": duration, "button": button,

@@ -638,6 +638,91 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
     ruff 改动文件 `All checks passed!`；`scripts/check_openapi_snapshot.py` 一致（无 API 形状
     变更，未重生成快照）；前端全量 vitest `418 files passed / 3143 passed / 4 skipped`、
     `npm run lint:check` 通过、`npx vue-tsc --noEmit` 通过、`npm run build` 通过。
+- **R3 交互控制：动作速度三档 + 光标速度单源 + 双击 Esc 控制面 + guide 实时流核对（2027-01-02 第七批）**：
+  - **动作速度档单源**：`neurova/computer_use/input_defaults.py` 定义封闭三档
+    `ACTION_SPEEDS=("deliberate","balanced","fast")`（默认 `balanced`）与每档四轴节奏
+    `INPUT_PACING_BY_SPEED`：`deliberate={type 0.06, key 0.12, drag 0.60, pointer_move 0.25}`、
+    `balanced={0.01, 0.05, 0.25, 0.0}`、`fast={0.002, 0.01, 0.10, 0.0}`；`balanced` 与既有
+    AS-E 默认值逐项相等，`DEFAULT_TYPE/KEY/DRAG/POINTER_MOVE_*` 由 `balanced` 派生，
+    `MIN_DRAG_DURATION_SECONDS=0.05`。配置优先级单源：env `NEUROVA_CU_ACTION_SPEED` >
+    `app_settings.advanced.computer_action_speed` > `balanced`；非法 env/settings 值回退
+    `balanced` 并在 `source` 如实标注 `env_invalid`/`settings_invalid`、`requested` 保留原值；
+    `pacingForSpeed` 显式越界抛 `ValueError`；`inputSpeedSnapshot()` 只读快照（env/setting/
+    tiers/default_speed/speed/source/requested/pacing，无密钥、不含 model/provider 键）。
+    动作速度档只改输入节奏与指针移动时长，不触碰模型/provider 路由。
+  - **消费面接线**：`actions.py` 的 `type_text`/`press_key`/`drag`、`computer_use/__init__.py`
+    的 manager（含 `click`/`drag` 光标速度：`pointer_move_seconds>0` 时 `pyautogui.click(...,
+    duration=...)`/`moveTo(..., duration=...)`，`balanced`/`fast` 保持 0.0 瞬时与既有调用形态）、
+    `remote_backend.py`、`tool_layers/computer_tools.py`、`guest_agent/server.py`、
+    `accessibility_base.global_type`、CLI `type --interval` 默认改为 None 并在缺省时解析档位
+    （显式 `interval`/`duration` 仍优先）；`/v1/computer/type` 的 `TypeRequest.interval`
+    改为 `Optional[float]=None` 缺省跟随档位；`/v1/computer/status`、CLI `status` 与
+    `computer_status` 增只读 `input_speed`（失败回 `unknown` 点名）。
+    `core/app_settings.py` 的 `ADVANCED_DEFAULTS` 增 `computer_action_speed="balanced"`；
+    `api/endpoints/settings.py` 对 `advanced.computer_action_speed` 做闭集校验（合法归一化
+    小写，非法 400 且整批不落盘）。
+  - **双击 Esc 控制面（Web 面板）**：`NeurUI/src/composables/useComputerPanel.ts` 新增
+    `DOUBLE_ESCAPE_WINDOW_MS=1000`、`DoubleEscapeDetector`/`createDoubleEscapeDetector`
+    （忽略长按 repeat、非 Esc 键打断、时钟回拨按新起点、窗口内第二次触发后重置）；
+    `ComputerPanelState` 增 `realtimeActive`，由 `tool=realtime, kind=status` 帧的
+    `state` 更新（active/paused/connecting 为 true，其余 false；`clear()` 重置）。
+    `NeurUI/src/api/modules/computer.ts` 增 `desktopRealtimeStop(sessionId)`（POST
+    `/desktop/realtime/stop`）。`ComputerUsePanel.vue` 在挂载期监听 `window keydown`：
+    双击 Esc 时若实时会话活动调 `desktopRealtimeStop`、若未暂停调既有 `desktopPause`
+    （`controlBusy` 内 `Promise.allSettled`，无任务不调用）；卸载移除监听并重置；恢复走
+    既有 ▶ `desktopResume`。语义复用既有控制端点，不新造停止机制。
+  - **guide 实时流核对**：不新造模式；复用既有 AS-6 `control_mode.guide` 与实时安全栈：
+    `computer_type` 等变更动作在 `RealtimeSession`/WS provider 路径被拒 `mode_guide_only`
+    （dispatcher 未调用、tool output 回带拒绝原因），`computer_overlay` 函数调用与
+    `computer_point_at` 标注在 guide 下允许；`dry-run` 仓内无实现，如实登记边界（未造）。
+  - **真 HTTP/WS live-verify（2027-01-02，真 `create_app()` + uvicorn、隔离数据根 + 临时端口 +
+    bootstrap admin 登录；独立 Tk Text 窗口作为真桌面输入目标，因本机已有未保存 Notepad
+    会话且中文 IME 会拦截字母，改用数字串验证落字；本地 OpenAI Realtime-compatible 假 WS
+    provider；`enable_audio=false/enable_frames=false` 纯文字会话）**：
+    ```
+    PASS login 200 session_created session_id=1fb2acfb
+    PASS baseline input_speed=balanced source=default pacing=0.01/0.05/0.25/0.0
+    PASS invalid_tier_400 speed_unchanged=balanced
+    PASS type_tier=fast status=fast source=settings median_ms=185.9 samples_ms=[254.5, 185.9, 166.4] text_verified=True
+    PASS type_tier=balanced status=balanced source=default median_ms=382.1 samples_ms=[491.4, 382.1, 375.0] text_verified=True
+    PASS type_tier=deliberate status=deliberate source=settings median_ms=1899.2 samples_ms=[2270.4, 1899.2, 1878.7] text_verified=True
+    PASS speed_order deliberate>balanced>fast deltas_ms=1517.1/196.2
+    PASS guide_realtime_overlay_allowed=True action_rejected=mode_guide_only overlay_notes=1
+    PASS double_escape_chain stop=stopped:true pause=paused:true status_active=false paused_command=409/desktop_paused resume=agent resumed_command=200
+    PASS backend_log_no_secret_no_error router=/v1/computer
+    LIVE_VERIFY_OK
+    ```
+  - **边界**：双击 Esc 仅 Web 层 `ComputerUsePanel` 挂载期间生效（window keydown）；Tauri
+    壳未接全局快捷键（`NeurUI/src-tauri/Cargo.toml` 无 `tauri-plugin-global-shortcut`，
+    `Cargo.lock`/`src` 无全局快捷键接线），全局快捷键仍为后续边界；双击 Esc 的恢复走既有
+    `desktopResume`，不新增全局热键注册；live-verify 的 provider 仍为本地 WS 协议夹具
+    （真实付费实时模型仍受 OpenCode 402/WebRTC 阻塞）；live-verify 的输入目标为独立 Tk
+    Text 窗口而非用户既有 Notepad（避免触碰未保存文档与中文 IME 字母拦截），验证的是真
+    `POST /v1/computer/type` + 真 pyautogui 投递与耗时差异；光标速度按档位映射
+    `pointer_move_seconds`（仅 deliberate 0.25s 平滑，balanced/fast 0.0 瞬时，无独立光标
+    速度设置项）；`dry-run` 未实现，仅核对 guide；前端双击 Esc 通过 vitest 组件测试验证，
+    HTTP 端点链路在 live-verify 以并发 `/desktop/realtime/stop` + `/desktop/pause`、
+    `/v1/computer/command` 409/200、`/desktop/resume` 实证。
+  - **测试**：后端新增 15 项（`test_input_speed_r3.py` 11：闭集/balanced 兼容/显式越界/
+    env 合法与非法回退/设置优先级/模型与 provider 不受影响/动作层解析/ToolExecutor 三动词
+    与显式覆盖/remote manager/manager click+drag 光标速度/accessibility fallback/HTTP
+    `/type` 缺省与显式 interval；`test_computer_input_speed_settings.py` 2：默认暴露+合法
+    持久化+解析生效、非法 400 不落盘；`test_realtime_guide_r3.py` 2：LocalDuplex guide 下
+    `computer_type` 拒 `mode_guide_only` + overlay/point_at 允许、WS provider 下
+    `computer_overlay` 允许而 `computer_type` 拒绝并回 tool output）；前端新增 9 项
+    （`useComputerPanel.control.test.ts` 5：双击 Esc 检测器边界 3 + realtimeActive 状态 2；
+    `ComputerUsePanel.control.test.ts` 4：单次/超时不触发、双击调 desktopPause、实时活动
+    时同调 desktopRealtimeStop、已暂停无实时会话无操作、repeat/非 Esc/卸载、恢复按钮
+    desktopResume）。读数：红灯（实现前）后端 `14 failed, 1 passed`，前端 `2 files failed /
+    8 failed | 1 passed (9)`；绿灯后端新增 15 passed、前端 control+overlay 14 passed；
+    `tests/unit/computer_use` 全量 `3 failed, 1954 passed, 2 skipped`（基线 3 failed /
+    1941 passed / 2 skipped，失败集合逐行一致、零新增）；实时 6 文件 82 passed；API/路由
+    5 文件 40 passed；教义/路径守卫 69 passed；AS 治理 14 文件 193 passed（HEAD 基线 193）；
+    审计/清单/台账守卫 54 passed, 1 skipped；CLI 11 passed；ruff 改动文件 `All checks passed!`；
+    `scripts/check_openapi_snapshot.py` 一致（OpenAPI 快照与 `docs/02-api/API_REFERENCE.md`
+    已随 `/v1/computer/type` 请求形状刷新）；前端全量 vitest `420 files passed | 1 skipped /
+    3152 passed | 4 skipped`、`npm run lint:check` 通过、`npx vue-tsc --noEmit` 通过、
+    `npm run build` 通过。
 
 ## 收口记录（2026-12-20）
 

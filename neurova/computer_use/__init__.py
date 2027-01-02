@@ -20,6 +20,8 @@ from .input_defaults import (
     DEFAULT_DRAG_DURATION_SECONDS,
     DEFAULT_KEY_INTERVAL_SECONDS,
     DEFAULT_TYPE_INTERVAL_SECONDS,
+    MIN_DRAG_DURATION_SECONDS,
+    resolveInputPacing,
 )
 import contextvars
 import threading
@@ -553,7 +555,11 @@ class ComputerUseManager:
         try:
             pyautogui = loadPyAutoGUI()
 
-            pyautogui.click(int(x), int(y), button=button)
+            pointerMove = resolveInputPacing().pointer_move_seconds
+            if pointerMove > 0:
+                pyautogui.click(int(x), int(y), button=button, duration=pointerMove)
+            else:
+                pyautogui.click(int(x), int(y), button=button)
             self.markDesktopAction()
             return True
         except ImportError:
@@ -563,11 +569,13 @@ class ComputerUseManager:
             logger.error("点击失败: %s", e)
             return False
 
-    def type_text(self, text: str, interval: float = DEFAULT_TYPE_INTERVAL_SECONDS) -> bool:
+    def type_text(self, text: str, interval: typing.Any = DEFAULT_TYPE_INTERVAL_SECONDS) -> bool:
         """输入文本（进程内 pyautogui）"""
         try:
             pyautogui = loadPyAutoGUI()
 
+            if interval is None:
+                interval = resolveInputPacing().type_interval_seconds
             pyautogui.typewrite(text, interval=interval)
             self.markDesktopAction()
             return True
@@ -624,6 +632,8 @@ class ComputerUseManager:
             pyautogui = loadPyAutoGUI()
 
             repeat = max(1, int(repeat or 1))
+            if interval is None:
+                interval = resolveInputPacing().key_interval_seconds
             interval = max(0.0, float(interval or 0.0))
             if len(names) == 1:
                 # 单键重复走单次 press(presses=N)：避免 N 次 pyautogui 调用
@@ -826,10 +836,19 @@ class ComputerUseManager:
 
             sx, sy = self.convert_screenshot_point(start_x, start_y)
             ex, ey = self.convert_screenshot_point(end_x, end_y)
-            pyautogui.moveTo(int(sx), int(sy))
+            pointerMove = resolveInputPacing().pointer_move_seconds
+            if pointerMove > 0:
+                pyautogui.moveTo(int(sx), int(sy), duration=pointerMove)
+            else:
+                pyautogui.moveTo(int(sx), int(sy))
+            if duration is None:
+                duration = resolveInputPacing().drag_duration_seconds
             pyautogui.dragTo(
                 int(ex), int(ey),
-                duration=max(0.05, float(duration or DEFAULT_DRAG_DURATION_SECONDS)),
+                duration=max(
+                    MIN_DRAG_DURATION_SECONDS,
+                    float(duration or resolveInputPacing().drag_duration_seconds),
+                ),
                 button=button,
             )
             self.markDesktopAction()

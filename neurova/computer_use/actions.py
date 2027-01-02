@@ -24,6 +24,8 @@ from neurova.computer_use.input_defaults import (
     DEFAULT_DRAG_DURATION_SECONDS,
     DEFAULT_KEY_INTERVAL_SECONDS,
     DEFAULT_TYPE_INTERVAL_SECONDS,
+    MIN_DRAG_DURATION_SECONDS,
+    resolveInputPacing,
 )
 from neurova.computer_use.lane_mutex import (
     DESKTOP_LANE,
@@ -127,10 +129,12 @@ def click_screenshot_point(manager: Any, x: Any, y: Any, button: str = "left") -
     return result
 
 
-def type_text(manager: Any, text: Any, interval: float = DEFAULT_TYPE_INTERVAL_SECONDS) -> Dict:
+def type_text(manager: Any, text: Any, interval: Any = DEFAULT_TYPE_INTERVAL_SECONDS) -> Dict:
     """键盘输入文本（C5：超阈值长文本附 paste 引导，不拒绝执行）"""
     if not text:
         return {"error": "缺少输入文本"}
+    if interval is None:
+        interval = resolveInputPacing().type_interval_seconds
     try:
         with _holdDesktopLane("computer_type"):
             success = manager.type_text(text, interval)
@@ -189,10 +193,12 @@ def press_key(manager: Any, key: Any, repeat: Any = 1, interval: Any = DEFAULT_K
         repeat_n = max(1, int(repeat or 1))
     except (TypeError, ValueError):
         repeat_n = 1
+    if interval is None:
+        interval = resolveInputPacing().key_interval_seconds
     try:
         interval_f = max(0.0, float(interval or 0.0))
     except (TypeError, ValueError):
-        interval_f = DEFAULT_KEY_INTERVAL_SECONDS
+        interval_f = resolveInputPacing().key_interval_seconds
     try:
         with _holdDesktopLane("computer_key"):
             success = manager.press_key(str(key), repeat_n, interval_f)
@@ -229,10 +235,13 @@ def drag(
     """按截图像素坐标拖拽（P2-7；DPI/多屏换算在 manager 坐标链）"""
     if start_x is None or start_y is None or end_x is None or end_y is None:
         return {"error": "缺少坐标参数 start_x/start_y/end_x/end_y"}
+    if duration is None:
+        duration = resolveInputPacing().drag_duration_seconds
     try:
-        duration_f = max(0.05, float(duration or DEFAULT_DRAG_DURATION_SECONDS))
+        raw_duration = float(duration or resolveInputPacing().drag_duration_seconds)
     except (TypeError, ValueError):
-        duration_f = DEFAULT_DRAG_DURATION_SECONDS
+        raw_duration = resolveInputPacing().drag_duration_seconds
+    duration_f = max(MIN_DRAG_DURATION_SECONDS, raw_duration)
     from neurova.computer_use import evidence_frames as _ef
 
     evidenceOn = _ef.evidenceFramesEnabled()

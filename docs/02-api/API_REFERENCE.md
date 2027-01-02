@@ -461,7 +461,7 @@
 > 守卫 `tests/unit/api/test_authSurfaceFreshness.py` 逐字比对，漂移即红。
 > 口径：只认**路由依赖图**里的身份/角色门；在 handler 体内自验 token 的那一类**未覆盖**，要确认它只能真打请求。404/405 不算门。
 
-**汇总**：路由 1111 条（含方法展开）——需认证 **1088**、公开 **23**。
+**汇总**：路由 1120 条（含方法展开）——需认证 **1097**、公开 **23**。
 
 | 模块前缀 | 路由 | 需认证 | 公开 |
 |----------|------|--------|------|
@@ -484,7 +484,7 @@
 | `channel-sharing` | 7 | 7 | 0 |
 | `chat` | 6 | 6 | 0 |
 | `collaboration` | 28 | 28 | 0 |
-| `computer` | 34 | 34 | 0 |
+| `computer` | 41 | 41 | 0 |
 | `computers` | 12 | 11 | 1 |
 | `console` | 25 | 25 | 0 |
 | `context` | 13 | 13 | 0 |
@@ -512,7 +512,7 @@
 | `logs-api` | 6 | 6 | 0 |
 | `marketplace` | 12 | 12 | 0 |
 | `media` | 15 | 15 | 0 |
-| `memory` | 89 | 89 | 0 |
+| `memory` | 87 | 87 | 0 |
 | `memory-assets` | 10 | 10 | 0 |
 | `memory-enhancement` | 6 | 6 | 0 |
 | `memory-proxy` | 2 | 0 | 2 |
@@ -547,7 +547,7 @@
 | `swarm-queue` | 8 | 8 | 0 |
 | `sync` | 10 | 10 | 0 |
 | `synonyms` | 12 | 12 | 0 |
-| `tasks` | 8 | 8 | 0 |
+| `tasks` | 12 | 12 | 0 |
 | `teams` | 10 | 10 | 0 |
 | `tool-layers` | 11 | 11 | 0 |
 | `tools` | 8 | 8 | 0 |

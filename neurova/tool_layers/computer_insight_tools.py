@@ -206,6 +206,12 @@ class ComputerInsightToolsMixin:
                 "mode": "unknown", "source": "error",
                 "error_type": type(exc).__name__,
             }
+        try:
+            from neurova.computer_use.input_defaults import inputSpeedSnapshot
+
+            inputSpeedBlock = inputSpeedSnapshot()
+        except Exception as exc:  # noqa: BLE001 - 速度档读数失败如实点名
+            inputSpeedBlock = {"speed": "unknown", "error": type(exc).__name__}
         return {
             "success": True,
             "tenant_id": tenant,
@@ -220,6 +226,7 @@ class ComputerInsightToolsMixin:
                 tenant, session, limit=5
             ),
             "computer_use_mode": modeBlock,
+            "input_speed": inputSpeedBlock,
             "computer_state": stateBlock,
             "realtime_lane": laneBlock,
             "realtime_runtime": runtimeBlock,

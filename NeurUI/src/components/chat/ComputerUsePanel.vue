@@ -7,11 +7,16 @@
  * 下方为动作日志；同时保留手动控制（点击截图/导航/Shell），
  * 复用"电脑操控"页同款 REST 接口。
  */
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import UiIcon from '@/components/UiIcon.vue'
 import { useI18n } from 'vue-i18n'
 import { message } from 'ant-design-vue'
-import { actionBadgeText, snapshotMetaText, useComputerPanel } from '@/composables/useComputerPanel'
+import {
+  actionBadgeText,
+  createDoubleEscapeDetector,
+  snapshotMetaText,
+  useComputerPanel,
+} from '@/composables/useComputerPanel'
 import type { ComputerOverlayNote } from '@/composables/useComputerPanel'
 import {
   screenshot as apiScreenshot,
@@ -22,6 +27,7 @@ import {
   desktopResume,
   desktopTakeover,
   desktopRelease,
+  desktopRealtimeStop,
 } from '@/api/modules/computer'
 
 const props = defineProps<{
@@ -49,6 +55,40 @@ async function runControl(fn: (sid: string) => Promise<unknown>): Promise<void> 
     controlBusy.value = false
   }
 }
+
+/** R3：双击 Esc = Stop——阻断 Agent 桌面变更（desktopPause）；实时会话活动时一并停流
+ *  （desktopRealtimeStop）。恢复走既有 ▶（desktopResume）/ 交还（desktopRelease）。 */
+async function stopFromDoubleEscape(): Promise<void> {
+  const sessionId = props.sessionId
+  if (!sessionId || controlBusy.value) return
+  const tasks: Array<(sid: string) => Promise<unknown>> = []
+  if (state.realtimeActive) tasks.push(desktopRealtimeStop)
+  if (!state.paused) tasks.push(desktopPause)
+  if (!tasks.length) return
+  controlBusy.value = true
+  try {
+    await Promise.allSettled(tasks.map((fn) => fn(sessionId)))
+  } finally {
+    controlBusy.value = false
+  }
+}
+
+const escapeDetector = createDoubleEscapeDetector()
+
+function onWindowKeydown(e: KeyboardEvent): void {
+  if (escapeDetector.onKeydown(e, Date.now())) {
+    void stopFromDoubleEscape()
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') window.addEventListener('keydown', onWindowKeydown)
+})
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('keydown', onWindowKeydown)
+  escapeDetector.reset()
+})
 
 const emit = defineEmits<{ (e: 'close'): void }>()
 

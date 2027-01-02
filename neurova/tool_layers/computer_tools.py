@@ -904,13 +904,11 @@ class ComputerToolsMixin:
                     "action_result": semantic["action_result"],
                 }
             else:
-                from neurova.computer_use.input_defaults import DEFAULT_TYPE_INTERVAL_SECONDS
-
                 result = await asyncio.to_thread(
                     actions.type_text,
                     get_computer_use_manager(),
                     text,
-                    float(params.get("interval", DEFAULT_TYPE_INTERVAL_SECONDS)),
+                    params.get("interval"),
                 )
                 if result.get("success") is True:
                     from neurova.computer_use import action_result as _ar
@@ -981,14 +979,12 @@ class ComputerToolsMixin:
                 await self._emit_computer_event("computer_key", params, frame_refusal)
                 return frame_refusal
 
-            from neurova.computer_use.input_defaults import DEFAULT_KEY_INTERVAL_SECONDS
-
             result = await asyncio.to_thread(
                 actions.press_key,
                 get_computer_use_manager(),
                 params.get("key"),
                 params.get("repeat", 1),
-                params.get("interval", DEFAULT_KEY_INTERVAL_SECONDS),
+                params.get("interval"),
             )
             success = result.get("success") is True
             if not success:
@@ -1051,8 +1047,6 @@ class ComputerToolsMixin:
                 await self._emit_computer_event("computer_drag", params, frame_refusal)
                 return frame_refusal
 
-            from neurova.computer_use.input_defaults import DEFAULT_DRAG_DURATION_SECONDS
-
             result = await asyncio.to_thread(
                 actions.drag,
                 get_computer_use_manager(),
@@ -1060,7 +1054,7 @@ class ComputerToolsMixin:
                 params.get("start_y"),
                 params.get("end_x"),
                 params.get("end_y"),
-                params.get("duration", DEFAULT_DRAG_DURATION_SECONDS),
+                params.get("duration"),
                 params.get("button", "left"),
             )
             success = result.get("success") is True

@@ -180,6 +180,24 @@ def _maskSensitiveSettings(value: Any, *, isAdmin: bool) -> Any:
     return value
 
 
+def _validate_advanced_section(section: Dict[str, Any]) -> None:
+    """advanced 段已知闭集键校验：动作速度档非法值 400 诚实拒收。"""
+    if "computer_action_speed" not in section:
+        return
+    from neurova.computer_use.input_defaults import ACTION_SPEEDS
+
+    normalized = str(section.get("computer_action_speed") or "").strip().lower()
+    if normalized not in ACTION_SPEEDS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"advanced.computer_action_speed 必须是 {list(ACTION_SPEEDS)} 之一，"
+                f"收到 {section.get('computer_action_speed')!r}"
+            ),
+        )
+    section["computer_action_speed"] = normalized
+
+
 def _validate_quota_section(section: Dict[str, Any]) -> None:
     """quota section 只收**已知配额键 + int ≥ 1**（与 DEFAULT_LIMITS 对齐）。
 
@@ -258,6 +276,8 @@ async def update_settings(
                 _rejectRetiredLanguageKey(RETIRED_LANGUAGE_KEY, f"`{key}` section")
             if key == "quota":
                 _validate_quota_section(value)
+            if key == "advanced":
+                _validate_advanced_section(value)
 
     flat_updates: Dict[str, Any] = {}
     for key, value in body.settings.items():

@@ -131,6 +131,20 @@ export function desktopRelease(sessionId: string) {
   return api.post<ApiResponse<DesktopControlResult>>(`${BASE}/desktop/release`, { session_id: sessionId })
 }
 
+export interface DesktopRealtimeStopResult {
+  session_id: string
+  stopped: boolean
+  reason?: string
+  status?: unknown
+}
+
+/** Stop the session's realtime stream/session (no active session reports stopped=false). */
+export function desktopRealtimeStop(sessionId: string) {
+  return api.post<ApiResponse<DesktopRealtimeStopResult>>(`${BASE}/desktop/realtime/stop`, {
+    session_id: sessionId,
+  })
+}
+
 // ── P2：租户级紧急停止（admin-only，影响本租户全部 Agent 会话）──────────
 export interface DesktopEmergencyResult {
   paused: boolean

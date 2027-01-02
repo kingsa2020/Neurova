@@ -46,6 +46,10 @@ ADVANCED_DEFAULTS: Dict[str, Any] = {
     # 电脑操控快慢双模（auto/off/force_slow/force_fast；shadow 仅诊断）：
     # 默认 auto 自动按模型能力判定启用快模，无需用户手动切换；env NEUROVA_CU_MODE 优先。
     "computer_use_mode": "auto",
+    # 动作速度档（deliberate/balanced/fast）：输入节奏与指针移动时长单源，
+    # 默认 balanced 与既有 AS-E 默认值一致；env NEUROVA_CU_ACTION_SPEED 优先。
+    # 只影响动作节奏，不改模型/provider 路由。
+    "computer_action_speed": "balanced",
     # 沙箱会话提供方（sandbox/rdp），默认空=无池：sandbox/auto 档变更动作
     # fail-closed 拒绝（诚实降级，不误跑本机）。env NEUROVA_DESKTOP_PROVIDER 显式优先。
     "desktop_provider": "",

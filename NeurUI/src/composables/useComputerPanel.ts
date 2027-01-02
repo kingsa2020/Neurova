@@ -126,6 +126,8 @@ export interface ComputerPanelState {
   paused: boolean
   /** C1-2：当前控制者（''=agent / 'user' / 'manual:<uid>'） */
   controller: string
+  /** R3：实时会话是否处于活动态（由 tool=realtime, kind=status 帧更新） */
+  realtimeActive: boolean
   actions: ComputerActionEntry[]
   latestScreenshot?: string
   browserUrl?: string
@@ -142,6 +144,40 @@ export interface ComputerPanelState {
 }
 
 const COMPUTER_TOOL_PREFIXES = ['computer_', 'browser_']
+
+/** R3：双击 Esc 判定窗口（毫秒） */
+export const DOUBLE_ESCAPE_WINDOW_MS = 1000
+
+export interface DoubleEscapeDetector {
+  onKeydown: (event: { key?: string; repeat?: boolean }, now?: number) => boolean
+  reset: () => void
+}
+
+/**
+ * R3：1 秒内连续两次 Esc（忽略长按 repeat；其它键打断连击）判定为双击停止。
+ * 时间由调用方传入（默认 Date.now），测试可注入。
+ */
+export function createDoubleEscapeDetector(windowMs = DOUBLE_ESCAPE_WINDOW_MS): DoubleEscapeDetector {
+  let lastAt: number | null = null
+  return {
+    onKeydown(event, now = Date.now()) {
+      if (event.repeat) return false
+      if (event.key !== 'Escape') {
+        lastAt = null
+        return false
+      }
+      if (lastAt !== null && now >= lastAt && now - lastAt <= windowMs) {
+        lastAt = null
+        return true
+      }
+      lastAt = now
+      return false
+    },
+    reset() {
+      lastAt = null
+    },
+  }
+}
 
 /**
  * 模块级共享单例（2026-09-08 dock 收编）：ChatPage 的 WS/SSE 处理器与
@@ -612,6 +648,7 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     busy: false,
     paused: false,
     controller: '',    // '' = agent 控制
+    realtimeActive: false,
     actions: [],
     view: 'desktop',
     terminalTranscript: '',
@@ -770,6 +807,13 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     // 状态（computer_action 动作帧也随行这两键），不进操作日志
     if (typeof payload.paused === 'boolean') state.paused = payload.paused
     if (typeof payload.controller === 'string') state.controller = payload.controller
+    if (tool === 'realtime' && payload.kind === 'status') {
+      const rtState = String(payload.state || '').toLowerCase()
+      if (rtState) {
+        state.realtimeActive =
+          rtState === 'active' || rtState === 'paused' || rtState === 'connecting'
+      }
+    }
     if (tool === 'desktop_control') return
     if (tool === 'realtime' && payload.kind === 'overlay') {
       handleRealtimeOverlayFrame(payload)
@@ -984,6 +1028,7 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     clearOverlayTtl()
     state.paused = false
     state.controller = ''
+    state.realtimeActive = false
     state.busy = false
     state.minimized = false
     state.open = false

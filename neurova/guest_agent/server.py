@@ -305,7 +305,7 @@ def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str
                 return _finish(result)
             if kind == "type":
                 result = await asyncio.to_thread(
-                    actions.type_text, mgr, p.get("text"), p.get("interval", 0.05))
+                    actions.type_text, mgr, p.get("text"), p.get("interval"))
                 return _finish(result)
             if kind == "scroll":
                 result = await asyncio.to_thread(
@@ -330,7 +330,7 @@ def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str
                 return _finish(result)
             if kind == "key":
                 result = await asyncio.to_thread(
-                    actions.press_key, mgr, p.get("key"), p.get("repeat", 1), p.get("interval", 0.05)
+                    actions.press_key, mgr, p.get("key"), p.get("repeat", 1), p.get("interval")
                 )
                 return _finish(result)
             if kind == "paste":
@@ -339,7 +339,7 @@ def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str
             if kind == "drag":
                 result = await asyncio.to_thread(
                     actions.drag, mgr, p.get("start_x"), p.get("start_y"),
-                    p.get("end_x"), p.get("end_y"), p.get("duration", 0.5), p.get("button", "left"),
+                    p.get("end_x"), p.get("end_y"), p.get("duration"), p.get("button", "left"),
                 )
                 return _finish(result)
             if kind == "screen_metadata":

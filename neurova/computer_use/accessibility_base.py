@@ -324,8 +324,9 @@ class AccessibilityBackendBase:
     def global_type(self, value: str) -> bool:
         try:
             pyautogui = loadPyAutoGUI()
+            from neurova.computer_use.input_defaults import resolveInputPacing
 
-            pyautogui.write(str(value), interval=0.02)
+            pyautogui.write(str(value), interval=resolveInputPacing().type_interval_seconds)
             return True
         except Exception as e:  # noqa: BLE001
             logger.debug("全局键入失败: %s", e)

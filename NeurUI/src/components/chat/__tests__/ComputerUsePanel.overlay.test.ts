@@ -15,6 +15,7 @@ vi.mock('@/api/modules/computer', () => ({
   desktopResume: vi.fn(),
   desktopTakeover: vi.fn(),
   desktopRelease: vi.fn(),
+  desktopRealtimeStop: vi.fn(),
 }))
 vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }))
 

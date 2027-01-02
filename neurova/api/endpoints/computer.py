@@ -73,7 +73,10 @@ class ClickRequest(BaseModel):
 
 class TypeRequest(BaseModel):
     text: str
-    interval: float = 0.02
+    interval: Optional[float] = Field(
+        default=None,
+        description="逐字符间隔（缺省跟随动作速度档 NEUROVA_CU_ACTION_SPEED / advanced.computer_action_speed）",
+    )
 
 
 class ScrollRequest(BaseModel):
@@ -482,10 +485,17 @@ async def click(body: ClickRequest):
 
 @router.post("/type")
 async def type_text(body: TypeRequest):
-    """键盘输入操作（真实实现：pyautogui）"""
+    """键盘输入操作（真实实现：pyautogui；interval 缺省消费动作速度档单源）"""
+    from neurova.computer_use.input_defaults import resolveInputPacing
+
     _log_action("type", {"length": len(body.text)})
+    interval = (
+        body.interval
+        if body.interval is not None
+        else resolveInputPacing().type_interval_seconds
+    )
     with _manual_desktop_gate():
-        ok = await asyncio.to_thread(_get_manager().type_text, body.text, body.interval)
+        ok = await asyncio.to_thread(_get_manager().type_text, body.text, interval)
     if not ok:
         raise HTTPException(status_code=503, detail="输入失败：需要 pyautogui")
     return {"code": 0, "message": f"Typed {len(body.text)} characters", "data": {"success": True, "length": len(body.text)}}
@@ -1533,6 +1543,12 @@ async def get_status(refresh: bool = False, current_user: Dict[str, Any] = Depen
             "reason": "mode_resolver_error",
             "error_type": type(e).__name__,
         }
+    try:
+        from neurova.computer_use.input_defaults import inputSpeedSnapshot
+
+        input_speed = inputSpeedSnapshot()
+    except Exception as e:  # noqa: BLE001 - 速度档读数失败如实点名
+        input_speed = {"speed": "unknown", "error": type(e).__name__}
 
     return {
         "code": 0,
@@ -1549,6 +1565,7 @@ async def get_status(refresh: bool = False, current_user: Dict[str, Any] = Depen
             "capabilities": capabilities,
             "actions_logged": len(_action_log),
             "computer_use_mode": computer_use_mode,
+            "input_speed": input_speed,
             # browser_url 不再回全局值：状态面无用户上下文，回任何一个用户的
             # 当前 URL 都是跨用户串读（审计 §3.1-16）；前端 URL 展示吃的是
             # 动作流 payload.url，不依赖该字段。
